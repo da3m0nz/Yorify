@@ -1,0 +1,28 @@
+name: Release notes
+# Keeps each GitHub Release's notes in step with docs/releases/<tag>.md, so a version's
+# notes can be written or corrected after it was published.
+on:
+  push:
+    branches: [main]
+    paths: ['docs/releases/**', '.github/RELEASE_TEMPLATE.md', 'scripts/release_notes.sh', '.github/workflows/release-notes.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update the notes of every published release
+        env: {GH_TOKEN: '${{ github.token }}'}
+        run: |
+          for file in docs/releases/v*.md; do
+            tag=$(basename "$file" .md)
+            if gh release view "$tag" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+              scripts/release_notes.sh "$tag" > notes.md
+              if [ "$(gh release view "$tag" --repo "${{ github.repository }}" --json body -q .body)" != "$(cat notes.md)" ]; then
+                gh release edit "$tag" --repo "${{ github.repository }}" --notes-file notes.md
+                echo "Updated $tag"
+              fi
+            fi
+          done

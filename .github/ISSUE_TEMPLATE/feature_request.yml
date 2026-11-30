@@ -1,0 +1,21 @@
+name: Feature request
+description: An idea to make Yorify better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+      description: Describe the situation, not the solution yet.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How you imagine it working.
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Examples from other apps, sketches or screenshots.

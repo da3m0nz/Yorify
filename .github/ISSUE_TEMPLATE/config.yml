@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation help
+    url: https://github.com/da3m0nz/Yorify#installation-notice
+    about: Windows or macOS shows a warning when installing? Read the installation notice first.
+  - name: Report a security problem
+    url: https://github.com/da3m0nz/Yorify/security/advisories/new
+    about: Please report vulnerabilities privately.
