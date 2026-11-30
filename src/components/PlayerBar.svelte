@@ -1,0 +1,229 @@
+<script lang="ts">
+  import { isHiRes, quality, time } from "../lib/format";
+  import { name, t } from "../lib/i18n.svelte";
+  import { nav, panel, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
+  import Cover from "./Cover.svelte";
+  import Icon from "./Icon.svelte";
+  import Slider from "./Slider.svelte";
+
+  const tr = $derived(player.track);
+  const s = $derived(player.s);
+  let lastVolume = 0.8;
+
+  function toggleMute() {
+    if (s.volume > 0) {
+      lastVolume = s.volume;
+      player.setVolume(0);
+    } else player.setVolume(lastVolume || 0.8);
+  }
+</script>
+
+<footer class="material">
+  <div class="now">
+    {#if tr}
+      <button class="art" onclick={() => nav.go({ name: "album", id: tr.album_id })} aria-label={t("action.goToAlbum")}>
+        <Cover id={tr.album_id} has={tr.has_cover} size="56px" radius="8px" />
+      </button>
+      <div class="meta">
+        <div class="title ellipsis" dir="auto">{tr.title}</div>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="artist ellipsis" dir="auto">
+          <bdi class="link" onclick={() => nav.go({ name: "artist", artist: tr.artist })}>{name(tr.artist)}</bdi>
+          <span class="dot" aria-hidden="true">·</span>
+          <bdi class="link" onclick={() => nav.go({ name: "album", id: tr.album_id })}>{name(tr.album)}</bdi>
+        </div>
+      </div>
+      <button
+        class="icon-btn"
+        class:on={tr.favorite}
+        onclick={() => tr && toggleFavorite(tr)}
+        aria-label={tr.favorite ? t("action.removeFavorite") : t("action.addFavorite")}
+        aria-pressed={tr.favorite}
+      >
+        <Icon name={tr.favorite ? "heart-fill" : "heart"} size={18} />
+      </button>
+    {/if}
+  </div>
+
+  <!-- Playback controls are never mirrored (Apple HIG). -->
+  <div class="center" dir="ltr">
+    <div class="controls">
+      <button class="icon-btn quiet" class:on={s.shuffle} aria-label={t("player.shuffle")} aria-pressed={s.shuffle} onclick={player.toggleShuffle}>
+        <Icon name="shuffle" size={18} />
+      </button>
+      <button class="icon-btn" aria-label={t("player.previous")} onclick={player.prev}><Icon name="prev" size={20} /></button>
+      <button class="play" aria-label={s.playing ? t("action.pause") : t("action.play")} onclick={player.toggle}>
+        <Icon name={s.playing ? "pause" : "play"} size={20} />
+      </button>
+      <button class="icon-btn" aria-label={t("player.next")} onclick={player.next}><Icon name="next" size={20} /></button>
+      <button
+        class="icon-btn quiet repeat"
+        class:on={s.repeat !== "off"}
+        aria-label={t(`player.repeat.${s.repeat}`)}
+        aria-pressed={s.repeat !== "off"}
+        onclick={player.cycleRepeat}
+      >
+        <Icon name="repeat" size={18} />
+        {#if s.repeat === "one"}<span class="one">1</span>{/if}
+      </button>
+    </div>
+    <div class="progress">
+      <span class="time tabular">{time(player.position)}</span>
+      <Slider
+        label={t("player.position")}
+        valueText={`${time(player.position)} / ${time(s.duration_ms)}`}
+        value={player.position}
+        max={s.duration_ms || 1}
+        step={5000}
+        onstart={() => (player.scrubbing = true)}
+        oninput={(v) => (player.position = v)}
+        onchange={(v) => {
+          player.scrubbing = false;
+          player.seek(v);
+        }}
+      />
+      <span class="time tabular">{time(s.duration_ms)}</span>
+    </div>
+  </div>
+
+  <div class="right">
+    {#if tr && tr.codec}
+      <span class="badge" class:hires={isHiRes(tr)} title={s.output_rate ? t("player.output", { rate: s.output_rate / 1000 }) : ""}
+        >{quality(tr)}</span
+      >
+    {/if}
+    <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>
+      <Icon name="lyrics" size={18} />
+    </button>
+    <button class="icon-btn" class:on={panel.open === "eq"} aria-label={t("player.equalizer")} aria-pressed={panel.open === "eq"} onclick={() => togglePanel("eq")}>
+      <Icon name="sliders" size={18} />
+    </button>
+    <button class="icon-btn" class:on={panel.open === "queue"} aria-label={t("player.queue")} aria-pressed={panel.open === "queue"} onclick={() => togglePanel("queue")}>
+      <Icon name="queue" size={18} />
+    </button>
+    <div class="volume" dir="ltr">
+      <button class="icon-btn" aria-label={s.volume === 0 ? t("player.unmute") : t("player.mute")} onclick={toggleMute}>
+        <Icon name={s.volume === 0 ? "mute" : s.volume < 0.5 ? "volume-low" : "volume"} size={18} />
+      </button>
+      <Slider label={t("player.volume")} valueText={`${Math.round(s.volume * 100)}%`} value={s.volume} step={0.05} oninput={(v) => player.setVolume(v)} />
+    </div>
+  </div>
+</footer>
+
+<style>
+  footer {
+    position: relative;
+    z-index: var(--z-chrome);
+    display: grid;
+    grid-template-columns: minmax(200px, 1fr) minmax(320px, 1.3fr) minmax(200px, 1fr);
+    align-items: center;
+    gap: 24px;
+    height: var(--player-h);
+    padding: 0 16px;
+    border-top: 1px solid var(--border);
+  }
+  .now {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .art {
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+  }
+  .meta {
+    min-width: 0;
+  }
+  .title {
+    font-weight: 600;
+  }
+  .artist {
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .dot {
+    margin: 0 4px;
+    color: var(--text-3);
+  }
+  .center {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+  }
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .controls .icon-btn {
+    color: var(--text);
+  }
+  .controls .icon-btn.quiet:not(.on) {
+    color: var(--text-2);
+  }
+  .controls .icon-btn.on {
+    color: var(--accent-text);
+  }
+  .play {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--text);
+    color: var(--bg);
+    transition: transform 0.12s ease-out;
+  }
+  .play:hover {
+    transform: scale(1.05);
+  }
+  .play:active {
+    transform: scale(0.95);
+  }
+  .repeat {
+    position: relative;
+  }
+  .one {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    font-size: 9px;
+    font-weight: 800;
+  }
+  .progress {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 640px;
+  }
+  .progress :global(.slider) {
+    flex: 1;
+  }
+  .time {
+    width: 44px;
+    font-size: 12px;
+    color: var(--text-3);
+    text-align: center;
+  }
+  .right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .badge {
+    margin-inline-end: 4px;
+  }
+  .volume {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    width: 136px;
+  }
+  .volume :global(.slider) {
+    flex: 1;
+  }
+</style>

@@ -1,0 +1,304 @@
+<script lang="ts">
+  import { api } from "../lib/api";
+  import { num, t, type Key } from "../lib/i18n.svelte";
+  import { ask, confirmAction, library, nav, openMenu, toast, type Route } from "../lib/state.svelte";
+  import Icon from "./Icon.svelte";
+
+  let q = $state("");
+  let input: HTMLInputElement;
+
+  const items: { key: Key; icon: string; route: Route }[] = [
+    { key: "nav.home", icon: "home", route: { name: "home" } },
+    { key: "nav.albums", icon: "album", route: { name: "albums" } },
+    { key: "nav.artists", icon: "artist", route: { name: "artists" } },
+    { key: "nav.songs", icon: "song", route: { name: "songs" } },
+    { key: "nav.favorites", icon: "heart", route: { name: "favorites" } },
+  ];
+
+  const isActive = (r: Route) => {
+    const c = nav.current;
+    if (r.name === "albums") return c.name === "albums" || c.name === "album";
+    if (r.name === "artists") return c.name === "artists" || c.name === "artist";
+    return c.name === r.name;
+  };
+
+  function onSearch() {
+    if (q.trim()) nav.go({ name: "search", q });
+    else if (nav.current.name === "search") nav.back();
+  }
+
+  export function focusSearch() {
+    input?.focus();
+    input?.select();
+  }
+
+  $effect(() => {
+    if (nav.current.name !== "search") q = "";
+  });
+
+  async function newPlaylist() {
+    const name = await ask(t("nav.newPlaylist"), t("playlist.defaultName"), t("action.create"));
+    if (!name) return;
+    const id = await api.createPlaylist(name);
+    await library.loadPlaylists();
+    nav.go({ name: "playlist", id });
+  }
+</script>
+
+<aside class="material">
+  <div class="drag" data-tauri-drag-region>
+    <div class="arrows">
+      <button class="icon-btn sm" aria-label={t("nav.back")} disabled={!nav.canBack} onclick={() => nav.back()}>
+        <Icon name="chev-left" size={18} flip />
+      </button>
+      <button class="icon-btn sm" aria-label={t("nav.forward")} disabled={!nav.forwardStack.length} onclick={() => nav.forward()}>
+        <Icon name="chev-right" size={18} flip />
+      </button>
+    </div>
+  </div>
+
+  <label class="search">
+    <Icon name="search" size={16} />
+    <input
+      bind:this={input}
+      bind:value={q}
+      oninput={onSearch}
+      onkeydown={(e) => e.key === "Escape" && ((q = ""), onSearch(), input.blur())}
+      placeholder={t("nav.search")}
+      aria-label={t("nav.search")}
+      spellcheck="false"
+      dir="auto"
+    />
+  </label>
+
+  <nav>
+    {#each items as it}
+      <button class="item" class:active={isActive(it.route)} aria-current={isActive(it.route) ? "page" : undefined} onclick={() => nav.go(it.route)}>
+        <Icon name={it.icon} size={18} />
+        {t(it.key)}
+      </button>
+    {/each}
+  </nav>
+
+  <div class="group">
+    <h2>{t("nav.playlists")}</h2>
+    <button class="icon-btn sm" aria-label={t("nav.newPlaylist")} onclick={newPlaylist}><Icon name="plus" size={16} /></button>
+  </div>
+  <div class="playlists">
+    {#each library.playlists as p (p.id)}
+      <button
+        class="item pl"
+        class:active={nav.current.name === "playlist" && nav.current.id === p.id}
+        onclick={() => nav.go({ name: "playlist", id: p.id })}
+        oncontextmenu={(e) =>
+          openMenu(e, [
+            {
+              label: t("action.rename"),
+              action: async () => {
+                const name = await ask(t("playlist.rename"), p.name);
+                if (name) {
+                  await api.renamePlaylist(p.id, name);
+                  library.loadPlaylists();
+                }
+              },
+            },
+            {
+              label: t("action.delete"),
+              danger: true,
+              action: async () => {
+                if (!(await confirmAction(t("playlist.deleteTitle", { name: p.name }), t("playlist.deleteText")))) return;
+                await api.deletePlaylist(p.id);
+                await library.loadPlaylists();
+                if (nav.current.name === "playlist" && nav.current.id === p.id) nav.go({ name: "home" });
+                toast(t("toast.playlistDeleted"));
+              },
+            },
+          ])}
+      >
+        <Icon name="list" size={17} />
+        <span class="ellipsis" dir="auto">{p.name}</span>
+      </button>
+    {:else}
+      <p class="hint">{t("nav.playlistHint")}</p>
+    {/each}
+  </div>
+
+  <div class="bottom">
+    {#if library.scan}
+      <div class="scan" role="status">
+        <div class="scan-label">
+          <span>{t(`scan.${library.scan.phase}`)}</span>
+          {#if library.scan.total}
+            <span class="count tabular">{num(library.scan.done)} / {num(library.scan.total)}</span>
+          {:else if library.scan.done}
+            <span class="count tabular">{num(library.scan.done)}</span>
+          {/if}
+        </div>
+        <div class="bar">
+          <div
+            class="fill"
+            class:indeterminate={!library.scan.total}
+            style="transform:scaleX({library.scan.total ? library.scan.done / library.scan.total : 0.3})"
+          ></div>
+        </div>
+      </div>
+    {/if}
+    <button class="item" class:active={nav.current.name === "settings"} onclick={() => nav.go({ name: "settings" })}>
+      <Icon name="settings" size={18} />
+      {t("nav.settings")}
+    </button>
+  </div>
+</aside>
+
+<style>
+  aside {
+    position: relative;
+    z-index: var(--z-chrome);
+    display: flex;
+    flex-direction: column;
+    width: var(--sidebar-w);
+    height: 100%;
+    border-inline-end: 1px solid var(--border);
+    padding: 0 12px 12px;
+  }
+  .drag {
+    height: 52px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .arrows {
+    display: flex;
+    gap: 4px;
+  }
+  .icon-btn.sm {
+    width: 28px;
+    height: 28px;
+  }
+  .icon-btn:disabled {
+    opacity: 0.3;
+    pointer-events: none;
+  }
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 12px;
+    margin-bottom: 16px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-active);
+    color: var(--text-3);
+    border: 1px solid transparent;
+  }
+  .search:focus-within {
+    border-color: var(--accent);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: none;
+    outline: none;
+    color: var(--text);
+  }
+  .search input::placeholder {
+    color: var(--text-3);
+  }
+  .item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    color: var(--text-2);
+    font-weight: 500;
+    text-align: start;
+    transition: background-color 0.12s ease-out, color 0.12s ease-out;
+  }
+  .item:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+  .item.active {
+    background: var(--bg-active);
+    color: var(--text);
+  }
+  .item.active :global(svg) {
+    color: var(--accent-text);
+  }
+  .group {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin: 24px 0 4px;
+    padding-inline-start: 12px;
+  }
+  .group h2 {
+    margin: 0;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-3);
+  }
+  .playlists {
+    flex: 1;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .pl span {
+    min-width: 0;
+  }
+  .hint {
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 13px;
+    color: var(--text-3);
+  }
+  .bottom {
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+  .scan {
+    padding: 4px 12px 12px;
+    font-size: 12px;
+    color: var(--text-2);
+  }
+  .scan-label {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .count {
+    color: var(--text-3);
+  }
+  .bar {
+    height: 3px;
+    border-radius: 2px;
+    background: var(--bg-active);
+    overflow: hidden;
+  }
+  .fill {
+    width: 100%;
+    height: 100%;
+    background: var(--accent);
+    transform-origin: left center;
+    transition: transform 0.2s ease-out;
+  }
+  :global(:root[dir="rtl"]) .fill {
+    transform-origin: right center;
+  }
+  .fill.indeterminate {
+    animation: slide 1.2s ease-in-out infinite;
+  }
+  @keyframes slide {
+    from {
+      translate: -100% 0;
+    }
+    to {
+      translate: 340% 0;
+    }
+  }
+</style>

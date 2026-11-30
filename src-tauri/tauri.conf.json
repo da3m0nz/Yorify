@@ -1,0 +1,69 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Yorify",
+  "version": "1.0.0",
+  "identifier": "com.da3m0nz.yorify",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Yorify",
+        "width": 1280,
+        "height": 820,
+        "minWidth": 900,
+        "minHeight": 600,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "backgroundColor": "#14140F"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' cover: http://cover.localhost data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "app",
+      "nsis",
+      "appimage"
+    ],
+    "category": "Music",
+    "copyright": "© 2026 YoRHa Software. Licensed under the GNU GPL v3 or later.",
+    "publisher": "YoRHa Software",
+    "shortDescription": "A player for your own music",
+    "longDescription": "Yorify plays the music on your computer in full quality: albums, artists, fast search, playlists, synced lyrics, a 10-band equalizer, gapless playback and media keys, in English and Persian.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "nsis": {
+        "template": "windows/installer.nsi",
+        "installerIcon": "icons/icon.ico",
+        "languages": [
+          "English"
+        ],
+        "displayLanguageSelector": false,
+        "installMode": "perMachine",
+        "headerImage": "windows/installer-header.bmp",
+        "sidebarImage": "windows/installer-sidebar.bmp",
+        "startMenuFolder": "YoRHa Software"
+      }
+    },
+    "homepage": "https://github.com/da3m0nz/Yorify",
+    "macOS": {
+      "signingIdentity": "-",
+      "minimumSystemVersion": "11.0"
+    },
+    "license": "GPL-3.0-or-later"
+  }
+}
