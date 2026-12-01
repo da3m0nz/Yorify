@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' cover: http://cover.localhost data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' cover: http://cover.localhost data: https://is1-ssl.mzstatic.com https://is2-ssl.mzstatic.com https://is3-ssl.mzstatic.com https://is4-ssl.mzstatic.com https://is5-ssl.mzstatic.com; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https://api.github.com"
     }
   },
   "bundle": {
@@ -65,5 +65,16 @@
       "minimumSystemVersion": "11.0"
     },
     "license": "GPL-3.0-or-later"
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDUwMEY1Nzg4RTc0MDlEMjYKUldRbW5VRG5pRmNQVUJjSGhQYTdaRDdVVUs1V2tuSmVHWEp2QTVBTjJPd2ZxV0d2U2VabG1LbGcK",
+      "endpoints": [
+        "https://github.com/da3m0nz/Yorify/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

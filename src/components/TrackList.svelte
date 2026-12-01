@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Track } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import { openMenu, player, trackMenu, type MenuItem } from "../lib/state.svelte";
+  import { onDrop, openMenu, player, startDrag, trackMenu, type MenuItem } from "../lib/state.svelte";
   import TrackRow from "./TrackRow.svelte";
 
   let {
@@ -12,6 +12,8 @@
     albumNumbers = false,
     discHeaders = false,
     extraMenu,
+    reorder,
+    onreorder,
   }: {
     tracks: Track[];
     showCover?: boolean;
@@ -21,7 +23,30 @@
     albumNumbers?: boolean;
     discHeaders?: boolean;
     extraMenu?: (index: number) => MenuItem[];
+    /** List id (like "playlist:3") when songs can be dragged into a new order. */
+    reorder?: string;
+    onreorder?: (from: number, to: number) => void;
   } = $props();
+
+  $effect(() => {
+    if (!reorder) return;
+    const list = reorder;
+    return onDrop((target, p) => {
+      if (p.from?.list !== list || !target.startsWith(`row:${list}:`)) return;
+      const to = Number(target.slice(`row:${list}:`.length));
+      if (to !== p.from.index) onreorder?.(p.from.index, to > p.from.index ? to - 1 : to);
+    });
+  });
+
+  function dragStart(i: number, e: PointerEvent) {
+    const picked = selected.has(i) ? [...selected].sort((a, b) => a - b) : [i];
+    const label = picked.length > 1 ? t("select.count", { n: picked.length }) : tracks[i].title;
+    startDrag(e, {
+      ids: picked.map((k) => tracks[k].id),
+      label,
+      from: reorder && picked.length === 1 ? { list: reorder, index: i } : undefined,
+    });
+  }
 
   let selected = $state(new Set<number>());
   let anchor = -1;
@@ -45,7 +70,14 @@
   function menu(i: number, e: MouseEvent) {
     if (!selected.has(i)) selected = new Set([i]);
     const picked = [...selected].sort((a, b) => a - b).map((k) => tracks[k]);
-    openMenu(e, trackMenu(picked, picked.length === 1 && extraMenu ? extraMenu(i) : []));
+    const moves =
+      reorder && picked.length === 1
+        ? [
+            ...(i > 0 ? [{ label: t("action.moveUp"), action: () => onreorder?.(i, i - 1) }] : []),
+            ...(i < tracks.length - 1 ? [{ label: t("action.moveDown"), action: () => onreorder?.(i, i + 1) }] : []),
+          ]
+        : [];
+    openMenu(e, trackMenu(picked, [...(picked.length === 1 && extraMenu ? extraMenu(i) : []), ...moves]));
   }
 </script>
 
@@ -64,6 +96,8 @@
       onplay={() => player.playTracks(tracks, i)}
       onselect={(e) => select(i, e)}
       onmenu={(e) => menu(i, e)}
+      ondragstart={(e) => dragStart(i, e)}
+      drop={reorder ? `row:${reorder}:${i}` : undefined}
     />
   {/each}
 </div>

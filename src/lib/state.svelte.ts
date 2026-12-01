@@ -14,7 +14,12 @@ export type Route =
   | { name: "search"; q: string }
   | { name: "playlist"; id: number }
   | { name: "favorites" }
-  | { name: "settings" };
+  | { name: "settings" }
+  | { name: "genres" }
+  | { name: "group"; kind: "genre" | "decade"; key: string }
+  | { name: "folders"; dir: string }
+  | { name: "smart"; id: string }
+  | { name: "now" };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);
@@ -55,6 +60,9 @@ const emptyState: PlayerState = {
   repeat: "off",
   volume: 0.8,
   output_rate: null,
+  output_device: null,
+  exclusive: false,
+  gain_db: null,
   queue_version: 0,
   error: null,
 };
@@ -210,6 +218,7 @@ export function openMenu(e: MouseEvent, items: MenuItem[]) {
 
 /** The standard right-click menu for one or more tracks. */
 export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
+  const editInfo: MenuItem = { label: t("action.editTags"), action: () => openTagEditor(tracks.map((x) => x.id)) };
   const ids = tracks.map((t) => t.id);
   const one = tracks.length === 1 ? tracks[0] : null;
   const items: MenuItem[] = [
@@ -251,10 +260,12 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
           if (player.track?.id === one.id) player.track.favorite = one.favorite;
         },
       },
+      editInfo,
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
     );
   }
+  if (!one) items.push({ label: "", separator: true }, editInfo);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
 }
@@ -296,4 +307,143 @@ export function confirmAction(title: string, message: string, okLabel = t("actio
       resolve: (v: string | null) => resolve(v !== null),
     });
   });
+}
+
+// ---------------- modals: tag editor, artwork ----------------
+
+export const modal = $state<{ tags: number[] | null; artwork: { albumId: number; title: string } | null }>({
+  tags: null,
+  artwork: null,
+});
+export function openTagEditor(ids: number[]) {
+  modal.tags = ids;
+}
+export function openArtwork(albumId: number, title: string) {
+  modal.artwork = { albumId, title };
+}
+
+// ---------------- drag and drop (pointer based) ----------------
+// HTML5 drag and drop is off in Tauri windows that accept files from the system,
+// so songs are dragged with pointer events: targets carry `data-drop="kind:value"`.
+
+export interface DragPayload {
+  ids: number[];
+  label: string;
+  /** Where the drag started, for reordering: "queue" or "playlist:<id>", and the index. */
+  from?: { list: string; index: number };
+}
+
+export const drag = $state<{ active: boolean; x: number; y: number; label: string; over: string | null }>({
+  active: false,
+  x: 0,
+  y: 0,
+  label: "",
+  over: null,
+});
+
+type DropHandler = (target: string, payload: DragPayload) => void;
+const dropHandlers: DropHandler[] = [];
+export function onDrop(h: DropHandler) {
+  dropHandlers.push(h);
+  return () => dropHandlers.splice(dropHandlers.indexOf(h), 1);
+}
+
+export function startDrag(e: PointerEvent, payload: DragPayload) {
+  if (e.button !== 0) return;
+  const x0 = e.clientX,
+    y0 = e.clientY;
+  const move = (ev: PointerEvent) => {
+    if (!drag.active && Math.hypot(ev.clientX - x0, ev.clientY - y0) < 6) return;
+    drag.active = true;
+    drag.label = payload.label;
+    drag.x = ev.clientX;
+    drag.y = ev.clientY;
+    const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-drop]");
+    drag.over = el?.dataset.drop ?? null;
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    if (drag.active && drag.over) {
+      const target = drag.over;
+      dropHandlers.forEach((h) => h(target, payload));
+    }
+    drag.active = false;
+    drag.over = null;
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+// Songs dropped on a playlist in the sidebar.
+onDrop(async (target, p) => {
+  if (!target.startsWith("playlist:")) return;
+  const id = Number(target.slice(9));
+  const pl = library.playlists.find((x) => x.id === id);
+  if (p.from?.list === `playlist:${id}`) return;
+  await api.addToPlaylist(id, p.ids);
+  await library.loadPlaylists();
+  library.version++;
+  if (pl) toast(t("toast.addedTo", { name: pl.name }));
+});
+
+// ---------------- updates ----------------
+
+export type UpdateState =
+  | { kind: "idle" }
+  | { kind: "checking" }
+  | { kind: "none" }
+  | { kind: "available"; version: string; install: (() => Promise<void>) | null }
+  | { kind: "installing" }
+  | { kind: "error" };
+
+export const updates = $state<{ s: UpdateState }>({ s: { kind: "idle" } });
+export const RELEASES_URL = "https://github.com/da3m0nz/Yorify/releases/latest";
+
+const newer = (a: string, b: string) => {
+  const pa = a.replace(/^v/, "").split(".").map(Number);
+  const pb = b.replace(/^v/, "").split(".").map(Number);
+  for (let i = 0; i < 3; i++) if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0);
+  return false;
+};
+
+/** Signed builds update themselves; otherwise Yorify links to the release page. */
+export async function checkForUpdate(quiet = false) {
+  if (!quiet) updates.s = { kind: "checking" };
+  try {
+    const { check } = await import("@tauri-apps/plugin-updater");
+    const update = await check();
+    if (update) {
+      updates.s = {
+        kind: "available",
+        version: update.version,
+        install: async () => {
+          updates.s = { kind: "installing" };
+          try {
+            await update.downloadAndInstall();
+            const { relaunch } = await import("@tauri-apps/plugin-process");
+            await relaunch();
+          } catch {
+            updates.s = { kind: "error" };
+          }
+        },
+      };
+      return;
+    }
+    updates.s = { kind: "none" };
+    return;
+  } catch {
+    // No signed update package (or no release yet): ask GitHub directly.
+  }
+  try {
+    const { getVersion } = await import("@tauri-apps/api/app");
+    const [r, mine] = await Promise.all([
+      fetch("https://api.github.com/repos/da3m0nz/Yorify/releases/latest").then((x) => x.json()),
+      getVersion(),
+    ]);
+    if (r?.tag_name && newer(r.tag_name, mine)) updates.s = { kind: "available", version: r.tag_name.replace(/^v/, ""), install: null };
+    else updates.s = { kind: "none" };
+  } catch {
+    updates.s = quiet ? { kind: "idle" } : { kind: "error" };
+  }
 }

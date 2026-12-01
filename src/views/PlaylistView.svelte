@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { save } from "@tauri-apps/plugin-dialog";
   import { api, type Track } from "../lib/api";
   import { longDuration } from "../lib/format";
   import { count, t } from "../lib/i18n.svelte";
@@ -27,6 +28,21 @@
       library.loadPlaylists();
     }
   }
+  async function exportM3u() {
+    if (!pl) return;
+    const path = await save({ defaultPath: `${pl.name}.m3u8`, filters: [{ name: "M3U", extensions: ["m3u8", "m3u"] }] });
+    if (!path) return;
+    await api.exportPlaylist(id, path);
+    toast(t("toast.exported"));
+  }
+
+  async function move(from: number, to: number) {
+    const moved = [...tracks];
+    moved.splice(to, 0, moved.splice(from, 1)[0]);
+    tracks = moved;
+    await api.moveInPlaylist(id, from, to);
+  }
+
   async function remove() {
     if (!pl || !(await confirmAction(t("playlist.deleteTitle", { name: pl.name }), t("playlist.deleteText")))) return;
     await api.deletePlaylist(id);
@@ -55,6 +71,7 @@
           <button class="btn primary" disabled={!tracks.length} onclick={() => player.playTracks(tracks)}><Icon name="play" size={16} /> {t("action.play")}</button>
           <button class="btn" disabled={!tracks.length} onclick={() => player.playTracks(tracks, 0, true)}><Icon name="shuffle" size={16} /> {t("action.shuffle")}</button>
           <button class="btn" onclick={rename}>{t("action.rename")}</button>
+          <button class="btn" disabled={!tracks.length} onclick={exportM3u}>{t("playlists.export")}</button>
           <button class="icon-btn" aria-label={t("playlist.delete")} onclick={remove}><Icon name="trash" size={17} /></button>
         </div>
       </div>
@@ -63,6 +80,8 @@
       <TrackList
         {tracks}
         showCover
+        reorder="playlist:{id}"
+        onreorder={move}
         extraMenu={(i) => [
           {
             label: t("playlist.removeFrom"),

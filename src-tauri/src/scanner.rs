@@ -20,7 +20,8 @@ use walkdir::WalkDir;
 
 /// Extensions the playback engine can decode.
 pub const AUDIO_EXTS: &[&str] = &[
-    "flac", "mp3", "m4a", "mp4", "aac", "alac", "wav", "aif", "aiff", "ogg", "oga",
+    "flac", "mp3", "m4a", "mp4", "aac", "alac", "wav", "aif", "aiff", "ogg", "oga", "opus", "wv",
+    "ape", "dsf", "dff", "caf",
 ];
 
 const COVER_SIZE: u32 = 512;
@@ -62,6 +63,8 @@ pub struct TrackMeta {
     pub channels: Option<i64>,
     pub codec: Option<String>,
     pub album_id: i64,
+    /// ReplayGain from tags: (track gain dB, track peak, album gain dB, album peak).
+    pub rg: [Option<f64>; 4],
 }
 
 /// Stable 64-bit FNV-1a hash (must not change between versions: it names cached covers).
@@ -135,10 +138,60 @@ fn codec_name(f: &TaggedFile) -> Option<String> {
             FileType::Aiff => "AIFF",
             FileType::Vorbis => "OGG",
             FileType::Aac => "AAC",
+            FileType::Ape => "APE",
+            FileType::WavPack => "WavPack",
+            FileType::Opus => "Opus",
             _ => return None,
         }
         .to_string(),
     )
+}
+
+/// Tags of a DSD file: DSF keeps an ID3v2 tag at `metadata_offset`, DSDIFF in an `ID3 ` chunk.
+/// lofty doesn't read DSD files, so the tag is handed to it as a tag-only MP3 stream.
+fn dsd_tagged(path: &Path) -> Option<(u32, u16, u64, Option<TaggedFile>)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    let is_dsf = path
+        .extension()
+        .map(|e| e.eq_ignore_ascii_case("dsf"))
+        .unwrap_or(false);
+    let (rate, channels, samples, id3) = if is_dsf {
+        let h = dsd_file::dsf::read_header(&mut f).ok()?;
+        let mut id3 = Vec::new();
+        if h.metadata_offset > 0 && f.seek(SeekFrom::Start(h.metadata_offset)).is_ok() {
+            let _ = (&mut f).take(16 << 20).read_to_end(&mut id3);
+        }
+        (h.sample_rate, h.channels as u16, h.sample_count, id3)
+    } else {
+        let h = dsd_file::dff::read_header(&mut f).ok()?;
+        let id3 = dsd_file::dff::find_id3(&mut f, 16 << 20)
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        (h.sample_rate, h.channels as u16, h.sample_count(), id3)
+    };
+    let tags = (!id3.is_empty())
+        .then(|| {
+            Probe::new(std::io::Cursor::new(id3))
+                .set_file_type(FileType::Mpeg)
+                .options(
+                    ParseOptions::new()
+                        .read_properties(false)
+                        .read_cover_art(false),
+                )
+                .read()
+                .ok()
+        })
+        .flatten();
+    Some((rate, channels, samples, tags))
+}
+
+fn is_dsd(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("dsf") || e.eq_ignore_ascii_case("dff"))
+        .unwrap_or(false)
 }
 
 pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
@@ -172,16 +225,38 @@ pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
         channels: None,
         codec: None,
         album_id: 0,
+        rg: [None; 4],
+    };
+
+    let dsd = is_dsd(path);
+    let parsed = if dsd {
+        let unknown = || lofty::error::LoftyError::new(lofty::error::ErrorKind::UnknownFormat);
+        match dsd_tagged(path) {
+            Some((rate, channels, samples, tags)) => {
+                m.sample_rate = Some(rate as i64);
+                m.bit_depth = Some(1);
+                m.channels = Some(channels as i64);
+                m.duration_ms = (samples as f64 / rate.max(1) as f64 * 1000.0) as i64;
+                m.bitrate = Some(rate as i64 * channels as i64 / 1000);
+                m.codec = Some("DSD".into());
+                tags.ok_or_else(unknown)
+            }
+            None => Err(unknown()),
+        }
+    } else {
+        parsed
     };
 
     if let Ok(f) = parsed {
-        let p = f.properties();
-        m.duration_ms = p.duration().as_millis() as i64;
-        m.sample_rate = p.sample_rate().map(|v| v as i64);
-        m.bit_depth = p.bit_depth().map(|v| v as i64);
-        m.bitrate = p.audio_bitrate().map(|v| v as i64);
-        m.channels = p.channels().map(|v| v as i64);
-        m.codec = codec_name(&f);
+        if !dsd {
+            let p = f.properties();
+            m.duration_ms = p.duration().as_millis() as i64;
+            m.sample_rate = p.sample_rate().map(|v| v as i64);
+            m.bit_depth = p.bit_depth().map(|v| v as i64);
+            m.bitrate = p.audio_bitrate().map(|v| v as i64);
+            m.channels = p.channels().map(|v| v as i64);
+            m.codec = codec_name(&f);
+        }
         if let Some(tag) = f.primary_tag().or_else(|| f.first_tag()) {
             if let Some(t) = clean(tag.title()) {
                 m.title = t;
@@ -198,6 +273,7 @@ pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
             m.year = tag.year().filter(|y| *y > 0).map(|y| y as i64);
             m.track_no = tag.track().map(|v| v as i64);
             m.disc_no = tag.disk().map(|v| v as i64);
+            m.rg = replaygain_tags(tag);
         }
     }
     if m.album.is_empty() {
@@ -228,6 +304,93 @@ fn file_stamp(md: &std::fs::Metadata) -> (i64, i64) {
     (mtime, md.len() as i64)
 }
 
+/// Reads ReplayGain from tags: REPLAYGAIN_* ("-6.54 dB", "0.98") or Opus R128_* (Q7.8 relative
+/// to -23 LUFS, converted to the ReplayGain reference of -18 LUFS).
+fn replaygain_tags(tag: &lofty::tag::Tag) -> [Option<f64>; 4] {
+    let num = |k: ItemKey| {
+        tag.get_string(&k).and_then(|v| {
+            v.trim()
+                .trim_end_matches("dB")
+                .trim_end_matches("db")
+                .trim()
+                .parse::<f64>()
+                .ok()
+        })
+    };
+    let r128 = |k: &str| {
+        tag.get_string(&ItemKey::Unknown(k.into()))
+            .and_then(|v| v.trim().parse::<f64>().ok())
+            .map(|q| q / 256.0 + 5.0)
+    };
+    [
+        num(ItemKey::ReplayGainTrackGain).or_else(|| r128("R128_TRACK_GAIN")),
+        num(ItemKey::ReplayGainTrackPeak),
+        num(ItemKey::ReplayGainAlbumGain).or_else(|| r128("R128_ALBUM_GAIN")),
+        num(ItemKey::ReplayGainAlbumPeak),
+    ]
+}
+
+/// Inserts or updates tracks. Play counts, favorites and the date added are kept;
+/// ReplayGain from Yorify's own analysis is kept when the file has no ReplayGain tags.
+pub fn upsert_tracks(
+    db: &Db,
+    metas: &[TrackMeta],
+    now: i64,
+    external: bool,
+) -> rusqlite::Result<()> {
+    let mut c = db.conn.lock();
+    let tx = c.transaction()?;
+    {
+        let mut st = tx.prepare_cached(
+            "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, genre, year,
+                track_no, disc_no, duration_ms, sample_rate, bit_depth, bitrate, channels, codec,
+                album_id, added_at, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, external)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
+             ON CONFLICT(path) DO UPDATE SET
+                mtime=excluded.mtime, size=excluded.size, title=excluded.title,
+                artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist,
+                genre=excluded.genre, year=excluded.year, track_no=excluded.track_no,
+                disc_no=excluded.disc_no, duration_ms=excluded.duration_ms,
+                sample_rate=excluded.sample_rate, bit_depth=excluded.bit_depth,
+                bitrate=excluded.bitrate, channels=excluded.channels, codec=excluded.codec,
+                album_id=excluded.album_id,
+                rg_track_gain=COALESCE(excluded.rg_track_gain, rg_track_gain),
+                rg_track_peak=COALESCE(excluded.rg_track_peak, rg_track_peak),
+                rg_album_gain=COALESCE(excluded.rg_album_gain, rg_album_gain),
+                rg_album_peak=COALESCE(excluded.rg_album_peak, rg_album_peak)",
+        )?;
+        for m in metas {
+            st.execute(params![
+                m.path,
+                m.mtime,
+                m.size,
+                m.title,
+                m.artist,
+                m.album,
+                m.album_artist,
+                m.genre,
+                m.year,
+                m.track_no,
+                m.disc_no,
+                m.duration_ms,
+                m.sample_rate,
+                m.bit_depth,
+                m.bitrate,
+                m.channels,
+                m.codec,
+                m.album_id,
+                now,
+                m.rg[0],
+                m.rg[1],
+                m.rg[2],
+                m.rg[3],
+                external as i64
+            ])?;
+        }
+    }
+    tx.commit()
+}
+
 pub fn scan(
     db: &Db,
     roots: &[String],
@@ -254,7 +417,7 @@ pub fn scan(
                 if let Ok(md) = entry.metadata() {
                     let (mtime, size) = file_stamp(&md);
                     files.push((entry.into_path(), mtime, size));
-                    if files.len() % 2000 == 0 {
+                    if files.len().is_multiple_of(2000) {
                         progress(ScanProgress {
                             phase: "discover",
                             done: files.len(),
@@ -274,6 +437,13 @@ pub fn scan(
         let rows = st.query_map([], |r| Ok((r.get::<_, String>(0)?, (r.get(1)?, r.get(2)?))))?;
         rows.collect::<Result<_, _>>()?
     };
+    // Files dropped onto the app live outside the library folders.
+    let external: HashSet<String> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT path FROM tracks WHERE external = 1")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
     let seen: HashSet<String> = files
         .iter()
         .map(|(p, _, _)| p.to_string_lossy().to_string())
@@ -289,10 +459,13 @@ pub fn scan(
     let removed: Vec<&String> = existing
         .keys()
         .filter(|p| !seen.contains(*p))
+        .filter(|p| !external.contains(*p) || !Path::new(p).exists())
         .filter(|p| {
-            let under_live = live_roots.iter().any(|r| Path::new(p).starts_with(r));
-            let under_any = roots.iter().any(|r| Path::new(p).starts_with(r));
-            under_live || !under_any
+            external.contains(*p) || {
+                let under_live = live_roots.iter().any(|r| Path::new(p).starts_with(r));
+                let under_any = roots.iter().any(|r| Path::new(p).starts_with(r));
+                under_live || !under_any
+            }
         })
         .collect();
 
@@ -310,50 +483,7 @@ pub fn scan(
             .filter_map(|(p, m, s)| std::panic::catch_unwind(|| read_meta(p, *m, *s)).ok())
             .collect();
         summary.errors += chunk.len() - metas.len();
-        {
-            let mut c = db.conn.lock();
-            let tx = c.transaction()?;
-            {
-                let mut st = tx.prepare_cached(
-                    "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, genre, year,
-                        track_no, disc_no, duration_ms, sample_rate, bit_depth, bitrate, channels, codec,
-                        album_id, added_at)
-                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)
-                     ON CONFLICT(path) DO UPDATE SET
-                        mtime=excluded.mtime, size=excluded.size, title=excluded.title,
-                        artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist,
-                        genre=excluded.genre, year=excluded.year, track_no=excluded.track_no,
-                        disc_no=excluded.disc_no, duration_ms=excluded.duration_ms,
-                        sample_rate=excluded.sample_rate, bit_depth=excluded.bit_depth,
-                        bitrate=excluded.bitrate, channels=excluded.channels, codec=excluded.codec,
-                        album_id=excluded.album_id",
-                )?;
-                for m in &metas {
-                    st.execute(params![
-                        m.path,
-                        m.mtime,
-                        m.size,
-                        m.title,
-                        m.artist,
-                        m.album,
-                        m.album_artist,
-                        m.genre,
-                        m.year,
-                        m.track_no,
-                        m.disc_no,
-                        m.duration_ms,
-                        m.sample_rate,
-                        m.bit_depth,
-                        m.bitrate,
-                        m.channels,
-                        m.codec,
-                        m.album_id,
-                        now
-                    ])?;
-                }
-            }
-            tx.commit()?;
-        }
+        upsert_tracks(db, &metas, now, false)?;
         summary.updated += metas.len();
         progress(ScanProgress {
             phase: "read",
@@ -406,8 +536,15 @@ pub fn rebuild_albums(db: &Db) -> rusqlite::Result<()> {
                          CASE WHEN COUNT(DISTINCT artist COLLATE NOCASE) = 1 THEN MAX(artist)
                               ELSE 'Various Artists' END),
                 MAX(year), MAX(genre), COUNT(*), SUM(duration_ms), MIN(added_at),
-                MAX(codec) || CASE WHEN MAX(bit_depth) IS NOT NULL AND MAX(sample_rate) IS NOT NULL
-                    THEN ' ' || MAX(bit_depth) || '/' || printf('%g', MAX(sample_rate) / 1000.0) ELSE '' END
+                -- The label of the album's best track (DSD first, then bit depth, then rate).
+                (SELECT CASE
+                        WHEN b.codec = 'DSD' THEN 'DSD' || (b.sample_rate / 44100)
+                        WHEN b.bit_depth IS NOT NULL AND b.sample_rate IS NOT NULL
+                            THEN b.codec || ' ' || b.bit_depth || '/' || printf('%g', b.sample_rate / 1000.0)
+                        ELSE b.codec END
+                 FROM tracks b WHERE b.album_id = tracks.album_id
+                 ORDER BY (b.codec = 'DSD') DESC, COALESCE(b.bit_depth, 0) DESC, COALESCE(b.sample_rate, 0) DESC
+                 LIMIT 1)
          FROM tracks GROUP BY album_id
          ON CONFLICT(id) DO UPDATE SET
             title=excluded.title, artist=excluded.artist, year=excluded.year, genre=excluded.genre,
@@ -530,10 +667,15 @@ fn decode_rgb(bytes: &[u8]) -> Option<image::RgbImage> {
 }
 
 fn make_cover(track: &Path, out: &Path) -> Option<String> {
-    use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
     let bytes = embedded_image(track)
         .or_else(|| folder_image(track).and_then(|p| std::fs::read(p).ok()))?;
-    let rgb = decode_rgb(&bytes)?;
+    cover_from_bytes(&bytes, out)
+}
+
+/// Turns any image into the 512 px artwork thumbnail; returns its accent colour.
+pub fn cover_from_bytes(bytes: &[u8], out: &Path) -> Option<String> {
+    use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer};
+    let rgb = decode_rgb(bytes)?;
     let (w, h) = rgb.dimensions();
     let scale = COVER_SIZE as f64 / w.max(h) as f64;
     let rgb = if scale < 1.0 {
@@ -559,6 +701,26 @@ fn make_cover(track: &Path, out: &Path) -> Option<String> {
     )
     .ok()?;
     Some(color)
+}
+
+/// Uses `bytes` as an album's artwork (chosen online or dropped in).
+pub fn set_album_cover(
+    db: &Db,
+    covers_dir: &Path,
+    album_id: i64,
+    bytes: &[u8],
+) -> Result<(), String> {
+    std::fs::create_dir_all(covers_dir).ok();
+    let color = cover_from_bytes(bytes, &cover_path(covers_dir, album_id))
+        .ok_or("this image couldn't be read")?;
+    db.conn
+        .lock()
+        .execute(
+            "UPDATE albums SET has_cover = 1, cover_checked = 1, color = ? WHERE id = ?",
+            params![color, album_id],
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 pub fn cover_path(covers_dir: &Path, album_id: i64) -> PathBuf {

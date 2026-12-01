@@ -18,10 +18,13 @@
 
 <script lang="ts">
   import { getVersion } from "@tauri-apps/api/app";
-  import type { Stats } from "../lib/api";
+  import { listen } from "@tauri-apps/api/event";
+  import { openUrl } from "../lib/open";
+  import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { digits, i18n, num, setLang, t } from "../lib/i18n.svelte";
-  import { confirmAction, player } from "../lib/state.svelte";
+  import { checkForUpdate, confirmAction, player, RELEASES_URL, updates } from "../lib/state.svelte";
+  import Slider from "../components/Slider.svelte";
   import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
   import Icon from "../components/Icon.svelte";
 
@@ -45,6 +48,62 @@
   }
 
   const themes: ThemePref[] = ["system", "light", "dark"];
+
+  // ---- audio
+  let audio = $state<AudioSettings | null>(null);
+  let devices = $state<Devices | null>(null);
+  let pending = $state(0);
+  let measuring = $state<{ done: number; total: number } | null>(null);
+  api.audio().then((a) => (audio = a));
+  api.devices().then((d) => (devices = d));
+  api.loudnessPending().then((n) => (pending = n));
+  const saveAudio = () => audio && api.setAudio($state.snapshot(audio));
+  const rgModes: RgMode[] = ["off", "track", "album", "auto"];
+
+  $effect(() => {
+    const a = listen<{ done: number; total: number }>("loudness-progress", (e) => (measuring = e.payload));
+    const b = listen<number>("loudness-done", () => {
+      measuring = null;
+      api.loudnessPending().then((n) => (pending = n));
+    });
+    return () => {
+      a.then((f) => f());
+      b.then((f) => f());
+    };
+  });
+
+  // ---- app behavior
+  let app = $state<AppSettings | null>(null);
+  api.appSettings().then((a) => (app = a));
+  const saveApp = () => app && api.setAppSettings($state.snapshot(app));
+  let platform = $state("");
+  api.platform().then((p) => (platform = p));
+  const mods = $derived(platform === "macos" ? ["⌘", "⌥"] : ["Ctrl", "Alt"]);
+
+  // ---- Last.fm
+  let lastfm = $state<{ available: boolean; user: string | null } | null>(null);
+  let lastfmWaiting = $state(false);
+  let lastfmError = $state("");
+  api.lastfm().then((l) => (lastfm = l));
+  async function lastfmConnect() {
+    lastfmError = "";
+    try {
+      await openUrl(await api.lastfmBegin());
+      lastfmWaiting = true;
+    } catch (e) {
+      lastfmError = String(e);
+    }
+  }
+  async function lastfmConfirm() {
+    lastfmError = "";
+    try {
+      const user = await api.lastfmComplete();
+      lastfm = { available: true, user };
+      lastfmWaiting = false;
+    } catch (e) {
+      lastfmError = String(e);
+    }
+  }
 </script>
 
 <div class="page">
@@ -120,13 +179,123 @@
   </section>
 
   <section>
-    <h2>{t("settings.playback")}</h2>
+    <h2>{t("settings.output")}</h2>
     <p class="hint">
       {t("settings.playbackText")}
       {#if player.s.output_rate}{t("settings.currentRate", { rate: player.s.output_rate / 1000 })}{/if}
     </p>
+    {#if audio && devices}
+      <label class="setting">
+        <span>{t("settings.device")}</span>
+        <select
+          class="select wide"
+          value={audio.device ?? ""}
+          onchange={(e) => {
+            audio!.device = (e.target as HTMLSelectElement).value || null;
+            saveAudio();
+          }}
+        >
+          <option value="">{t("settings.systemDefault")}{devices.default && devices.default !== "default" ? ` (${devices.default})` : ""}</option>
+          {#each devices.devices as d}<option value={d}>{d}</option>{/each}
+        </select>
+      </label>
+      {#if devices.exclusive_supported}
+        <label class="setting">
+          <span>{t("settings.exclusive")}</span>
+          <input type="checkbox" class="toggle" bind:checked={audio.exclusive} onchange={saveAudio} />
+        </label>
+        <p class="hint">{t("settings.exclusiveText")}</p>
+      {/if}
+    {/if}
     <p class="hint">{t("settings.mediaKeys")}</p>
   </section>
+
+  {#if audio}
+    <section>
+      <h2>{t("settings.replaygain")}</h2>
+      <p class="hint">{t("settings.rgText")}</p>
+      <div class="setting">
+        <span id="rg-label">{t("settings.replaygain")}</span>
+        <div class="segmented" role="group" aria-labelledby="rg-label">
+          {#each rgModes as m}
+            <button aria-pressed={audio.replaygain === m} onclick={() => { audio!.replaygain = m; saveAudio(); }}>{t(`rg.${m}`)}</button>
+          {/each}
+        </div>
+      </div>
+      {#if audio.replaygain !== "off"}
+        <div class="setting">
+          <span>{t("settings.rgPreamp")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.rgPreamp")}
+              value={audio.rg_preamp + 12}
+              max={24}
+              step={0.5}
+              valueText="{audio.rg_preamp} dB"
+              oninput={(v) => (audio!.rg_preamp = Math.round((v - 12) * 2) / 2)}
+              onchange={saveAudio}
+            />
+            <span class="val tabular">{digits((audio.rg_preamp > 0 ? "+" : "") + audio.rg_preamp.toFixed(1))} dB</span>
+          </div>
+        </div>
+      {/if}
+      {#if measuring}
+        <div class="setting">
+          <span role="status">{t("settings.analyzing", { done: measuring.done, total: measuring.total })}</span>
+          <button class="btn" onclick={() => api.cancelLoudness()}>{t("action.stop")}</button>
+        </div>
+      {:else if pending > 0}
+        <p class="hint">{t("settings.analyzeText", { n: pending })}</p>
+        <button class="btn" onclick={() => { measuring = { done: 0, total: pending }; api.analyzeLoudness(); }}>{t("settings.analyze")}</button>
+      {:else}
+        <p class="hint">{t("settings.analyzeDone")}</p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>{t("settings.crossfade")}</h2>
+      <p class="hint">{t("settings.crossfadeText")}</p>
+      <div class="setting">
+        <span>{t("settings.crossfade")}</span>
+        <div class="slider-row" dir="ltr">
+          <Slider
+            label={t("settings.crossfade")}
+            value={audio.crossfade}
+            max={12}
+            step={1}
+            valueText={audio.crossfade ? t("settings.seconds", { n: audio.crossfade }) : t("settings.off")}
+            oninput={(v) => (audio!.crossfade = Math.round(v))}
+            onchange={saveAudio}
+          />
+          <span class="val tabular">{audio.crossfade ? t("settings.seconds", { n: audio.crossfade }) : t("settings.off")}</span>
+        </div>
+      </div>
+    </section>
+  {/if}
+
+  {#if app}
+    <section>
+      <h2>{t("settings.behavior")}</h2>
+      <label class="setting">
+        <span>{t("settings.closeToTray")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.close_to_tray} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.closeToTrayText")}</p>
+      <label class="setting">
+        <span>{t("settings.globalShortcuts")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.global_shortcuts} onchange={saveApp} />
+      </label>
+      {#if app.global_shortcuts}
+        <p class="hint">{t("settings.globalShortcutsText")}</p>
+        <dl class="keys">
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>P</kbd></dt><dd>{t("key.playPause")}</dd>
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.nextPrev")}</dd>
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>Y</kbd></dt><dd>{t("key.showApp")}</dd>
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>M</kbd></dt><dd>{t("key.mini")}</dd>
+        </dl>
+      {/if}
+    </section>
+  {/if}
 
   <section>
     <h2>{t("settings.shortcuts")}</h2>
@@ -138,6 +307,50 @@
       <dt><kbd>⌘/Ctrl</kbd> <kbd>F</kbd></dt><dd>{t("key.search")}</dd>
     </dl>
   </section>
+
+  <section>
+    <h2>{t("settings.updates")}</h2>
+    <div class="setting">
+      <span role="status">
+        {#if updates.s.kind === "checking"}{t("update.checking")}
+        {:else if updates.s.kind === "none"}{t("update.none")}
+        {:else if updates.s.kind === "available"}{t("update.available", { version: digits(updates.s.version) })}
+        {:else if updates.s.kind === "installing"}{t("update.installing")}
+        {:else if updates.s.kind === "error"}{t("update.error")}
+        {:else}{t("settings.aboutText", { version: digits(version) })}{/if}
+      </span>
+      {#if updates.s.kind === "available"}
+        {#if updates.s.install}
+          <button class="btn primary" onclick={() => updates.s.kind === "available" && updates.s.install?.()}>{t("update.install")}</button>
+        {:else}
+          <button class="btn primary" onclick={() => openUrl(RELEASES_URL)}>{t("update.download")}</button>
+        {/if}
+      {:else}
+        <button class="btn" disabled={updates.s.kind === "checking" || updates.s.kind === "installing"} onclick={() => checkForUpdate()}>{t("update.check")}</button>
+      {/if}
+    </div>
+  </section>
+
+  {#if lastfm}
+    <section>
+      <h2>{t("settings.lastfm")}</h2>
+      {#if !lastfm.available}
+        <p class="hint">{t("lastfm.unavailable")}</p>
+      {:else if lastfm.user}
+        <div class="setting">
+          <span>{t("lastfm.connected", { user: lastfm.user })}</span>
+          <button class="btn" onclick={async () => { await api.lastfmLogout(); lastfm = { available: true, user: null }; }}>{t("lastfm.disconnect")}</button>
+        </div>
+      {:else}
+        <p class="hint">{lastfmWaiting ? t("lastfm.waiting") : t("lastfm.text")}</p>
+        <div class="row">
+          <button class="btn" class:primary={!lastfmWaiting} onclick={lastfmConnect}>{t("lastfm.connect")}</button>
+          {#if lastfmWaiting}<button class="btn primary" onclick={lastfmConfirm}>{t("lastfm.confirm")}</button>{/if}
+        </div>
+      {/if}
+      {#if lastfmError}<p class="hint error-text" role="alert">{lastfmError}</p>{/if}
+    </section>
+  {/if}
 
   <section>
     <h2>{t("settings.about")}</h2>
@@ -211,6 +424,61 @@
     max-width: 520px;
     padding: 8px 0;
     font-weight: 500;
+  }
+  .wide {
+    max-width: 300px;
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 280px;
+  }
+  .slider-row :global(.slider) {
+    flex: 1;
+  }
+  .val {
+    min-width: 64px;
+    font-size: 13px;
+    color: var(--text-2);
+    text-align: end;
+  }
+  .error-text {
+    color: var(--danger);
+  }
+  /* On/off switch on a native checkbox (keyboard and screen readers work as usual). */
+  .toggle {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    background: var(--bg-active);
+    cursor: pointer;
+    transition: background-color 0.15s ease-out;
+    flex-shrink: 0;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    inset-inline-start: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    transition: transform 0.15s ease-out;
+  }
+  .toggle:checked {
+    background: var(--accent);
+  }
+  .toggle:checked::after {
+    transform: translateX(16px);
+  }
+  :global(:root[dir="rtl"]) .toggle:checked::after {
+    transform: translateX(-16px);
   }
   .keys {
     display: grid;

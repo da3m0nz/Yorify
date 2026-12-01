@@ -2,10 +2,18 @@ mod commands;
 pub mod db;
 pub mod decoder;
 pub mod eq;
+pub mod lastfm;
+pub mod loudness;
 pub mod lyrics;
+pub mod m3u;
 mod media;
+pub mod online;
+pub mod output;
 pub mod player;
 pub mod scanner;
+pub mod tags;
+mod tray;
+mod watcher;
 
 use db::Db;
 use player::Player;
@@ -19,14 +27,29 @@ pub struct AppState {
     pub db: Arc<Db>,
     pub player: Player,
     pub covers_dir: PathBuf,
+    pub data_dir: PathBuf,
     pub scanning: Arc<AtomicBool>,
+    pub scan_again: Arc<AtomicBool>,
+    pub watcher: watcher::LibraryWatcher,
+    pub loudness_running: Arc<AtomicBool>,
+    pub loudness_cancel: Arc<AtomicBool>,
     pub eq: Arc<eq::Equalizer>,
+    pub audio: parking_lot::Mutex<player::AudioSettings>,
+    pub lastfm: Arc<lastfm::Lastfm>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // A second launch brings the running Yorify forward instead of opening another.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main(app)
+        }))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tray::shortcuts_plugin())
         // Album artwork is served from the thumbnail cache as cover://localhost/<album id>.
         .register_asynchronous_uri_scheme_protocol("cover", |ctx, req, responder| {
             let dir = ctx.app_handle().state::<AppState>().covers_dir.clone();
@@ -39,7 +62,8 @@ pub fn run() {
                     .map(|bytes| {
                         Response::builder()
                             .header(header::CONTENT_TYPE, "image/jpeg")
-                            .header(header::CACHE_CONTROL, "max-age=31536000, immutable")
+                            // Artwork can be replaced (editor, online), so the browser revalidates.
+                            .header(header::CACHE_CONTROL, "no-cache")
                             .body(bytes)
                             .unwrap()
                     })
@@ -66,32 +90,77 @@ pub fn run() {
                 .unwrap_or_default();
             let equalizer = eq::Equalizer::new(eq_settings);
             let covers_dir = data.join("covers");
+            let audio: player::AudioSettings = db
+                .get_setting("audio")
+                .and_then(|v| serde_json::from_str(&v).ok())
+                .unwrap_or_default();
+            let resume: Option<player::Resume> = db
+                .get_setting("resume")
+                .and_then(|v| serde_json::from_str(&v).ok());
+            let lastfm = lastfm::Lastfm::new(db.clone());
 
             // The media session needs the player's command channel, and the player
             // reports to the media session: connect them through a OnceLock.
             let session: Arc<OnceLock<Arc<media::MediaSession>>> = Arc::new(OnceLock::new());
             let handle = app.handle().clone();
             let session2 = session.clone();
-            let player = Player::spawn(db.clone(), equalizer.clone(), volume, move |state| {
-                let _ = handle.emit("player", state);
-                if let Some(m) = session2.get() {
-                    m.update(state);
-                }
-            });
+            let scrobbler = lastfm.clone();
+            let player = Player::spawn(
+                db.clone(),
+                equalizer.clone(),
+                volume,
+                audio.clone(),
+                resume,
+                move |state| {
+                    let _ = handle.emit("player", state);
+                    if let Some(m) = session2.get() {
+                        m.update(state);
+                    }
+                    scrobbler.on_state(state);
+                },
+            );
             let _ = session.set(media::MediaSession::start(
                 app.handle(),
                 db.clone(),
                 covers_dir.clone(),
                 player.sender(),
             ));
+            let settings = commands::app_settings(&db);
             app.manage(AppState {
                 db,
                 player,
                 covers_dir,
+                data_dir: data.clone(),
                 scanning: Arc::new(AtomicBool::new(false)),
+                scan_again: Arc::new(AtomicBool::new(false)),
+                watcher: watcher::LibraryWatcher::default(),
+                loudness_running: Arc::new(AtomicBool::new(false)),
+                loudness_cancel: Arc::new(AtomicBool::new(false)),
                 eq: equalizer,
+                audio: parking_lot::Mutex::new(audio),
+                lastfm,
             });
+            watcher::rewatch(app.handle());
+            if let Err(e) = tray::create(app.handle()) {
+                log::warn!("tray icon: {e}");
+            }
+            tray::register_shortcuts(app.handle(), settings.global_shortcuts);
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() != "main" {
+                    return;
+                }
+                let state = window.state::<AppState>();
+                // Remember the queue and position.
+                state.player.send(player::Cmd::Save);
+                // Keep playing in the menu bar / tray instead of quitting.
+                if commands::app_settings(&state.db).close_to_tray {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::library_stats,
@@ -137,7 +206,47 @@ pub fn run() {
             commands::get_eq,
             commands::set_eq,
             commands::eq_presets,
+            commands::move_in_queue,
+            commands::get_audio,
+            commands::set_audio,
+            commands::list_devices,
+            commands::analyze_loudness,
+            commands::cancel_loudness,
+            commands::loudness_pending,
+            commands::get_groups,
+            commands::get_group_albums,
+            commands::get_folder,
+            commands::get_smart_playlist,
+            commands::add_paths,
+            commands::get_tag_fields,
+            commands::edit_tags,
+            commands::find_artwork,
+            commands::set_artwork,
+            commands::find_lyrics_online,
+            commands::export_playlist,
+            commands::import_playlist,
+            commands::lastfm_info,
+            commands::lastfm_begin_auth,
+            commands::lastfm_complete_auth,
+            commands::lastfm_logout,
+            commands::get_app_settings,
+            commands::set_app_settings,
+            commands::platform,
+            commands::move_in_playlist,
+            tray::update_tray,
+            tray::toggle_mini_player,
+            tray::show_main_window,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Yorify");
+        .build(tauri::generate_context!())
+        .expect("error while running Yorify")
+        .run(|app, event| {
+            // macOS: clicking the Dock icon brings the hidden window back.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                tray::show_main(app);
+            }
+            if let tauri::RunEvent::ExitRequested { .. } = event {
+                app.state::<AppState>().player.send(player::Cmd::Save);
+            }
+        });
 }

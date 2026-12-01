@@ -13,7 +13,8 @@ use crate::db::Db;
 use crate::player::{Cmd, PlayerState};
 use parking_lot::Mutex;
 use souvlaki::{
-    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection,
+    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
+    SeekDirection,
 };
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -48,7 +49,11 @@ fn handle(app: &AppHandle, tx: &Sender<Cmd>, event: MediaControlEvent) {
         MediaControlEvent::Toggle => Cmd::Toggle,
         MediaControlEvent::Next => Cmd::Next,
         MediaControlEvent::Previous => Cmd::Prev,
-        MediaControlEvent::Seek(d) => Cmd::SeekBy(if d == SeekDirection::Forward { 10_000 } else { -10_000 }),
+        MediaControlEvent::Seek(d) => Cmd::SeekBy(if d == SeekDirection::Forward {
+            10_000
+        } else {
+            -10_000
+        }),
         MediaControlEvent::SeekBy(d, by) => {
             let ms = by.as_millis() as i64;
             Cmd::SeekBy(if d == SeekDirection::Forward { ms } else { -ms })
@@ -74,11 +79,18 @@ fn handle(app: &AppHandle, tx: &Sender<Cmd>, event: MediaControlEvent) {
 }
 
 impl MediaSession {
-    pub fn start(app: &AppHandle, db: Arc<Db>, covers: PathBuf, tx: Sender<Cmd>) -> Arc<MediaSession> {
+    pub fn start(
+        app: &AppHandle,
+        db: Arc<Db>,
+        covers: PathBuf,
+        tx: Sender<Cmd>,
+    ) -> Arc<MediaSession> {
         // Windows needs the window handle; raw pointers aren't Send, so pass it as a number.
         #[cfg(target_os = "windows")]
-        let hwnd: Option<usize> =
-            app.get_webview_window("main").and_then(|w| w.hwnd().ok()).map(|h| h.0 as usize);
+        let hwnd: Option<usize> = app
+            .get_webview_window("main")
+            .and_then(|w| w.hwnd().ok())
+            .map(|h| h.0 as usize);
         #[cfg(not(target_os = "windows"))]
         let hwnd: Option<usize> = None;
 
@@ -101,7 +113,12 @@ impl MediaSession {
                 Err(e) => log::warn!("media controls unavailable: {e:?}"),
             }
         });
-        Arc::new(MediaSession { app: app.clone(), db, covers, last: Mutex::new(Last::default()) })
+        Arc::new(MediaSession {
+            app: app.clone(),
+            db,
+            covers,
+            last: Mutex::new(Last::default()),
+        })
     }
 
     /// Called with every player update; only talks to the OS when something it shows changed.
@@ -119,15 +136,31 @@ impl MediaSession {
             last.at = Some(Instant::now());
             return;
         }
-        *last = Last { track: s.track_id, playing: s.playing, position_ms: s.position_ms, at: Some(Instant::now()) };
+        *last = Last {
+            track: s.track_id,
+            playing: s.playing,
+            position_ms: s.position_ms,
+            at: Some(Instant::now()),
+        };
         drop(last);
 
         let meta = if track_changed {
-            match s.track_id.and_then(|id| self.db.tracks_by_ids(&[id]).ok()).and_then(|v| v.into_iter().next()) {
+            match s
+                .track_id
+                .and_then(|id| self.db.tracks_by_ids(&[id]).ok())
+                .and_then(|v| v.into_iter().next())
+            {
                 Some(t) => {
                     let cover = crate::scanner::cover_path(&self.covers, t.album_id);
-                    let cover = (t.has_cover && cover.exists()).then(|| format!("file://{}", cover.display()));
-                    Some(Some((t.title, t.artist, t.album, cover, t.duration_ms as u64)))
+                    let cover = (t.has_cover && cover.exists())
+                        .then(|| format!("file://{}", cover.display()));
+                    Some(Some((
+                        t.title,
+                        t.artist,
+                        t.album,
+                        cover,
+                        t.duration_ms as u64,
+                    )))
                 }
                 None => Some(None),
             }

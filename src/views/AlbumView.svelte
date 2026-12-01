@@ -2,7 +2,7 @@
   import { api, type Album, type Track } from "../lib/api";
   import { longDuration } from "../lib/format";
   import { count, digits, name, t } from "../lib/i18n.svelte";
-  import { library, nav, player, toast } from "../lib/state.svelte";
+  import { library, nav, openArtwork, openMenu, openTagEditor, player, toast } from "../lib/state.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackList from "../components/TrackList.svelte";
@@ -57,6 +57,17 @@
             onclick={() => api.enqueue(tracks.map((tr) => tr.id), false).then(() => toast(t("toast.addedToQueue")))}
           >
             <Icon name="queue" size={18} />
+          </button>
+          <button
+            class="icon-btn"
+            aria-label={t("action.editTags")}
+            onclick={(e) =>
+              openMenu(e, [
+                { label: t("action.editTags"), action: () => openTagEditor(tracks.map((x) => x.id)) },
+                { label: t("action.findArtwork"), action: () => album && openArtwork(album.id, album.title) },
+              ])}
+          >
+            <Icon name="more" size={20} stroke={3} />
           </button>
         </div>
       </div>

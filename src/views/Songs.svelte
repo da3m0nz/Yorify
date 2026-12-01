@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Track, type TrackSort } from "../lib/api";
-  import { count, t } from "../lib/i18n.svelte";
-  import { library, openMenu, player, trackMenu } from "../lib/state.svelte";
+  import { count, t, t as tt } from "../lib/i18n.svelte";
+  import { library, openMenu, player, startDrag, trackMenu } from "../lib/state.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackRow from "../components/TrackRow.svelte";
 
@@ -18,7 +18,31 @@
   let height = $state(0);
   let scrollTop = $state(0);
   let headerH = $state(0);
-  let selected = $state<number | null>(null);
+  // Selected rows by index; ⇧ selects a range, ⌘/Ctrl adds or removes one.
+  let selected = $state(new Set<number>());
+  let anchor = -1;
+
+  function select(i: number, e: MouseEvent) {
+    const next = new Set(e.metaKey || e.ctrlKey ? selected : []);
+    if (e.shiftKey && anchor >= 0) {
+      for (let k = Math.min(anchor, i); k <= Math.max(anchor, i); k++) next.add(k);
+    } else if ((e.metaKey || e.ctrlKey) && selected.has(i)) next.delete(i);
+    else {
+      next.add(i);
+      anchor = i;
+    }
+    selected = next;
+  }
+
+  /** The selected songs that are loaded (a selection can span pages not fetched yet). */
+  async function pickedTracks(i: number): Promise<Track[]> {
+    if (!selected.has(i)) selected = new Set([i]);
+    const idx = [...selected].sort((a, b) => a - b);
+    const missing = idx.some((k) => !pages[Math.floor(k / PAGE)]?.[k % PAGE]);
+    if (!missing) return idx.map((k) => pages[Math.floor(k / PAGE)][k % PAGE]);
+    const ids = await api.trackIds(sort);
+    return api.tracks(idx.map((k) => ids[k]).filter((x) => x != null));
+  }
 
   $effect(() => {
     library.version;
@@ -84,12 +108,22 @@
             track={t}
             num={r.i + 1}
             showCover
-            selected={selected === r.i}
+            selected={selected.has(r.i)}
             onplay={() => playFrom(r.i)}
-            onselect={() => (selected = r.i)}
-            onmenu={(e) => {
-              selected = r.i;
-              openMenu(e, trackMenu([t]));
+            onselect={(e) => select(r.i, e)}
+            onmenu={async (e) => {
+              e.preventDefault();
+              const x = e.clientX,
+                y = e.clientY;
+              const picked = await pickedTracks(r.i);
+              openMenu(new MouseEvent("contextmenu", { clientX: x, clientY: y }), trackMenu(picked));
+            }}
+            ondragstart={(e) => {
+              const n = selected.has(r.i) ? selected.size : 1;
+              const ids = selected.has(r.i) && n > 1
+                ? [...selected].sort((a, b) => a - b).map((k) => pages[Math.floor(k / PAGE)]?.[k % PAGE]?.id).filter((x): x is number => x != null)
+                : [t.id];
+              startDrag(e, { ids, label: n > 1 ? tt("select.count", { n }) : t.title });
             }}
           />
         {:else}

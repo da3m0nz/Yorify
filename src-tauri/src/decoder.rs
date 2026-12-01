@@ -1,96 +1,63 @@
-//! Audio file decoder built directly on symphonia, exposed as a rodio `Source`.
+//! Audio file decoding, exposed as a rodio `Source` of interleaved `f32`.
 //!
-//! Compared to rodio's built-in decoder this one:
-//! * never panics on unusual files (rodio 0.20 panics on many M4A/AAC files),
-//! * enables symphonia's gapless mode, which trims MP3/AAC encoder delay and padding,
-//! * seeks sample-accurately,
-//! * skips over corrupt packets instead of stopping the track.
+//! Backends:
+//! * symphonia 0.6: FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, CAF, OGG Vorbis, plus
+//!   WavPack (`symphonia-codec-wavpack`) and Opus (`symphonia-opus`).
+//! * APE (Monkey's Audio): `ape-decoder`.
+//! * DSD: DSF read here (so it can seek by block), DFF through `dsd-file`;
+//!   both converted to PCM by `dsd-pcm` (linear-phase FIR, ≥120 dB stopband).
+//!
+//! Every backend skips corrupt data instead of stopping the track, seeks
+//! sample-accurately, and never panics the audio thread.
 
 use rodio::source::SeekError;
 use rodio::Source;
 use std::fs::File;
+use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::Duration;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions, CODEC_TYPE_NULL};
-use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo};
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
-use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
-use symphonia::core::units::{Time, TimeBase};
+
+/// One decoding backend. `read` appends one chunk of interleaved samples.
+trait Pcm: Send {
+    fn channels(&self) -> u16;
+    fn rate(&self) -> u32;
+    fn total_frames(&self) -> Option<u64>;
+    /// Appends samples to `out`; returns false at the end of the stream.
+    fn read(&mut self, out: &mut Vec<f32>) -> bool;
+    /// Moves near `frame`; returns how many frames must still be skipped.
+    fn seek(&mut self, frame: u64) -> Result<u64, String>;
+}
 
 pub struct AudioFile {
-    format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
-    track_id: u32,
-    time_base: Option<TimeBase>,
-    sample_buf: Option<SampleBuffer<f32>>,
-    sample_buf_fmt: Option<(u64, usize)>,
+    pcm: Box<dyn Pcm>,
     buf: Vec<f32>,
     pos: usize,
-    channels: u16,
-    rate: u32,
-    total: Option<Duration>,
-    /// Samples to drop after an accurate seek landed slightly early.
+    /// Samples to drop after a seek that landed early.
     skip: usize,
+}
+
+fn ext(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }
 
 impl AudioFile {
     pub fn open(path: &Path) -> Result<Self, String> {
-        let file = File::open(path).map_err(|e| e.to_string())?;
-        let mss = MediaSourceStream::new(
-            Box::new(file),
-            MediaSourceStreamOptions {
-                buffer_len: 256 * 1024,
-            },
-        );
-        let mut hint = Hint::new();
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            hint.with_extension(ext);
-        }
-        let fmt_opts = FormatOptions {
-            enable_gapless: true,
-            ..Default::default()
-        };
-        let probed = symphonia::default::get_probe()
-            .format(&hint, mss, &fmt_opts, &MetadataOptions::default())
-            .map_err(|e| format!("unsupported format: {e}"))?;
-        let format = probed.format;
-        let track = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-            .ok_or("no audio track")?;
-        let params = track.codec_params.clone();
-        let decoder = symphonia::default::get_codecs()
-            .make(&params, &DecoderOptions::default())
-            .map_err(|e| format!("unsupported codec: {e}"))?;
-        let total = match (params.n_frames, params.time_base) {
-            (Some(n), Some(tb)) => {
-                let t = tb.calc_time(n);
-                Some(Duration::from_secs(t.seconds) + Duration::from_secs_f64(t.frac))
-            }
-            (Some(n), None) => params
-                .sample_rate
-                .map(|r| Duration::from_secs_f64(n as f64 / r as f64)),
-            _ => None,
+        let pcm: Box<dyn Pcm> = match ext(path).as_str() {
+            "ape" => Box::new(ApePcm::open(path)?),
+            "dsf" => Box::new(DsfPcm::open(path)?),
+            "dff" => Box::new(DffPcm::open(path)?),
+            _ => Box::new(SymPcm::open(path)?),
         };
         let mut f = AudioFile {
-            track_id: track.id,
-            time_base: params.time_base,
-            format,
-            decoder,
-            sample_buf: None,
-            sample_buf_fmt: None,
-            buf: Vec::new(),
+            pcm,
+            buf: Vec::with_capacity(16384),
             pos: 0,
-            channels: params.channels.map(|c| c.count() as u16).unwrap_or(2),
-            rate: params.sample_rate.unwrap_or(44_100),
-            total,
             skip: 0,
         };
-        // Decode the first packet so the real channel layout and rate are known.
         if !f.refill() {
             return Err("file contains no decodable audio".into());
         }
@@ -98,55 +65,21 @@ impl AudioFile {
     }
 
     fn refill(&mut self) -> bool {
-        for _ in 0..10_000 {
-            let packet = match self.format.next_packet() {
-                Ok(p) => p,
-                Err(SymError::ResetRequired) => {
-                    self.decoder.reset();
-                    continue;
-                }
-                Err(_) => return false, // end of stream or unrecoverable I/O error
-            };
-            if packet.track_id() != self.track_id {
-                continue;
+        loop {
+            self.buf.clear();
+            self.pos = 0;
+            if !self.pcm.read(&mut self.buf) {
+                return false;
             }
-            match self.decoder.decode(&packet) {
-                Ok(decoded) => {
-                    let spec = *decoded.spec();
-                    let frames = decoded.capacity() as u64;
-                    if frames == 0 || decoded.frames() == 0 {
-                        continue;
-                    }
-                    let fits = self.sample_buf_fmt == Some((frames, spec.channels.count()))
-                        || matches!(self.sample_buf_fmt, Some((f, c)) if f >= frames && c == spec.channels.count());
-                    if !fits || self.sample_buf.is_none() {
-                        self.sample_buf = Some(SampleBuffer::new(frames, spec));
-                        self.sample_buf_fmt = Some((frames, spec.channels.count()));
-                    }
-                    let sb = self.sample_buf.as_mut().unwrap();
-                    sb.copy_interleaved_ref(decoded);
-                    self.buf.clear();
-                    self.buf.extend_from_slice(sb.samples());
-                    self.pos = 0;
-                    self.channels = spec.channels.count() as u16;
-                    self.rate = spec.rate;
-                    if self.skip > 0 {
-                        let n = self.skip.min(self.buf.len());
-                        self.pos = n;
-                        self.skip -= n;
-                        if self.pos >= self.buf.len() {
-                            continue;
-                        }
-                    }
-                    return true;
-                }
-                // Corrupt packet: skip it and keep playing.
-                Err(SymError::DecodeError(_)) => continue,
-                Err(SymError::IoError(_)) => continue,
-                Err(_) => return false,
+            if self.skip > 0 {
+                let n = self.skip.min(self.buf.len());
+                self.pos = n;
+                self.skip -= n;
+            }
+            if self.pos < self.buf.len() {
+                return true;
             }
         }
-        false
     }
 }
 
@@ -166,48 +99,589 @@ impl Iterator for AudioFile {
 
 impl Source for AudioFile {
     fn current_frame_len(&self) -> Option<usize> {
-        // Channel count / rate may only change at packet boundaries.
-        Some(self.buf.len().saturating_sub(self.pos).max(1))
+        // The format can only change between chunks.
+        Some((self.buf.len() - self.pos).max(1))
     }
 
     fn channels(&self) -> u16 {
-        self.channels
+        self.pcm.channels()
     }
 
     fn sample_rate(&self) -> u32 {
-        self.rate
+        self.pcm.rate()
     }
 
     fn total_duration(&self) -> Option<Duration> {
-        self.total
+        self.pcm
+            .total_frames()
+            .map(|n| Duration::from_secs_f64(n as f64 / self.pcm.rate().max(1) as f64))
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        let pos = match self.total {
-            Some(t) if pos >= t => t.saturating_sub(Duration::from_millis(1)),
-            _ => pos,
-        };
-        let to = SeekTo::Time {
-            time: Time::new(pos.as_secs(), pos.subsec_nanos() as f64 / 1e9),
-            track_id: Some(self.track_id),
-        };
-        let seeked = self
-            .format
-            .seek(SeekMode::Accurate, to)
-            .map_err(|e| SeekError::Other(Box::new(e)))?;
-        self.decoder.reset();
-        // The demuxer lands on a packet boundary at or before the target; drop the excess.
-        let early_ts = seeked.required_ts.saturating_sub(seeked.actual_ts);
-        let early_frames = match self.time_base {
-            Some(tb) => {
-                let t = tb.calc_time(early_ts);
-                ((t.seconds as f64 + t.frac) * self.rate as f64).round() as usize
-            }
-            None => early_ts as usize,
-        };
-        self.skip = early_frames * self.channels as usize;
+        let rate = self.pcm.rate() as f64;
+        let mut frame = (pos.as_secs_f64() * rate) as u64;
+        if let Some(total) = self.pcm.total_frames() {
+            frame = frame.min(total.saturating_sub(1));
+        }
+        let early = self
+            .pcm
+            .seek(frame)
+            .map_err(|e| SeekError::Other(Box::new(std::io::Error::other(e))))?;
+        self.skip = early as usize * self.pcm.channels() as usize;
         self.buf.clear();
         self.pos = 0;
         Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- symphonia
+
+use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions};
+use symphonia::core::codecs::registry::CodecRegistry;
+use symphonia::core::common::Tier;
+use symphonia::core::errors::Error as SymError;
+use symphonia::core::formats::probe::{Hint, Probe};
+use symphonia::core::formats::{FormatOptions, FormatReader, SeekMode, SeekTo, TrackType};
+use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions};
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::units::{Time, TimeBase, Timestamp};
+
+fn codecs() -> &'static CodecRegistry {
+    static R: OnceLock<CodecRegistry> = OnceLock::new();
+    R.get_or_init(|| {
+        let mut r = CodecRegistry::new();
+        symphonia::default::register_enabled_codecs(&mut r);
+        r.register_audio_decoder::<symphonia_codec_wavpack::WavPackDecoder>();
+        // Fallback tier: a future first-party Symphonia Opus decoder takes over automatically.
+        r.register_audio_decoder_at_tier::<symphonia_opus::OpusDecoder>(Tier::Fallback);
+        r
+    })
+}
+
+fn probe() -> &'static Probe {
+    static P: OnceLock<Probe> = OnceLock::new();
+    P.get_or_init(|| {
+        let mut p = Probe::default();
+        symphonia::default::register_enabled_formats(&mut p);
+        p.register_format::<symphonia_codec_wavpack::WavPackReader<'_>>();
+        p
+    })
+}
+
+struct SymPcm {
+    path: std::path::PathBuf,
+    /// Set once the reader reports the end of the stream.
+    ended: bool,
+    format: Box<dyn FormatReader>,
+    decoder: Box<dyn AudioDecoder>,
+    track_id: u32,
+    time_base: Option<TimeBase>,
+    channels: u16,
+    rate: u32,
+    total: Option<u64>,
+}
+
+impl SymPcm {
+    fn open(path: &Path) -> Result<Self, String> {
+        let file = File::open(path).map_err(|e| e.to_string())?;
+        let mss = MediaSourceStream::new(
+            Box::new(file),
+            MediaSourceStreamOptions {
+                buffer_len: 256 * 1024,
+            },
+        );
+        let mut hint = Hint::new();
+        hint.with_extension(&ext(path));
+        let format = probe()
+            .probe(
+                &hint,
+                mss,
+                FormatOptions::default(),
+                MetadataOptions::default(),
+            )
+            .map_err(|e| format!("unsupported format: {e}"))?;
+        let track = format
+            .default_track(TrackType::Audio)
+            .ok_or("no audio track")?;
+        let params = track
+            .codec_params
+            .as_ref()
+            .and_then(|p| p.audio())
+            .ok_or("no audio track")?
+            .clone();
+        let decoder = codecs()
+            .make_audio_decoder(&params, &AudioDecoderOptions::default().gapless(true))
+            .map_err(|e| format!("unsupported codec: {e}"))?;
+        let rate = params.sample_rate.unwrap_or(44_100);
+        let total = track.num_frames.or_else(|| {
+            let d = track.duration?;
+            let t = track.time_base?.calc_time(Timestamp::new(d.get() as i64))?;
+            Some((t.as_secs_f64() * rate as f64) as u64)
+        });
+        Ok(SymPcm {
+            path: path.to_path_buf(),
+            ended: false,
+            track_id: track.id,
+            time_base: track.time_base,
+            channels: params
+                .channels
+                .as_ref()
+                .map(|c| c.count() as u16)
+                .unwrap_or(2),
+            rate,
+            total,
+            format,
+            decoder,
+        })
+    }
+}
+
+impl Pcm for SymPcm {
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn total_frames(&self) -> Option<u64> {
+        self.total
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        for _ in 0..10_000 {
+            let packet = match self.format.next_packet() {
+                Ok(Some(p)) => p,
+                Ok(None) => {
+                    self.ended = true;
+                    return false;
+                }
+                Err(SymError::ResetRequired) => {
+                    self.decoder.reset();
+                    continue;
+                }
+                Err(SymError::IoError(_)) => return false,
+                Err(_) => continue, // damaged container data: try the next packet
+            };
+            if packet.track_id != self.track_id {
+                continue;
+            }
+            match self.decoder.decode(&packet) {
+                Ok(buf) => {
+                    let n = buf.samples_interleaved();
+                    if n == 0 {
+                        continue;
+                    }
+                    let spec = buf.spec();
+                    self.channels = spec.channels().count() as u16;
+                    self.rate = spec.rate();
+                    let start = out.len();
+                    out.resize(start + n, 0.0);
+                    buf.copy_to_slice_interleaved(&mut out[start..]);
+                    return true;
+                }
+                // A corrupt packet: skip it and keep playing.
+                Err(SymError::DecodeError(_)) | Err(SymError::IoError(_)) => continue,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        // Some readers (MP4 in symphonia 0.6) produce no packets after a seek once they
+        // reached the end of the file, so start from a freshly opened file.
+        if self.ended {
+            *self = SymPcm::open(&self.path)?;
+        }
+        let secs = frame as f64 / self.rate.max(1) as f64;
+        let time = Time::try_from_secs_f64(secs).ok_or("bad seek position")?;
+        let seeked = self
+            .format
+            .seek(
+                SeekMode::Accurate,
+                SeekTo::Time {
+                    time,
+                    track_id: Some(self.track_id),
+                },
+            )
+            .map_err(|e| e.to_string())?;
+        self.decoder.reset();
+        // The demuxer lands on a packet boundary at or before the target.
+        let early_ts = seeked
+            .required_ts
+            .get()
+            .saturating_sub(seeked.actual_ts.get())
+            .max(0);
+        let early = match self
+            .time_base
+            .and_then(|tb| tb.calc_time(Timestamp::new(early_ts)))
+        {
+            Some(t) => (t.as_secs_f64() * self.rate as f64).round() as u64,
+            None => early_ts as u64,
+        };
+        Ok(early)
+    }
+}
+
+// ---------------------------------------------------------------- APE
+
+struct ApePcm {
+    dec: ape_decoder::ApeDecoder<BufReader<File>>,
+    next_frame: u32,
+    channels: u16,
+    rate: u32,
+    bits: u16,
+    float: bool,
+    signed8: bool,
+    total: u64,
+}
+
+impl ApePcm {
+    fn open(path: &Path) -> Result<Self, String> {
+        let f = File::open(path).map_err(|e| e.to_string())?;
+        let dec = ape_decoder::ApeDecoder::new(BufReader::with_capacity(256 * 1024, f))
+            .map_err(|e| e.to_string())?;
+        let i = dec.info().clone();
+        if i.is_big_endian {
+            return Err("big-endian APE files are not supported".into());
+        }
+        Ok(ApePcm {
+            channels: i.channels,
+            rate: i.sample_rate,
+            bits: i.bits_per_sample,
+            float: i.is_floating_point,
+            signed8: i.is_signed_8bit,
+            total: i.total_samples,
+            next_frame: 0,
+            dec,
+        })
+    }
+}
+
+impl Pcm for ApePcm {
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn total_frames(&self) -> Option<u64> {
+        Some(self.total)
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        while self.next_frame < self.dec.total_frames() {
+            let idx = self.next_frame;
+            self.next_frame += 1;
+            let Ok(bytes) = self.dec.decode_frame(idx) else {
+                continue;
+            }; // skip a damaged frame
+            match (self.bits, self.float) {
+                (8, _) => out.extend(bytes.iter().map(|&b| {
+                    if self.signed8 {
+                        b as i8 as f32 / 128.0
+                    } else {
+                        (b as f32 - 128.0) / 128.0
+                    }
+                })),
+                (16, _) => out.extend(
+                    bytes
+                        .chunks_exact(2)
+                        .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0),
+                ),
+                (24, _) => out.extend(bytes.chunks_exact(3).map(|c| {
+                    (i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8) as f32 / 8_388_608.0
+                })),
+                (32, true) => out.extend(
+                    bytes
+                        .chunks_exact(4)
+                        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])),
+                ),
+                (32, false) => out.extend(bytes.chunks_exact(4).map(|c| {
+                    i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2_147_483_648.0
+                })),
+                _ => return false,
+            }
+            return true;
+        }
+        false
+    }
+
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        let r = self.dec.seek(frame).map_err(|e| e.to_string())?;
+        self.next_frame = r.frame_index;
+        Ok(r.skip_samples as u64)
+    }
+}
+
+// ---------------------------------------------------------------- DSD
+
+/// DSD rate → PCM via a decimator. 1 bit = +1.0 / 0 = -1.0, so 0 dB SACD is -6 dBFS;
+/// that gain is restored here so DSD plays as loud as the same album on CD.
+const DSD_GAIN: f32 = 2.0;
+
+struct DsfPcm {
+    file: BufReader<File>,
+    dec: dsd_pcm::Decimator,
+    channels: usize,
+    block: usize,
+    data_bytes_per_channel: u64,
+    /// Index of the next block group (one block per channel) to read.
+    next_block: u64,
+    blocks: Vec<Vec<u8>>,
+    tmp: Vec<f64>,
+    finished: bool,
+}
+
+const DSF_DATA_OFFSET: u64 = 92;
+
+impl DsfPcm {
+    fn open(path: &Path) -> Result<Self, String> {
+        let mut file =
+            BufReader::with_capacity(256 * 1024, File::open(path).map_err(|e| e.to_string())?);
+        let h = dsd_file::dsf::read_header(&mut file).map_err(|e| e.to_string())?;
+        let order = if h.bits_per_sample == 1 {
+            dsd_pcm::BitOrder::LsbFirst
+        } else {
+            dsd_pcm::BitOrder::MsbFirst
+        };
+        let dec = dsd_pcm::Decimator::new(h.sample_rate, h.channels as usize)
+            .map_err(|e| format!("{e:?}"))?
+            .with_bit_order(order);
+        Ok(DsfPcm {
+            file,
+            channels: h.channels as usize,
+            block: h.block_size as usize,
+            data_bytes_per_channel: h.payload_bytes_per_channel(),
+            next_block: 0,
+            blocks: vec![vec![0; h.block_size as usize]; h.channels as usize],
+            tmp: Vec::new(),
+            finished: false,
+            dec,
+        })
+    }
+}
+
+impl Pcm for DsfPcm {
+    fn channels(&self) -> u16 {
+        self.channels as u16
+    }
+    fn rate(&self) -> u32 {
+        self.dec.output_rate()
+    }
+    fn total_frames(&self) -> Option<u64> {
+        Some(self.dec.output_frames(self.data_bytes_per_channel * 8))
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        if self.finished {
+            return false;
+        }
+        let consumed = self.next_block * self.block as u64;
+        if consumed >= self.data_bytes_per_channel {
+            self.finished = true;
+            self.tmp.clear();
+            self.dec.finish(&mut self.tmp);
+            out.extend(self.tmp.iter().map(|&s| s as f32 * DSD_GAIN));
+            return !self.tmp.is_empty();
+        }
+        // DSF stores one block per channel in turn; the last group may be partly padding.
+        let useful = (self.data_bytes_per_channel - consumed).min(self.block as u64) as usize;
+        for ch in 0..self.channels {
+            if self.file.read_exact(&mut self.blocks[ch]).is_err() {
+                self.finished = true;
+                return false;
+            }
+        }
+        self.next_block += 1;
+        let planar: Vec<&[u8]> = self.blocks.iter().map(|b| &b[..useful]).collect();
+        self.tmp.clear();
+        if self.dec.process_planar(&planar, &mut self.tmp).is_err() {
+            return false;
+        }
+        out.extend(self.tmp.iter().map(|&s| s as f32 * DSD_GAIN));
+        true
+    }
+
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        // Output frame k corresponds to DSD bit k × factor; blocks hold block × 8 bits.
+        let bit = frame * self.dec.factor() as u64;
+        let block = bit / (self.block as u64 * 8);
+        let offset = DSF_DATA_OFFSET + block * self.block as u64 * self.channels as u64;
+        self.file
+            .seek(SeekFrom::Start(offset))
+            .map_err(|e| e.to_string())?;
+        self.next_block = block;
+        self.finished = false;
+        self.dec.reset();
+        let landed = self.dec.output_frames(block * self.block as u64 * 8);
+        Ok(frame - landed)
+    }
+}
+
+/// DSDIFF: read straight through with `dsd-file` (it can't seek, so a seek reopens
+/// the file and skips ahead; DFF files are rare compared with DSF).
+struct DffPcm {
+    path: std::path::PathBuf,
+    reader: dsd_file::DsdReader<BufReader<File>>,
+    dec: dsd_pcm::Decimator,
+    channels: usize,
+    sample_count: u64,
+    tmp: Vec<f64>,
+    finished: bool,
+}
+
+impl DffPcm {
+    fn open(path: &Path) -> Result<Self, String> {
+        let f = BufReader::with_capacity(256 * 1024, File::open(path).map_err(|e| e.to_string())?);
+        let reader = dsd_file::DsdReader::new(f).map_err(|e| e.to_string())?;
+        if reader.is_dst() {
+            return Err("DST-compressed DSDIFF files are not supported".into());
+        }
+        let dec = dsd_pcm::Decimator::new(reader.sample_rate(), reader.channels())
+            .map_err(|e| format!("{e:?}"))?;
+        Ok(DffPcm {
+            path: path.to_path_buf(),
+            channels: reader.channels(),
+            sample_count: reader.sample_count(),
+            reader,
+            dec,
+            tmp: Vec::new(),
+            finished: false,
+        })
+    }
+}
+
+impl Pcm for DffPcm {
+    fn channels(&self) -> u16 {
+        self.channels as u16
+    }
+    fn rate(&self) -> u32 {
+        self.dec.output_rate()
+    }
+    fn total_frames(&self) -> Option<u64> {
+        Some(self.dec.output_frames(self.sample_count))
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        if self.finished {
+            return false;
+        }
+        self.tmp.clear();
+        match self.reader.next_sound() {
+            Ok(Some(dsd_file::Sound::Dsd(bytes))) => {
+                if self.dec.process_interleaved(bytes, &mut self.tmp).is_err() {
+                    return false;
+                }
+            }
+            Ok(Some(_)) => return false,
+            Ok(None) | Err(_) => {
+                self.finished = true;
+                self.dec.finish(&mut self.tmp);
+                if self.tmp.is_empty() {
+                    return false;
+                }
+            }
+        }
+        out.extend(self.tmp.iter().map(|&s| s as f32 * DSD_GAIN));
+        true
+    }
+
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        let fresh = DffPcm::open(&self.path)?;
+        *self = fresh;
+        Ok(frame) // skipped by AudioFile, decoding from the start
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A first-order sigma-delta modulator: turns a sine into 1-bit DSD.
+    fn dsd_sine(rate: u32, secs: f64, freq: f64, amp: f64) -> Vec<u8> {
+        let n = (rate as f64 * secs) as usize / 8 * 8;
+        let mut out = vec![0u8; n / 8];
+        let mut acc = 0.0f64;
+        for i in 0..n {
+            let x = amp * (2.0 * std::f64::consts::PI * freq * i as f64 / rate as f64).sin();
+            let y = if acc >= 0.0 { 1.0 } else { -1.0 };
+            acc += x - y;
+            if y > 0.0 {
+                out[i / 8] |= 1 << (i % 8); // DSF: least significant bit first
+            }
+        }
+        out
+    }
+
+    fn write_dsf(path: &Path, rate: u32, channels: &[Vec<u8>]) {
+        // Minimal DSF writer: DSD chunk, fmt chunk, data chunk with 4096-byte blocks.
+        let block = 4096usize;
+        let per_ch = channels[0].len();
+        let groups = per_ch.div_ceil(block);
+        let mut data = Vec::new();
+        for g in 0..groups {
+            for ch in channels {
+                let mut b = vec![0u8; block];
+                let end = ((g + 1) * block).min(per_ch);
+                b[..end - g * block].copy_from_slice(&ch[g * block..end]);
+                data.extend(b);
+            }
+        }
+        let mut f = Vec::new();
+        let total = 28 + 52 + 12 + data.len() as u64;
+        f.extend(b"DSD ");
+        f.extend(28u64.to_le_bytes());
+        f.extend(total.to_le_bytes());
+        f.extend(0u64.to_le_bytes());
+        f.extend(b"fmt ");
+        f.extend(52u64.to_le_bytes());
+        f.extend(1u32.to_le_bytes()); // version
+        f.extend(0u32.to_le_bytes()); // DSD raw
+        f.extend(2u32.to_le_bytes()); // stereo
+        f.extend((channels.len() as u32).to_le_bytes());
+        f.extend(rate.to_le_bytes());
+        f.extend(1u32.to_le_bytes()); // LSB first
+        f.extend(((per_ch * 8) as u64).to_le_bytes());
+        f.extend((block as u32).to_le_bytes());
+        f.extend(0u32.to_le_bytes());
+        f.extend(b"data");
+        f.extend((12 + data.len() as u64).to_le_bytes());
+        f.extend(data);
+        std::fs::write(path, f).unwrap();
+    }
+
+    #[test]
+    fn dsf_decodes_and_seeks() {
+        let rate = 2_822_400;
+        let ch = dsd_sine(rate, 2.0, 1000.0, 0.5);
+        let dir = std::env::temp_dir().join(format!("yorify-dsd-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("tone.dsf");
+        write_dsf(&p, rate, &[ch.clone(), ch]);
+
+        let mut f = AudioFile::open(&p).unwrap();
+        assert_eq!(f.channels(), 2);
+        assert_eq!(f.sample_rate(), 88_200);
+        let total = f.total_duration().unwrap().as_secs_f64();
+        assert!((total - 2.0).abs() < 0.01, "{total}");
+        let s: Vec<f32> = (&mut f).collect();
+        let frames = s.len() / 2;
+        assert!((frames as f64 / 88_200.0 - 2.0).abs() < 0.01, "{frames}");
+        // A 0.5-amplitude sine is about 0.5 × DSD_GAIN / √2 RMS after conversion.
+        let mid = &s[s.len() / 4..s.len() * 3 / 4];
+        let rms = (mid.iter().map(|x| x * x).sum::<f32>() / mid.len() as f32).sqrt();
+        assert!(
+            (rms - 0.5 * DSD_GAIN / 2f32.sqrt()).abs() < 0.08,
+            "rms {rms}"
+        );
+
+        f.try_seek(Duration::from_millis(1500)).unwrap();
+        let rest = (&mut f).count() / 2;
+        assert!(
+            (rest as f64 / 88_200.0 - 0.5).abs() < 0.01,
+            "after seek {rest}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

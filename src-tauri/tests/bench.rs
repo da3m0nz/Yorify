@@ -5,9 +5,9 @@
 use lofty::config::WriteOptions;
 use lofty::prelude::*;
 use lofty::tag::{Tag, TagType};
-use yorify_lib::{db::Db, scanner};
 use std::path::PathBuf;
 use std::time::Instant;
+use yorify_lib::{db::Db, scanner};
 
 const ALBUMS: usize = 2000;
 const PER_ALBUM: usize = 10;

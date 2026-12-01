@@ -6,7 +6,7 @@ use crate::scanner::{self, ScanProgress};
 use crate::AppState;
 use serde::Serialize;
 use std::sync::atomic::Ordering;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 type R<T> = Result<T, String>;
 
@@ -29,13 +29,17 @@ pub fn get_folders(s: State<AppState>) -> R<Vec<String>> {
 #[tauri::command]
 pub fn add_folder(s: State<AppState>, app: AppHandle, path: String) -> R<()> {
     s.db.add_folder(&path).map_err(e)?;
-    start_scan(s, app)
+    crate::watcher::rewatch(&app);
+    spawn_scan(&app);
+    Ok(())
 }
 
 #[tauri::command]
 pub fn remove_folder(s: State<AppState>, app: AppHandle, path: String) -> R<()> {
     s.db.remove_folder(&path).map_err(e)?;
-    start_scan(s, app)
+    crate::watcher::rewatch(&app);
+    spawn_scan(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -46,21 +50,32 @@ pub fn is_scanning(s: State<AppState>) -> bool {
 /// Starts a background scan. Progress arrives as `scan-progress` events and the
 /// result as a `scan-done` event.
 #[tauri::command]
-pub fn start_scan(s: State<AppState>, app: AppHandle) -> R<()> {
+pub fn start_scan(app: AppHandle) -> R<()> {
+    spawn_scan(&app);
+    Ok(())
+}
+
+/// Starts a scan, or asks for one more after the scan that is running (a folder
+/// changed while it was being read).
+pub fn spawn_scan(app: &AppHandle) {
+    let s = app.state::<AppState>();
     if s.scanning.swap(true, Ordering::SeqCst) {
-        return Ok(());
+        s.scan_again.store(true, Ordering::SeqCst);
+        return;
     }
     let db = s.db.clone();
     let covers = s.covers_dir.clone();
     let flag = s.scanning.clone();
-    std::thread::spawn(move || {
+    let again = s.scan_again.clone();
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        again.store(false, Ordering::SeqCst);
         let roots = db.folders().unwrap_or_default();
         let app2 = app.clone();
         let progress = move |p: ScanProgress| {
             let _ = app2.emit("scan-progress", p);
         };
         let result = scanner::scan(&db, &roots, &covers, &progress);
-        flag.store(false, Ordering::SeqCst);
         match result {
             Ok(summary) => {
                 log::info!("scan finished: {summary:?}");
@@ -70,8 +85,14 @@ pub fn start_scan(s: State<AppState>, app: AppHandle) -> R<()> {
                 let _ = app.emit("scan-error", err.to_string());
             }
         }
+        if !again.load(Ordering::SeqCst) {
+            flag.store(false, Ordering::SeqCst);
+            // A request that arrived just now still gets its scan.
+            if !again.load(Ordering::SeqCst) || flag.swap(true, Ordering::SeqCst) {
+                break;
+            }
+        }
     });
-    Ok(())
 }
 
 #[derive(Serialize)]
@@ -295,11 +316,16 @@ pub fn get_queue(s: State<AppState>) -> R<Vec<Track>> {
 
 #[tauri::command]
 pub async fn get_lyrics(s: State<'_, AppState>, id: i64) -> R<Option<crate::lyrics::Lyrics>> {
-    let Some(path) = s.db.track_path(id).map_err(e)? else { return Ok(None) };
+    let Some(path) = s.db.track_path(id).map_err(e)? else {
+        return Ok(None);
+    };
+    let saved = s.data_dir.join("lyrics").join(format!("{id}.lrc"));
     // Reading tags is file I/O: keep it off the main thread.
-    tauri::async_runtime::spawn_blocking(move || crate::lyrics::load(std::path::Path::new(&path)))
-        .await
-        .map_err(e)
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::lyrics::load(std::path::Path::new(&path), Some(&saved))
+    })
+    .await
+    .map_err(e)
 }
 
 // ---------------- equalizer ----------------
@@ -324,5 +350,439 @@ pub struct EqPreset {
 
 #[tauri::command]
 pub fn eq_presets() -> Vec<EqPreset> {
-    crate::eq::PRESETS.iter().map(|(id, gains)| EqPreset { id, gains: *gains }).collect()
+    crate::eq::PRESETS
+        .iter()
+        .map(|(id, gains)| EqPreset { id, gains: *gains })
+        .collect()
+}
+
+#[tauri::command]
+pub fn move_in_queue(s: State<AppState>, from: usize, to: usize) {
+    s.player.send(Cmd::Move { from, to });
+}
+
+// ---------------- audio output ----------------
+
+#[tauri::command]
+pub fn get_audio(s: State<AppState>) -> crate::player::AudioSettings {
+    s.audio.lock().clone()
+}
+
+#[tauri::command]
+pub fn set_audio(s: State<AppState>, settings: crate::player::AudioSettings) -> R<()> {
+    let mut a = settings;
+    a.rg_preamp = a.rg_preamp.clamp(-12.0, 12.0);
+    a.crossfade = a.crossfade.clamp(0.0, 12.0);
+    *s.audio.lock() = a.clone();
+    s.db.set_setting("audio", &serde_json::to_string(&a).map_err(e)?)
+        .map_err(e)?;
+    s.player.send(Cmd::SetAudio(a));
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct Devices {
+    devices: Vec<String>,
+    default: Option<String>,
+    /// Exclusive mode exists only on Windows.
+    exclusive_supported: bool,
+}
+
+#[tauri::command]
+pub async fn list_devices() -> Devices {
+    // Enumerating devices can block for a moment; keep it off the main thread.
+    tauri::async_runtime::spawn_blocking(|| Devices {
+        devices: crate::output::list_devices(),
+        default: crate::output::default_device_name(),
+        exclusive_supported: cfg!(target_os = "windows"),
+    })
+    .await
+    .unwrap_or(Devices {
+        devices: vec![],
+        default: None,
+        exclusive_supported: false,
+    })
+}
+
+// ---------------- loudness ----------------
+
+#[tauri::command]
+pub fn loudness_pending(s: State<AppState>) -> i64 {
+    crate::loudness::pending(&s.db)
+}
+
+/// Measures songs without ReplayGain in the background (`loudness-progress`, `loudness-done`).
+#[tauri::command]
+pub fn analyze_loudness(s: State<AppState>, app: AppHandle) {
+    if s.loudness_running.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    s.loudness_cancel.store(false, Ordering::SeqCst);
+    let db = s.db.clone();
+    let running = s.loudness_running.clone();
+    let cancel = s.loudness_cancel.clone();
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+        let progress = move |p: crate::loudness::Progress| {
+            let _ = app2.emit("loudness-progress", p);
+        };
+        let n = crate::loudness::analyze(&db, &cancel, &progress).unwrap_or(0);
+        running.store(false, Ordering::SeqCst);
+        let _ = app.emit("loudness-done", n);
+    });
+}
+
+#[tauri::command]
+pub fn cancel_loudness(s: State<AppState>) {
+    s.loudness_cancel.store(true, Ordering::SeqCst);
+}
+
+// ---------------- browsing ----------------
+
+#[derive(Serialize)]
+pub struct Groups {
+    genres: Vec<crate::db::Group>,
+    decades: Vec<crate::db::Group>,
+}
+
+#[tauri::command]
+pub fn get_groups(s: State<AppState>) -> R<Groups> {
+    Ok(Groups {
+        genres: s.db.genres().map_err(e)?,
+        decades: s.db.decades().map_err(e)?,
+    })
+}
+
+#[tauri::command]
+pub fn get_group_albums(s: State<AppState>, kind: String, key: String) -> R<Vec<Album>> {
+    s.db.albums_where(&kind, &key).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct FolderView {
+    folders: Vec<crate::db::Group>,
+    tracks: Vec<Track>,
+}
+
+/// One level of a library folder; `dir` empty lists the library folders themselves.
+#[tauri::command]
+pub fn get_folder(s: State<AppState>, dir: String) -> R<FolderView> {
+    if dir.is_empty() {
+        let folders =
+            s.db.folders()
+                .map_err(e)?
+                .into_iter()
+                .map(|f| crate::db::Group {
+                    key: f,
+                    album_count: 0,
+                    track_count: 0,
+                    cover_album_id: None,
+                })
+                .collect();
+        return Ok(FolderView {
+            folders,
+            tracks: vec![],
+        });
+    }
+    let (folders, tracks) = s.db.folder(&dir).map_err(e)?;
+    Ok(FolderView { folders, tracks })
+}
+
+#[tauri::command]
+pub fn get_smart_playlist(s: State<AppState>, id: String) -> R<Vec<Track>> {
+    s.db.smart_playlist(&id).map_err(e)
+}
+
+// ---------------- drag and drop ----------------
+
+#[derive(Serialize)]
+pub struct Dropped {
+    /// Songs ready to play, in the order they were dropped.
+    track_ids: Vec<i64>,
+    /// Folders added to the library.
+    folders: usize,
+}
+
+/// Files and folders dropped on the window: folders join the library; songs are
+/// added (if they aren't in it yet) and returned so they can play right away.
+#[tauri::command]
+pub async fn add_paths(s: State<'_, AppState>, app: AppHandle, paths: Vec<String>) -> R<Dropped> {
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let (ids, folders) = tauri::async_runtime::spawn_blocking(move || -> R<(Vec<i64>, usize)> {
+        let mut files = vec![];
+        let mut folders = 0;
+        for p in &paths {
+            let path = std::path::Path::new(p);
+            if path.is_dir() {
+                db.add_folder(p).map_err(e)?;
+                folders += 1;
+            } else if path
+                .extension()
+                .and_then(|x| x.to_str())
+                .map(|x| scanner::AUDIO_EXTS.contains(&x.to_ascii_lowercase().as_str()))
+                .unwrap_or(false)
+            {
+                files.push(p.clone());
+            }
+        }
+        let known = db.track_ids_by_paths(&files).map_err(e)?;
+        let new: Vec<String> = files
+            .iter()
+            .zip(&known)
+            .filter(|(_, k)| k.is_none())
+            .map(|(f, _)| f.clone())
+            .collect();
+        if !new.is_empty() {
+            crate::tags::refresh(&db, &covers, &new, Default::default()).map_err(e)?;
+            // Songs outside the library folders are kept as "external" (not removed by scans).
+            let roots = db.folders().map_err(e)?;
+            let c = db.conn.lock();
+            let mut st = c
+                .prepare("UPDATE tracks SET external = 1 WHERE path = ?")
+                .map_err(e)?;
+            for p in &new {
+                if !roots.iter().any(|r| std::path::Path::new(p).starts_with(r)) {
+                    st.execute([p]).map_err(e)?;
+                }
+            }
+        }
+        let ids = db
+            .track_ids_by_paths(&files)
+            .map_err(e)?
+            .into_iter()
+            .flatten()
+            .collect();
+        Ok((ids, folders))
+    })
+    .await
+    .map_err(e)??;
+    if folders > 0 {
+        crate::watcher::rewatch(&app);
+        spawn_scan(&app);
+    }
+    let _ = app.emit("library-changed", ());
+    Ok(Dropped {
+        track_ids: ids,
+        folders,
+    })
+}
+
+// ---------------- tag and cover editor ----------------
+
+#[tauri::command]
+pub fn get_tag_fields(s: State<AppState>, ids: Vec<i64>) -> R<Vec<crate::tags::TagFields>> {
+    crate::tags::fields(&s.db, &ids).map_err(e)
+}
+
+/// Writes tags (and optionally a front cover read from `cover_path`) to the songs' files.
+#[tauri::command]
+pub async fn edit_tags(
+    s: State<'_, AppState>,
+    app: AppHandle,
+    ids: Vec<i64>,
+    edit: crate::tags::TagEdit,
+    cover_path: Option<String>,
+) -> R<crate::tags::EditResult> {
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        let cover = match cover_path {
+            Some(p) => Some(std::fs::read(&p).map_err(e)?),
+            None => None,
+        };
+        crate::tags::edit(&db, &covers, &ids, &edit, cover.as_deref()).map_err(e)
+    })
+    .await
+    .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}
+
+#[tauri::command]
+pub async fn find_artwork(
+    s: State<'_, AppState>,
+    album_id: i64,
+) -> R<Vec<crate::online::ArtworkChoice>> {
+    let Some((album, _)) = s.db.album(album_id).map_err(e)? else {
+        return Ok(vec![]);
+    };
+    crate::online::find_artwork(&album.title, &album.artist)
+        .await
+        .inspect_err(|err| eprintln!("artwork search: {err}"))
+}
+
+/// Uses an image as an album's artwork: from the online choices (`url`) or a file (`path`).
+/// With `save_to_files`, it is also written into each song of the album.
+#[tauri::command]
+pub async fn set_artwork(
+    s: State<'_, AppState>,
+    app: AppHandle,
+    album_id: i64,
+    url: Option<String>,
+    path: Option<String>,
+    save_to_files: bool,
+) -> R<()> {
+    let bytes = match (url, path) {
+        (Some(u), _) => crate::online::download_image(&u).await?,
+        (None, Some(p)) => std::fs::read(&p).map_err(e)?,
+        _ => return Err("no image".into()),
+    };
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || -> R<()> {
+        if save_to_files {
+            let ids: Vec<i64> = db
+                .album(album_id)
+                .map_err(e)?
+                .map(|(_, t)| t.iter().map(|t| t.id).collect())
+                .unwrap_or_default();
+            crate::tags::edit(&db, &covers, &ids, &Default::default(), Some(&bytes)).map_err(e)?;
+        }
+        scanner::set_album_cover(&db, &covers, album_id, &bytes)
+    })
+    .await
+    .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+/// Looks up lyrics online (LRCLIB) and keeps them in Yorify's data folder.
+#[tauri::command]
+pub async fn find_lyrics_online(
+    s: State<'_, AppState>,
+    id: i64,
+) -> R<Option<crate::lyrics::Lyrics>> {
+    let Some(t) = s.db.tracks_by_ids(&[id]).map_err(e)?.into_iter().next() else {
+        return Ok(None);
+    };
+    let Some(text) =
+        crate::online::find_lyrics(&t.title, &t.artist, &t.album, t.duration_ms as f64 / 1000.0)
+            .await?
+    else {
+        return Ok(None);
+    };
+    let dir = s.data_dir.join("lyrics");
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    std::fs::write(dir.join(format!("{id}.lrc")), &text).map_err(e)?;
+    Ok(crate::lyrics::parse(&text, "online"))
+}
+
+// ---------------- M3U ----------------
+
+#[tauri::command]
+pub fn export_playlist(s: State<AppState>, id: i64, path: String) -> R<()> {
+    let tracks = s.db.playlist_tracks(id).map_err(e)?;
+    let rows: Vec<_> = tracks
+        .into_iter()
+        .map(|t| (t.path, t.artist, t.title, t.duration_ms))
+        .collect();
+    crate::m3u::write(std::path::Path::new(&path), &rows).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct Imported {
+    id: i64,
+    found: usize,
+    missing: usize,
+}
+
+/// Creates a playlist from an M3U file; songs outside the library are added to it.
+#[tauri::command]
+pub async fn import_playlist(s: State<'_, AppState>, app: AppHandle, path: String) -> R<Imported> {
+    let p = std::path::PathBuf::from(&path);
+    let files: Vec<String> = crate::m3u::read(&p)
+        .map_err(e)?
+        .into_iter()
+        .map(|f| f.to_string_lossy().to_string())
+        .collect();
+    let existing: Vec<String> = files
+        .iter()
+        .filter(|f| std::path::Path::new(f).is_file())
+        .cloned()
+        .collect();
+    let missing = files.len() - existing.len();
+    let dropped = add_paths(s.clone(), app.clone(), existing).await?;
+    let name = p
+        .file_stem()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "Playlist".into());
+    let id = s.db.create_playlist(&name).map_err(e)?;
+    s.db.add_to_playlist(id, &dropped.track_ids).map_err(e)?;
+    Ok(Imported {
+        id,
+        found: dropped.track_ids.len(),
+        missing,
+    })
+}
+
+// ---------------- Last.fm ----------------
+
+#[tauri::command]
+pub fn lastfm_info(s: State<AppState>) -> crate::lastfm::LastfmInfo {
+    s.lastfm.info()
+}
+
+#[tauri::command]
+pub async fn lastfm_begin_auth(s: State<'_, AppState>) -> R<String> {
+    s.lastfm.begin_auth().await
+}
+
+#[tauri::command]
+pub async fn lastfm_complete_auth(s: State<'_, AppState>) -> R<String> {
+    s.lastfm.complete_auth().await
+}
+
+#[tauri::command]
+pub fn lastfm_logout(s: State<AppState>) {
+    s.lastfm.logout()
+}
+
+// ---------------- app settings ----------------
+
+#[derive(Serialize, serde::Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct AppSettings {
+    /// Closing the window keeps Yorify playing in the menu bar / tray.
+    pub close_to_tray: bool,
+    pub global_shortcuts: bool,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        AppSettings {
+            close_to_tray: true,
+            global_shortcuts: true,
+        }
+    }
+}
+
+pub fn app_settings(db: &crate::db::Db) -> AppSettings {
+    db.get_setting("app")
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn get_app_settings(s: State<AppState>) -> AppSettings {
+    app_settings(&s.db)
+}
+
+#[tauri::command]
+pub fn set_app_settings(s: State<AppState>, app: AppHandle, settings: AppSettings) -> R<()> {
+    s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
+        .map_err(e)?;
+    crate::tray::register_shortcuts(&app, settings.global_shortcuts);
+    Ok(())
+}
+
+/// The platform, so the interface shows only what applies (exclusive mode is Windows only).
+#[tauri::command]
+pub fn platform() -> &'static str {
+    std::env::consts::OS
+}
+
+#[tauri::command]
+pub fn move_in_playlist(s: State<AppState>, id: i64, from: usize, to: usize) -> R<()> {
+    s.db.move_in_playlist(id, from, to).map_err(e)
 }

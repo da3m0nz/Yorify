@@ -19,7 +19,7 @@ pub struct Line {
 pub struct Lyrics {
     pub synced: bool,
     pub lines: Vec<Line>,
-    /// "file" (a .lrc next to the song) or "tags".
+    /// "file" (a .lrc next to the song), "tags", or "online" (downloaded by Yorify).
     pub source: &'static str,
 }
 
@@ -27,7 +27,10 @@ pub struct Lyrics {
 /// usual encoding of older Persian and Arabic .lrc files.
 fn decode(bytes: &[u8]) -> String {
     if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(bytes) {
-        return enc.decode_without_bom_handling(&bytes[bom..]).0.into_owned();
+        return enc
+            .decode_without_bom_handling(&bytes[bom..])
+            .0
+            .into_owned();
     }
     match std::str::from_utf8(bytes) {
         Ok(s) => s.to_string(),
@@ -38,10 +41,18 @@ fn decode(bytes: &[u8]) -> String {
 fn sidecar(track: &Path) -> Option<PathBuf> {
     let stem = track.file_stem()?.to_string_lossy().to_lowercase();
     let dir = track.parent()?;
-    std::fs::read_dir(dir).ok()?.filter_map(Result::ok).map(|e| e.path()).find(|p| {
-        p.extension().map(|e| e.eq_ignore_ascii_case("lrc")).unwrap_or(false)
-            && p.file_stem().map(|s| s.to_string_lossy().to_lowercase() == stem).unwrap_or(false)
-    })
+    std::fs::read_dir(dir)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|e| e.path())
+        .find(|p| {
+            p.extension()
+                .map(|e| e.eq_ignore_ascii_case("lrc"))
+                .unwrap_or(false)
+                && p.file_stem()
+                    .map(|s| s.to_string_lossy().to_lowercase() == stem)
+                    .unwrap_or(false)
+        })
 }
 
 fn embedded(track: &Path) -> Option<String> {
@@ -58,7 +69,9 @@ fn embedded(track: &Path) -> Option<String> {
     None
 }
 
-pub fn load(track: &Path) -> Option<Lyrics> {
+/// Lyrics for a song: a `.lrc` next to it, then its tags, then lyrics Yorify
+/// downloaded earlier (`saved`, in Yorify's data folder).
+pub fn load(track: &Path, saved: Option<&Path>) -> Option<Lyrics> {
     if let Some(p) = sidecar(track) {
         if let Ok(bytes) = std::fs::read(&p) {
             if let Some(l) = parse(&decode(&bytes), "file") {
@@ -66,7 +79,11 @@ pub fn load(track: &Path) -> Option<Lyrics> {
             }
         }
     }
-    embedded(track).and_then(|s| parse(&s, "tags"))
+    if let Some(l) = embedded(track).and_then(|s| parse(&s, "tags")) {
+        return Some(l);
+    }
+    let text = std::fs::read_to_string(saved?).ok()?;
+    parse(&text, "online")
 }
 
 /// `[mm:ss]`, `[mm:ss.xx]`, `[mm:ss.xxx]` or `[mm:ss:xx]` → milliseconds.
@@ -139,11 +156,17 @@ pub fn parse(text: &str, source: &'static str) -> Option<Lyrics> {
         let text = strip_word_times(line);
         if times.is_empty() {
             if !raw.trim_start().starts_with('[') || !raw.contains(':') {
-                plain.push(Line { time_ms: None, text: raw.trim().to_string() });
+                plain.push(Line {
+                    time_ms: None,
+                    text: raw.trim().to_string(),
+                });
             }
         } else {
             for t in times {
-                timed.push(Line { time_ms: Some(t), text: text.clone() });
+                timed.push(Line {
+                    time_ms: Some(t),
+                    text: text.clone(),
+                });
             }
         }
     }
@@ -153,7 +176,11 @@ pub fn parse(text: &str, source: &'static str) -> Option<Lyrics> {
             l.time_ms = l.time_ms.map(|t| (t as i64 - offset).max(0) as u64);
         }
         timed.sort_by_key(|l| l.time_ms);
-        return Some(Lyrics { synced: true, lines: timed, source });
+        return Some(Lyrics {
+            synced: true,
+            lines: timed,
+            source,
+        });
     }
     // Plain text: trim blank lines at the ends, keep single blank lines as stanza breaks.
     while plain.first().is_some_and(|l| l.text.is_empty()) {
@@ -163,7 +190,11 @@ pub fn parse(text: &str, source: &'static str) -> Option<Lyrics> {
         plain.pop();
     }
     plain.dedup_by(|a, b| a.text.is_empty() && b.text.is_empty());
-    (!plain.is_empty()).then_some(Lyrics { synced: false, lines: plain, source })
+    (!plain.is_empty()).then_some(Lyrics {
+        synced: false,
+        lines: plain,
+        source,
+    })
 }
 
 #[cfg(test)]
@@ -178,8 +209,20 @@ mod tests {
         )
         .unwrap();
         assert!(l.synced);
-        let v: Vec<_> = l.lines.iter().map(|l| (l.time_ms.unwrap(), l.text.as_str())).collect();
-        assert_eq!(v, [(11_500, "First line"), (15_000, "Second line"), (19_500, "Chorus"), (61_750, "Chorus")]);
+        let v: Vec<_> = l
+            .lines
+            .iter()
+            .map(|l| (l.time_ms.unwrap(), l.text.as_str()))
+            .collect();
+        assert_eq!(
+            v,
+            [
+                (11_500, "First line"),
+                (15_000, "Second line"),
+                (19_500, "Chorus"),
+                (61_750, "Chorus")
+            ]
+        );
     }
 
     #[test]
@@ -193,7 +236,9 @@ mod tests {
     #[test]
     fn persian_windows_1256() {
         // "سلام" in Windows-1256.
-        let bytes = [b'[', b'0', b'0', b':', b'0', b'1', b'.', b'0', b'0', b']', 0xD3, 0xE1, 0xC7, 0xE3];
+        let bytes = [
+            b'[', b'0', b'0', b':', b'0', b'1', b'.', b'0', b'0', b']', 0xD3, 0xE1, 0xC7, 0xE3,
+        ];
         let l = parse(&decode(&bytes), "file").unwrap();
         assert_eq!(l.lines[0].text, "سلام");
         assert_eq!(l.lines[0].time_ms, Some(1000));

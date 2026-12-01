@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Album } from "../lib/api";
   import { digits, name, t } from "../lib/i18n.svelte";
-  import { nav, openMenu, player, toast } from "../lib/state.svelte";
+  import { nav, openArtwork, openMenu, openTagEditor, player, toast } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
 
@@ -26,6 +26,15 @@
     { label: t("action.addToQueue"), action: () => enqueue(false) },
     { label: "", separator: true },
     { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: album.artist }) },
+    { label: "", separator: true },
+    {
+      label: t("action.editTags"),
+      action: async () => {
+        const d = await api.album(album.id);
+        if (d) openTagEditor(d.tracks.map((x) => x.id));
+      },
+    },
+    { label: t("action.findArtwork"), action: () => openArtwork(album.id, album.title) },
   ];
 </script>
 

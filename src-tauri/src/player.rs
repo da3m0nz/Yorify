@@ -3,17 +3,25 @@
 //!
 //! * Gapless: the next track is decoded into the same sink a few seconds before
 //!   the current one ends, so albums play without a gap.
-//! * Sample-rate matching: when a track starts fresh, the output device is
-//!   reopened at the file's native rate (if the device supports it), so 44.1k
-//!   files are not resampled to 48k and back.
+//! * Crossfade (optional): between unrelated songs the next one fades in on a
+//!   second sink while the current one fades out, sample-accurately. Songs that
+//!   follow each other on the same album always stay gapless.
+//! * Sample-rate matching: a track that starts fresh reopens the device at the
+//!   file's own rate when the device supports it.
+//! * ReplayGain (optional), output device choice, WASAPI exclusive mode.
+//! * Resume: the queue and position are saved and restored at the next start.
+//! * Recovery: if the device stops (unplugged DAC), playback moves to a working
+//!   device at the same position.
 
 use crate::db::Db;
 use crate::decoder::AudioFile;
 use crate::eq::{EqSource, Equalizer};
+use crate::output::Output;
 use parking_lot::Mutex;
-use rodio::cpal::traits::{DeviceTrait, HostTrait};
-use rodio::{cpal, OutputStream, OutputStreamHandle, Sink, Source};
+use rodio::source::SeekError;
+use rodio::{Sink, Source};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -21,6 +29,9 @@ use std::time::{Duration, Instant};
 const PRELOAD_BEFORE_END: Duration = Duration::from_secs(8);
 const TICK: Duration = Duration::from_millis(100);
 const EMIT_EVERY: Duration = Duration::from_millis(250);
+const SAVE_EVERY: Duration = Duration::from_secs(5);
+/// Position not moving for this long while playing means the device stopped.
+const STALL: Duration = Duration::from_secs(3);
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +40,54 @@ pub enum Repeat {
     Off,
     All,
     One,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RgMode {
+    #[default]
+    Off,
+    Track,
+    Album,
+    /// Album gain when playing an album in order, track gain otherwise.
+    Auto,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(default)]
+pub struct AudioSettings {
+    /// Output device name; `None` follows the system default.
+    pub device: Option<String>,
+    /// WASAPI exclusive mode (Windows only).
+    pub exclusive: bool,
+    pub replaygain: RgMode,
+    /// Gain added to ReplayGain, in dB (-12..12).
+    pub rg_preamp: f32,
+    /// Crossfade length in seconds; 0 turns it off.
+    pub crossfade: f32,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        AudioSettings {
+            device: None,
+            exclusive: false,
+            replaygain: RgMode::Off,
+            rg_preamp: 0.0,
+            crossfade: 0.0,
+        }
+    }
+}
+
+/// What is restored at the next start.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Resume {
+    pub queue: Vec<i64>,
+    pub original: Vec<i64>,
+    pub index: usize,
+    pub position_ms: u64,
+    pub shuffle: bool,
+    pub repeat: Repeat,
 }
 
 #[derive(Debug)]
@@ -55,7 +114,15 @@ pub enum Cmd {
         next: bool,
     },
     Remove(usize),
+    /// Moves a queue entry (drag and drop in the queue).
+    Move {
+        from: usize,
+        to: usize,
+    },
     ClearUpcoming,
+    SetAudio(AudioSettings),
+    /// Saves the resume state now (the app is closing).
+    Save,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -70,6 +137,10 @@ pub struct PlayerState {
     pub repeat: Repeat,
     pub volume: f32,
     pub output_rate: Option<u32>,
+    pub output_device: Option<String>,
+    pub exclusive: bool,
+    /// ReplayGain applied to the current song, in dB.
+    pub gain_db: Option<f32>,
     /// Bumped whenever the queue contents change, so the UI knows to refetch it.
     pub queue_version: u64,
     pub error: Option<String>,
@@ -91,6 +162,8 @@ impl Player {
         db: Arc<Db>,
         eq: Arc<Equalizer>,
         volume: f32,
+        audio: AudioSettings,
+        resume: Option<Resume>,
         emit: impl Fn(&PlayerState) + Send + 'static,
     ) -> Player {
         let (tx, rx) = channel::<Cmd>();
@@ -101,12 +174,18 @@ impl Player {
         std::thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
-                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume);
+                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume, audio);
+                if let Some(r) = resume {
+                    e.restore(r);
+                }
                 loop {
                     match rx.recv_timeout(TICK) {
                         Ok(cmd) => e.handle(cmd),
                         Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => break,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            e.save();
+                            break;
+                        }
                     }
                     e.tick();
                 }
@@ -124,11 +203,102 @@ impl Player {
     }
 }
 
-struct Output {
-    _stream: OutputStream,
-    handle: OutputStreamHandle,
+// ------------------------------------------------------------------ shaping
+
+/// Ask a playing source to fade out over a number of milliseconds (0 = no fade).
+/// Each source converts it at its own sample rate.
+#[derive(Default)]
+pub struct FadeCtl {
+    fade_out_ms: AtomicU64,
+}
+
+/// Applies ReplayGain and equal-power fades, sample-accurately.
+struct Shaped<S> {
+    inner: S,
+    ctl: Arc<FadeCtl>,
+    gain: f32,
+    fade_in: u64,
+    frame: u64,
+    ch_i: u16,
+    out_start: u64,
+    out_len: u64,
+}
+
+fn shaped<S: Source<Item = f32>>(inner: S, gain: f32, fade_in: u64) -> (Shaped<S>, Arc<FadeCtl>) {
+    let ctl = Arc::new(FadeCtl::default());
+    (
+        Shaped {
+            inner,
+            ctl: ctl.clone(),
+            gain,
+            fade_in,
+            frame: 0,
+            ch_i: 0,
+            out_start: u64::MAX,
+            out_len: 0,
+        },
+        ctl,
+    )
+}
+
+impl<S: Source<Item = f32>> Iterator for Shaped<S> {
+    type Item = f32;
+
+    #[inline]
+    fn next(&mut self) -> Option<f32> {
+        if self.ch_i == 0 && self.out_start == u64::MAX {
+            let ms = self.ctl.fade_out_ms.load(Ordering::Relaxed);
+            if ms > 0 {
+                self.out_start = self.frame;
+                self.out_len = (ms * self.inner.sample_rate() as u64 / 1000).max(1);
+            }
+        }
+        let mut g = self.gain;
+        if self.frame < self.fade_in {
+            g *= (std::f32::consts::FRAC_PI_2 * self.frame as f32 / self.fade_in as f32).sin();
+        }
+        if self.out_start != u64::MAX {
+            let t = (self.frame - self.out_start) as f32 / self.out_len as f32;
+            if t >= 1.0 {
+                return None; // faded out: this source is done
+            }
+            g *= (std::f32::consts::FRAC_PI_2 * t).cos();
+        }
+        let s = self.inner.next()? * g;
+        self.ch_i += 1;
+        if self.ch_i >= self.inner.channels().max(1) {
+            self.ch_i = 0;
+            self.frame += 1;
+        }
+        Some(s)
+    }
+}
+
+impl<S: Source<Item = f32>> Source for Shaped<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        self.inner.current_frame_len()
+    }
+    fn channels(&self) -> u16 {
+        self.inner.channels()
+    }
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        self.fade_in = 0;
+        self.ch_i = 0;
+        self.inner.try_seek(pos)
+    }
+}
+
+// ------------------------------------------------------------------ engine
+
+struct Current {
     sink: Sink,
-    rate: u32,
+    ctl: Arc<FadeCtl>,
 }
 
 struct Engine {
@@ -136,82 +306,44 @@ struct Engine {
     eq: Arc<Equalizer>,
     shared: Arc<Mutex<Shared>>,
     emit: Box<dyn Fn(&PlayerState) + Send>,
+    audio: AudioSettings,
     out: Option<Output>,
+    cur: Option<Current>,
+    /// Songs fading out after a crossfade started.
+    fading: Vec<Sink>,
     queue: Vec<i64>,
     /// Queue in its original order, restored when shuffle is turned off.
     original: Vec<i64>,
     index: usize,
-    /// Track already appended to the sink after the current one (gapless).
-    preloaded: Option<i64>,
+    /// Track already appended to the current sink after this one (gapless).
+    preloaded: Option<(i64, Arc<FadeCtl>)>,
     duration: Duration,
     playing: bool,
     counted: bool,
     shuffle: bool,
     repeat: Repeat,
     volume: f32,
+    gain_db: Option<f32>,
     queue_version: u64,
     error: Option<String>,
     last_emit: Instant,
+    last_save: Instant,
+    /// Position restored from the last session, applied when playback starts.
+    pending_pos: Option<Duration>,
+    /// Watchdog: last position seen and when it last changed.
+    last_pos: Duration,
+    last_move: Instant,
+    recoveries: u32,
 }
 
-fn open_decoder(eq: &Arc<Equalizer>, path: &str) -> Result<EqSource<AudioFile>, String> {
+fn open_decoder(path: &str) -> Result<AudioFile, String> {
     // Never let a malformed file take down the audio thread.
     std::panic::catch_unwind(|| AudioFile::open(std::path::Path::new(path)))
         .unwrap_or_else(|_| Err("decoder crashed".into()))
-        .map(|f| eq.wrap(f))
         .map_err(|e| format!("{path}: {e}"))
 }
 
-/// Opens the default device, at `rate` when the device supports it.
-fn open_output(rate: u32) -> Result<Output, String> {
-    let host = cpal::default_host();
-    let device = host
-        .default_output_device()
-        .ok_or("No audio output device found")?;
-    let native = device.supported_output_configs().ok().and_then(|configs| {
-        let mut matching: Vec<_> = configs
-            .filter(|c| {
-                c.channels() >= 2 && c.min_sample_rate().0 <= rate && c.max_sample_rate().0 >= rate
-            })
-            .collect();
-        // Prefer stereo float output.
-        matching.sort_by_key(|c| {
-            (
-                c.channels() != 2,
-                c.sample_format() != cpal::SampleFormat::F32,
-            )
-        });
-        matching
-            .into_iter()
-            .next()
-            .map(|c| c.with_sample_rate(cpal::SampleRate(rate)))
-    });
-    let (stream, handle, actual) = match native {
-        Some(cfg) => match OutputStream::try_from_device_config(&device, cfg.clone()) {
-            Ok((s, h)) => (s, h, cfg.sample_rate().0),
-            Err(_) => fallback_output(&device)?,
-        },
-        None => fallback_output(&device)?,
-    };
-    let sink = Sink::try_new(&handle).map_err(|e| e.to_string())?;
-    Ok(Output {
-        _stream: stream,
-        handle,
-        sink,
-        rate: actual,
-    })
-}
-
-fn fallback_output(
-    device: &cpal::Device,
-) -> Result<(OutputStream, OutputStreamHandle, u32), String> {
-    let rate = device
-        .default_output_config()
-        .map(|c| c.sample_rate().0)
-        .unwrap_or(0);
-    let (s, h) = OutputStream::try_from_device(device).map_err(|e| e.to_string())?;
-    Ok((s, h, rate))
-}
+type Chain = Shaped<EqSource<AudioFile>>;
 
 impl Engine {
     fn new(
@@ -220,13 +352,17 @@ impl Engine {
         shared: Arc<Mutex<Shared>>,
         emit: Box<dyn Fn(&PlayerState) + Send>,
         volume: f32,
+        audio: AudioSettings,
     ) -> Self {
         Engine {
             db,
             eq,
             shared,
             emit,
+            audio,
             out: None,
+            cur: None,
+            fading: vec![],
             queue: vec![],
             original: vec![],
             index: 0,
@@ -237,9 +373,15 @@ impl Engine {
             shuffle: false,
             repeat: Repeat::Off,
             volume: volume.clamp(0.0, 1.0),
+            gain_db: None,
             queue_version: 0,
             error: None,
             last_emit: Instant::now(),
+            last_save: Instant::now(),
+            pending_pos: None,
+            last_pos: Duration::ZERO,
+            last_move: Instant::now(),
+            recoveries: 0,
         }
     }
 
@@ -249,10 +391,10 @@ impl Engine {
     }
 
     fn position(&self) -> Duration {
-        self.out
-            .as_ref()
-            .map(|o| o.sink.get_pos())
-            .unwrap_or_default()
+        match &self.cur {
+            Some(c) if !c.sink.empty() => c.sink.get_pos(),
+            _ => self.pending_pos.unwrap_or_default(),
+        }
     }
 
     fn snapshot(&self) -> PlayerState {
@@ -267,6 +409,9 @@ impl Engine {
             repeat: self.repeat,
             volume: self.volume,
             output_rate: self.out.as_ref().map(|o| o.rate),
+            output_device: self.out.as_ref().map(|o| o.device.clone()),
+            exclusive: self.out.as_ref().map(|o| o.exclusive).unwrap_or(false),
+            gain_db: self.gain_db,
             queue_version: self.queue_version,
             error: self.error.clone(),
         }
@@ -285,8 +430,45 @@ impl Engine {
         self.last_emit = Instant::now();
     }
 
+    // ------------------------------------------------------------ resume
+
+    fn restore(&mut self, r: Resume) {
+        if r.queue.is_empty() {
+            return;
+        }
+        self.index = r.index.min(r.queue.len() - 1);
+        self.original = if r.original.is_empty() {
+            r.queue.clone()
+        } else {
+            r.original
+        };
+        self.queue = r.queue;
+        self.shuffle = r.shuffle;
+        self.repeat = r.repeat;
+        self.pending_pos = Some(Duration::from_millis(r.position_ms));
+        self.duration = self.db_duration(self.queue[self.index]);
+        self.queue_version += 1;
+        self.publish();
+    }
+
+    fn save(&mut self) {
+        let r = Resume {
+            queue: self.queue.clone(),
+            original: self.original.clone(),
+            index: self.index,
+            position_ms: self.position().as_millis() as u64,
+            shuffle: self.shuffle,
+            repeat: self.repeat,
+        };
+        if let Ok(json) = serde_json::to_string(&r) {
+            let _ = self.db.set_setting("resume", &json);
+        }
+        self.last_save = Instant::now();
+    }
+
     fn queue_changed(&mut self) {
         self.queue_version += 1;
+        self.save();
     }
 
     fn shuffle_keep_current(&mut self) {
@@ -299,21 +481,120 @@ impl Engine {
         self.index = 0;
     }
 
-    /// Starts playing `queue[index]` from the beginning, replacing whatever is in the sink.
-    fn start(&mut self, index: usize) {
+    // ------------------------------------------------------------ sources
+
+    /// ReplayGain for `queue[index]`, as a linear factor and in dB.
+    fn replaygain(&self, index: usize) -> (f32, Option<f32>) {
+        if self.audio.replaygain == RgMode::Off {
+            return (1.0, None);
+        }
+        let Some(&id) = self.queue.get(index) else {
+            return (1.0, None);
+        };
+        let Some((tg, tp, ag, ap)) = self.db.replaygain(id) else {
+            return (1.0, None);
+        };
+        let album = match self.audio.replaygain {
+            RgMode::Album => true,
+            RgMode::Track | RgMode::Off => false,
+            RgMode::Auto => {
+                // Playing an album in order: a neighbour in the queue is the same album.
+                let album_of = |i: usize| {
+                    self.queue
+                        .get(i)
+                        .and_then(|&x| self.db.album_pos(x))
+                        .map(|a| a.0)
+                };
+                let me = album_of(index);
+                me.is_some()
+                    && !self.shuffle
+                    && (index.checked_sub(1).map(album_of) == Some(me) || album_of(index + 1) == me)
+            }
+        };
+        let (g, p) = if album {
+            (ag.or(tg), ap.or(tp))
+        } else {
+            (tg.or(ag), tp.or(ap))
+        };
+        let Some(g) = g else { return (1.0, None) };
+        let db = g as f32 + self.audio.rg_preamp;
+        let mut lin = 10f32.powf(db / 20.0);
+        // Never let the gain push the loudest sample over full scale.
+        if let Some(p) = p.filter(|p| *p > 0.0) {
+            lin = lin.min(1.0 / p as f32);
+        }
+        (lin, Some(20.0 * lin.log10()))
+    }
+
+    fn make_source(
+        &self,
+        index: usize,
+        new_chain: bool,
+        fade_in_secs: f32,
+    ) -> Result<(Chain, Arc<FadeCtl>, Option<f32>), String> {
+        let id = *self.queue.get(index).ok_or("no such track")?;
+        let path = self
+            .db
+            .track_path(id)
+            .map_err(|e| e.to_string())?
+            .ok_or("Track not found")?;
+        let dec = open_decoder(&path)?;
+        let rate = dec.sample_rate();
+        let eqd = if new_chain {
+            self.eq.wrap_new_chain(dec)
+        } else {
+            self.eq.wrap(dec)
+        };
+        let (gain, gain_db) = self.replaygain(index);
+        let (s, ctl) = shaped(eqd, gain, (fade_in_secs * rate as f32) as u64);
+        Ok((s, ctl, gain_db))
+    }
+
+    fn ensure_output(&mut self, rate: u32) -> Result<(), String> {
+        let ok = matches!(&self.out, Some(o) if o.rate == rate && o.alive());
+        if !ok {
+            self.drop_sinks();
+            self.out = None;
+            self.out = Some(Output::open(
+                self.audio.device.as_deref(),
+                rate,
+                self.audio.exclusive,
+            )?);
+        }
+        Ok(())
+    }
+
+    fn drop_sinks(&mut self) {
+        if let Some(c) = self.cur.take() {
+            c.sink.stop();
+        }
+        for s in self.fading.drain(..) {
+            s.stop();
+        }
+        self.preloaded = None;
+    }
+
+    /// Starts playing `queue[index]`, from `at` or the beginning.
+    fn start_at(&mut self, index: usize, at: Option<Duration>) {
         // Skip unreadable files, but never loop forever.
         let mut i = index;
         for _ in 0..self.queue.len().min(50) {
-            let Some(&id) = self.queue.get(i) else { break };
-            match self.load_fresh(id) {
+            if i >= self.queue.len() {
+                break;
+            }
+            match self.load(i, at) {
                 Ok(()) => {
                     self.index = i;
                     self.error = None;
+                    self.pending_pos = None;
+                    self.last_pos = at.unwrap_or_default();
+                    self.last_move = Instant::now();
+                    self.save();
                     self.publish();
                     return;
                 }
                 Err(e) => {
-                    log::warn!("cannot play {id}: {e}");
+                    log::warn!("cannot play {}: {e}", self.queue[i]);
                     self.error = Some(e);
                     i += 1;
                 }
@@ -322,38 +603,29 @@ impl Engine {
         self.stop();
     }
 
-    fn load_fresh(&mut self, id: i64) -> Result<(), String> {
-        let path = self
-            .db
-            .track_path(id)
-            .map_err(|e| e.to_string())?
-            .ok_or("Track not found")?;
-        let dec = open_decoder(&self.eq, &path)?;
-        let rate = dec.sample_rate();
-        self.duration = dec.total_duration().unwrap_or_else(|| self.db_duration(id));
+    fn start(&mut self, index: usize) {
+        self.start_at(index, None);
+    }
 
-        let need_new = match &self.out {
-            Some(o) => o.rate != rate,
-            None => true,
-        };
-        if need_new {
-            if let Some(o) = self.out.take() {
-                o.sink.stop();
-            }
-            match open_output(rate) {
-                Ok(o) => self.out = Some(o),
-                Err(e) => return Err(e),
+    fn load(&mut self, index: usize, at: Option<Duration>) -> Result<(), String> {
+        let (src, ctl, gain_db) = self.make_source(index, true, 0.0)?;
+        self.duration = src
+            .total_duration()
+            .unwrap_or_else(|| self.db_duration(self.queue[index]));
+        self.ensure_output(src.sample_rate())?;
+        self.drop_sinks();
+        let sink = self.out.as_ref().ok_or("no output")?.new_sink()?;
+        sink.set_volume(self.gain());
+        sink.append(src);
+        if let Some(at) = at.filter(|t| !t.is_zero()) {
+            // Seek through the sink so its position reports the new place.
+            if sink.try_seek(at).is_err() {
+                log::warn!("couldn't continue at {at:?}");
             }
         }
-        let gain = self.gain();
-        let out = self.out.as_mut().unwrap();
-        // A stopped sink cannot be reused; make a fresh one on the same stream.
-        out.sink.stop();
-        out.sink = Sink::try_new(&out.handle).map_err(|e| e.to_string())?;
-        out.sink.set_volume(gain);
-        out.sink.append(dec);
+        self.cur = Some(Current { sink, ctl });
+        self.gain_db = gain_db;
         self.playing = true;
-        self.preloaded = None;
         self.counted = false;
         Ok(())
     }
@@ -370,11 +642,8 @@ impl Engine {
     }
 
     fn stop(&mut self) {
-        if let Some(o) = &self.out {
-            o.sink.stop();
-        }
+        self.drop_sinks();
         self.playing = false;
-        self.preloaded = None;
         self.publish();
     }
 
@@ -394,6 +663,27 @@ impl Engine {
         }
     }
 
+    /// The next song continues this one on its album (next track number), so it
+    /// must stay gapless even with crossfade on.
+    fn continues_album(&self, next: usize) -> bool {
+        let (Some(&a), Some(&b)) = (self.queue.get(self.index), self.queue.get(next)) else {
+            return false;
+        };
+        if a == b {
+            return true; // repeat one
+        }
+        match (self.db.album_pos(a), self.db.album_pos(b)) {
+            (Some((aa, ad, at)), Some((ba, bd, bt))) if aa == ba => match (at, bt) {
+                (Some(at), Some(bt)) => {
+                    (ad == bd && bt == at + 1)
+                        || (bd.unwrap_or(1) == ad.unwrap_or(1) + 1 && bt == 1)
+                }
+                _ => true,
+            },
+            _ => false,
+        }
+    }
+
     fn count_play_if_due(&mut self) {
         if self.counted {
             return;
@@ -407,6 +697,25 @@ impl Engine {
             }
             self.counted = true;
         }
+    }
+
+    fn set_playing(&mut self, on: bool) {
+        if let Some(c) = &self.cur {
+            if on {
+                c.sink.play();
+            } else {
+                c.sink.pause();
+            }
+        }
+        for s in &self.fading {
+            if on {
+                s.play();
+            } else {
+                s.pause();
+            }
+        }
+        self.playing = on;
+        self.last_move = Instant::now();
     }
 
     fn handle(&mut self, cmd: Cmd) {
@@ -429,31 +738,27 @@ impl Engine {
                     }
                     self.shuffle_keep_current();
                 }
+                self.pending_pos = None;
                 self.queue_changed();
                 self.start(self.index);
             }
             Cmd::Toggle => {
-                if let Some(o) = &self.out {
-                    if self.playing {
-                        o.sink.pause();
-                        self.playing = false;
-                    } else if o.sink.empty() {
-                        if !self.queue.is_empty() {
-                            self.start(self.index);
-                            return;
-                        }
-                    } else {
-                        o.sink.play();
-                        self.playing = true;
-                    }
+                let has_audio = self.cur.as_ref().map(|c| !c.sink.empty()).unwrap_or(false);
+                if self.playing {
+                    self.set_playing(false);
+                    self.save();
+                } else if has_audio {
+                    self.set_playing(true);
                 } else if !self.queue.is_empty() {
-                    self.start(self.index);
+                    let at = self.pending_pos.take();
+                    self.start_at(self.index, at);
                     return;
                 }
                 self.publish();
             }
             Cmd::Next => {
                 self.count_play_if_due();
+                self.pending_pos = None;
                 match self.next_index(true) {
                     Some(i) => self.start(i),
                     None => self.stop(),
@@ -463,6 +768,7 @@ impl Engine {
                 if self.position() > Duration::from_secs(3) || self.index == 0 {
                     self.seek(Duration::ZERO);
                 } else {
+                    self.pending_pos = None;
                     self.start(self.index - 1);
                 }
             }
@@ -485,8 +791,11 @@ impl Engine {
             Cmd::Volume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
                 let g = self.gain();
-                if let Some(o) = &self.out {
-                    o.sink.set_volume(g);
+                if let Some(c) = &self.cur {
+                    c.sink.set_volume(g);
+                }
+                for s in &self.fading {
+                    s.set_volume(g);
                 }
                 let _ = self.db.set_setting("volume", &self.volume.to_string());
                 self.publish();
@@ -509,10 +818,12 @@ impl Engine {
             }
             Cmd::Repeat(r) => {
                 self.repeat = r;
+                self.save();
                 self.publish();
             }
             Cmd::JumpTo(i) => {
                 if i < self.queue.len() {
+                    self.pending_pos = None;
                     self.start(i);
                 }
             }
@@ -545,31 +856,91 @@ impl Engine {
                     self.publish();
                 }
             }
+            Cmd::Move { from, to } => {
+                if from < self.queue.len()
+                    && to < self.queue.len()
+                    && from != to
+                    && from != self.index
+                {
+                    let id = self.queue.remove(from);
+                    self.queue.insert(to, id);
+                    // Keep pointing at the song that is playing.
+                    if from < self.index && to >= self.index {
+                        self.index -= 1;
+                    } else if from > self.index && to <= self.index {
+                        self.index += 1;
+                    }
+                    self.queue_changed();
+                    self.publish();
+                }
+            }
             Cmd::ClearUpcoming => {
                 self.queue.truncate(self.index + 1);
                 self.original = self.queue.clone();
                 self.queue_changed();
                 self.publish();
             }
+            Cmd::SetAudio(a) => {
+                let reopen = a.device != self.audio.device || a.exclusive != self.audio.exclusive;
+                self.audio = a;
+                if reopen {
+                    self.reopen_here();
+                }
+                self.publish();
+            }
+            Cmd::Save => self.save(),
+        }
+    }
+
+    /// Reopens the output (new device or mode, or the old one failed) and continues
+    /// the current song from the same position.
+    fn reopen_here(&mut self) {
+        let pos = self.position();
+        let was_playing = self.playing;
+        self.drop_sinks();
+        self.out = None;
+        if self.queue.is_empty() {
+            return;
+        }
+        if was_playing {
+            self.start_at(self.index, Some(pos));
+        } else {
+            self.pending_pos = Some(pos);
         }
     }
 
     fn seek(&mut self, to: Duration) {
-        if let Some(o) = &self.out {
-            if o.sink.try_seek(to).is_err() {
-                log::warn!("seek failed");
-            }
+        // A seek ends any crossfade still in progress.
+        for s in self.fading.drain(..) {
+            s.stop();
         }
+        match &self.cur {
+            Some(c) if !c.sink.empty() => {
+                if c.sink.try_seek(to).is_err() {
+                    log::warn!("seek failed");
+                }
+            }
+            _ => self.pending_pos = Some(to),
+        }
+        self.last_pos = to;
+        self.last_move = Instant::now();
         self.publish();
     }
 
+    fn sink_len(&self) -> usize {
+        self.cur.as_ref().map(|c| c.sink.len()).unwrap_or(0)
+    }
+
     fn tick(&mut self) {
-        if self.out.is_none() || !self.playing {
+        // Drop songs that finished fading out.
+        self.fading.retain(|s| !s.empty());
+
+        if self.cur.is_none() || !self.playing {
             return;
         }
 
         // Gapless hand-over: the preloaded source is now the current one.
-        if let Some(pre) = self.preloaded {
+        if let Some((pre, ctl)) = self.preloaded.clone() {
             if self.sink_len() <= 1 {
                 self.count_play_if_due();
                 let from = (self.index + 1).min(self.queue.len());
@@ -580,20 +951,37 @@ impl Engine {
                     .or_else(|| self.queue.iter().position(|&x| x == pre))
                     .unwrap_or(0);
                 self.preloaded = None;
+                if let Some(c) = &mut self.cur {
+                    c.ctl = ctl;
+                }
                 self.counted = false;
                 self.duration = self.db_duration(pre);
+                self.gain_db = self.replaygain(self.index).1;
+                self.save();
                 self.publish();
                 return;
             }
         }
 
         self.count_play_if_due();
+        let pos = self.position();
 
-        // Preload the next track shortly before the end.
-        if self.preloaded.is_none() && self.sink_len() > 0 {
-            let pos = self.position();
-            if self.duration > Duration::ZERO && pos + PRELOAD_BEFORE_END >= self.duration {
-                self.preload_next();
+        // Near the end: crossfade to an unrelated song, or preload for gapless.
+        if self.preloaded.is_none() && self.sink_len() > 0 && self.duration > Duration::ZERO {
+            if let Some(next) = self.next_index(false) {
+                let cf = self
+                    .audio
+                    .crossfade
+                    .clamp(0.0, 12.0)
+                    .min(self.duration.as_secs_f32() / 3.0);
+                if cf > 0.5 && !self.continues_album(next) {
+                    if pos + Duration::from_secs_f32(cf) >= self.duration {
+                        self.crossfade_to(next, cf);
+                        return;
+                    }
+                } else if pos + PRELOAD_BEFORE_END >= self.duration {
+                    self.preload(next);
+                }
             }
         }
 
@@ -603,36 +991,76 @@ impl Engine {
                 Some(i) => self.start(i),
                 None => {
                     self.playing = false;
+                    self.pending_pos = None;
+                    self.save();
                     self.publish();
                 }
             }
             return;
         }
 
+        // Watchdog: the device stopped (unplugged, taken over by another app).
+        let dead = self.out.as_ref().map(|o| !o.alive()).unwrap_or(false);
+        if pos != self.last_pos {
+            self.last_pos = pos;
+            self.last_move = Instant::now();
+            self.recoveries = 0;
+        } else if (dead || self.last_move.elapsed() > STALL) && self.recoveries < 3 {
+            log::warn!("audio output stalled, reopening it");
+            self.recoveries += 1;
+            self.last_move = Instant::now();
+            self.reopen_here();
+            return;
+        }
+
+        if self.last_save.elapsed() >= SAVE_EVERY {
+            self.save();
+        }
         if self.last_emit.elapsed() >= EMIT_EVERY {
             self.publish();
         }
     }
 
-    fn sink_len(&self) -> usize {
-        self.out.as_ref().map(|o| o.sink.len()).unwrap_or(0)
-    }
-
-    fn preload_next(&mut self) {
-        let Some(next) = self.next_index(false) else {
+    fn preload(&mut self, next: usize) {
+        let Ok((src, ctl, _)) = self.make_source(next, false, 0.0) else {
             return;
         };
-        let id = self.queue[next];
-        let Some(path) = self.db.track_path(id).ok().flatten() else {
+        let (Some(out), Some(cur)) = (&self.out, &self.cur) else {
             return;
         };
-        let Ok(dec) = open_decoder(&self.eq, &path) else { return };
-        let Some(out) = &self.out else { return };
         // Only gapless when no device reconfiguration is needed; otherwise the
         // next track starts fresh (at its own sample rate) when this one ends.
-        if dec.sample_rate() == out.rate {
-            out.sink.append(dec);
-            self.preloaded = Some(id);
+        if src.sample_rate() == out.rate {
+            cur.sink.append(src);
+            self.preloaded = Some((self.queue[next], ctl));
         }
+    }
+
+    fn crossfade_to(&mut self, next: usize, secs: f32) {
+        let Ok((src, ctl, gain_db)) = self.make_source(next, true, secs) else {
+            // Unreadable: let the normal end-of-track path skip it.
+            self.preload(next);
+            return;
+        };
+        let Some(out) = &self.out else { return };
+        let Ok(sink) = out.new_sink() else { return };
+        sink.set_volume(self.gain());
+        sink.append(src);
+        self.count_play_if_due();
+        if let Some(old) = self.cur.take() {
+            old.ctl
+                .fade_out_ms
+                .store((secs * 1000.0) as u64, Ordering::Relaxed);
+            self.fading.push(old.sink);
+        }
+        self.cur = Some(Current { sink, ctl });
+        self.index = next;
+        self.counted = false;
+        self.duration = self.db_duration(self.queue[next]);
+        self.gain_db = gain_db;
+        self.last_pos = Duration::ZERO;
+        self.last_move = Instant::now();
+        self.save();
+        self.publish();
     }
 }

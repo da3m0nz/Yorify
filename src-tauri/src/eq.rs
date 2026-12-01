@@ -6,7 +6,8 @@
 //! * When the EQ is off (or flat) samples pass through untouched, so playback
 //!   stays bit-exact.
 //! * The filter state is shared between consecutive tracks, so gapless
-//!   transitions stay click-free with the EQ on.
+//!   transitions stay click-free with the EQ on. A crossfade starts a new
+//!   chain, because two tracks then play at the same time.
 
 use parking_lot::Mutex;
 use rodio::source::SeekError;
@@ -16,7 +17,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-pub const BANDS: [f32; 10] = [31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0];
+pub const BANDS: [f32; 10] = [
+    31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
+];
 pub const MAX_DB: f32 = 12.0;
 const Q: f32 = 1.41; // one octave wide
 
@@ -32,7 +35,12 @@ pub struct EqSettings {
 
 impl Default for EqSettings {
     fn default() -> Self {
-        EqSettings { enabled: false, preamp: 0.0, gains: [0.0; 10], preset: "flat".into() }
+        EqSettings {
+            enabled: false,
+            preamp: 0.0,
+            gains: [0.0; 10],
+            preset: "flat".into(),
+        }
     }
 }
 
@@ -117,8 +125,11 @@ struct Bank {
 
 impl Bank {
     fn rebuild(&mut self, s: &EqSettings, version: u64, rate: u32, channels: u16) {
-        let filters: Vec<Coeffs> =
-            BANDS.iter().zip(s.gains.iter()).filter_map(|(f, g)| Coeffs::peaking(*f, *g, rate)).collect();
+        let filters: Vec<Coeffs> = BANDS
+            .iter()
+            .zip(s.gains.iter())
+            .filter_map(|(f, g)| Coeffs::peaking(*f, *g, rate))
+            .collect();
         if filters.len() != self.filters.len() || channels != self.channels || rate != self.rate {
             self.mem = vec![Mem::default(); filters.len() * channels as usize];
         }
@@ -159,7 +170,20 @@ impl Bank {
 pub struct Equalizer {
     settings: Mutex<EqSettings>,
     version: AtomicU64,
-    bank: Mutex<Bank>,
+    /// Filter memory of the current chain of gapless tracks.
+    chain: Mutex<Arc<Mutex<Bank>>>,
+}
+
+fn new_bank() -> Arc<Mutex<Bank>> {
+    Arc::new(Mutex::new(Bank {
+        version: 0,
+        rate: 0,
+        channels: 0,
+        active: false,
+        gain: 1.0,
+        filters: vec![],
+        mem: vec![],
+    }))
 }
 
 impl Equalizer {
@@ -167,15 +191,7 @@ impl Equalizer {
         Arc::new(Equalizer {
             settings: Mutex::new(settings.clamped()),
             version: AtomicU64::new(1),
-            bank: Mutex::new(Bank {
-                version: 0,
-                rate: 0,
-                channels: 0,
-                active: false,
-                gain: 1.0,
-                filters: vec![],
-                mem: vec![],
-            }),
+            chain: Mutex::new(new_bank()),
         })
     }
 
@@ -188,14 +204,33 @@ impl Equalizer {
         self.version.fetch_add(1, Ordering::Release);
     }
 
+    /// Wraps a source that follows the previous one without a gap.
     pub fn wrap<S: Source<Item = f32>>(self: &Arc<Self>, inner: S) -> EqSource<S> {
-        EqSource { inner, eq: self.clone(), buf: Vec::with_capacity(4096), pos: 0, channels: 2, rate: 44_100, phase: 0 }
+        let bank = self.chain.lock().clone();
+        EqSource {
+            inner,
+            eq: self.clone(),
+            bank,
+            buf: Vec::with_capacity(4096),
+            pos: 0,
+            channels: 2,
+            rate: 44_100,
+            phase: 0,
+        }
+    }
+
+    /// Wraps a source that overlaps the previous one (crossfade): it gets its own
+    /// filter memory, which later gapless tracks then continue.
+    pub fn wrap_new_chain<S: Source<Item = f32>>(self: &Arc<Self>, inner: S) -> EqSource<S> {
+        *self.chain.lock() = new_bank();
+        self.wrap(inner)
     }
 }
 
 pub struct EqSource<S> {
     inner: S,
     eq: Arc<Equalizer>,
+    bank: Arc<Mutex<Bank>>,
     buf: Vec<f32>,
     pos: usize,
     /// Format of the samples in `buf`.
@@ -209,7 +244,11 @@ impl<S: Source<Item = f32>> EqSource<S> {
         let channels = self.inner.channels().max(1);
         let rate = self.inner.sample_rate();
         // Stay inside one inner frame so the format can't change mid-buffer.
-        let mut want = self.inner.current_frame_len().unwrap_or(4096).clamp(1, 4096);
+        let mut want = self
+            .inner
+            .current_frame_len()
+            .unwrap_or(4096)
+            .clamp(1, 4096);
         if want >= channels as usize {
             want -= want % channels as usize;
         }
@@ -230,7 +269,7 @@ impl<S: Source<Item = f32>> EqSource<S> {
             return false;
         }
         let version = self.eq.version.load(Ordering::Acquire);
-        let mut bank = self.eq.bank.lock();
+        let mut bank = self.bank.lock();
         if bank.version != version || bank.rate != rate || bank.channels != channels {
             let s = self.eq.settings.lock().clone();
             bank.rebuild(&s, version, rate, channels);
@@ -291,7 +330,7 @@ impl<S: Source<Item = f32>> Source for EqSource<S> {
         self.buf.clear();
         self.pos = 0;
         self.phase = 0;
-        self.eq.bank.lock().reset();
+        self.bank.lock().reset();
         self.inner.try_seek(pos)
     }
 }
@@ -301,14 +340,29 @@ pub const PRESETS: &[(&str, [f32; 10])] = &[
     ("flat", [0.0; 10]),
     ("bass", [6.0, 5.0, 4.0, 2.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]),
     ("treble", [0.0, 0.0, 0.0, 0.0, 0.0, 0.5, 2.0, 4.0, 5.0, 6.0]),
-    ("vocal", [-2.0, -2.0, -1.0, 1.0, 3.0, 3.5, 3.0, 1.5, 0.0, -1.0]),
+    (
+        "vocal",
+        [-2.0, -2.0, -1.0, 1.0, 3.0, 3.5, 3.0, 1.5, 0.0, -1.0],
+    ),
     ("rock", [4.5, 3.5, 2.0, 0.0, -1.0, -0.5, 1.5, 3.0, 4.0, 4.5]),
     ("pop", [-1.0, 0.0, 1.5, 3.0, 3.5, 2.5, 1.0, 0.0, -0.5, -1.0]),
     ("jazz", [3.0, 2.0, 1.0, 1.5, -1.0, -1.0, 0.0, 1.5, 2.5, 3.0]),
-    ("classical", [3.5, 2.5, 1.5, 1.0, -0.5, -0.5, 0.0, 1.5, 2.5, 3.0]),
-    ("electronic", [5.0, 4.0, 1.5, 0.0, -1.5, 1.0, 0.5, 1.5, 4.0, 5.0]),
-    ("acoustic", [3.0, 2.5, 2.0, 1.0, 1.5, 1.5, 2.5, 3.0, 2.5, 1.5]),
-    ("night", [-3.0, -2.0, -1.0, 0.0, 1.0, 1.5, 1.0, 0.0, -1.0, -2.0]),
+    (
+        "classical",
+        [3.5, 2.5, 1.5, 1.0, -0.5, -0.5, 0.0, 1.5, 2.5, 3.0],
+    ),
+    (
+        "electronic",
+        [5.0, 4.0, 1.5, 0.0, -1.5, 1.0, 0.5, 1.5, 4.0, 5.0],
+    ),
+    (
+        "acoustic",
+        [3.0, 2.5, 2.0, 1.0, 1.5, 1.5, 2.5, 3.0, 2.5, 1.5],
+    ),
+    (
+        "night",
+        [-3.0, -2.0, -1.0, 0.0, 1.0, 1.5, 1.0, 0.0, -1.0, -2.0],
+    ),
 ];
 
 #[cfg(test)]
@@ -330,21 +384,27 @@ mod tests {
 
     #[test]
     fn flat_or_disabled_is_bit_exact() {
-        let a: Vec<f32> = SineWave::new(440.0).take_duration(Duration::from_millis(50)).collect();
+        let a: Vec<f32> = SineWave::new(440.0)
+            .take_duration(Duration::from_millis(50))
+            .collect();
         let mut on = EqSettings::default();
         on.enabled = true;
         let mut off = EqSettings::default();
         off.gains[3] = 9.0;
         for s in [on, off] {
-            let b: Vec<f32> =
-                Equalizer::new(s).wrap(SineWave::new(440.0).take_duration(Duration::from_millis(50))).collect();
+            let b: Vec<f32> = Equalizer::new(s)
+                .wrap(SineWave::new(440.0).take_duration(Duration::from_millis(50)))
+                .collect();
             assert_eq!(a, b);
         }
     }
 
     #[test]
     fn band_boost_with_headroom() {
-        let mut s = EqSettings { enabled: true, ..Default::default() };
+        let mut s = EqSettings {
+            enabled: true,
+            ..Default::default()
+        };
         s.gains[5] = 6.0; // +6 dB at 1 kHz
         let flat = level(1000.0, EqSettings::default());
         let at_1k = level(1000.0, s.clone());
@@ -359,7 +419,10 @@ mod tests {
 
     #[test]
     fn cut_lowers_band() {
-        let mut s = EqSettings { enabled: true, ..Default::default() };
+        let mut s = EqSettings {
+            enabled: true,
+            ..Default::default()
+        };
         s.gains[0] = -12.0;
         let flat = level(31.0, EqSettings::default());
         let cut = level(31.0, s);

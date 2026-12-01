@@ -49,7 +49,7 @@ Architecture: amd64
 Maintainer: YoRHa Software <https://github.com/da3m0nz>
 Homepage: https://github.com/da3m0nz/Yorify
 Installed-Size: $(du -ks "$ROOT" | cut -f1)
-Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libasound2t64 | libasound2
+Depends: libwebkit2gtk-4.1-0, libgtk-3-0, libasound2t64 | libasound2, libayatana-appindicator3-1 | libappindicator3-1
 Description: A fast, beautiful player for your own music
  Yorify plays the music on your computer in full quality, with albums,
  artists, search, playlists, synced lyrics, an equalizer, gapless playback

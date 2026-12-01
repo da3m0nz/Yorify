@@ -6,6 +6,7 @@ name: Build
 #   Yorify-Linux-amd64.deb         installs to /opt/yorha-software/yorify
 #   Yorify-Linux-x86_64.AppImage   runs without installing
 #   SHA256SUMS.txt                 checksums of all of the above
+# plus the signed update packages and latest.json used by in-app updates.
 #
 # Pull requests and pushes to main only build and test. A release is created only
 # from a vX.Y.Z tag (as a draft) or from Actions → Build → Run workflow with "release".
@@ -112,12 +113,21 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libasound2-dev patchelf file
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libasound2-dev patchelf file libayatana-appindicator3-dev
 
       - run: npm ci
 
       - name: Build app
-        run: npm run tauri build -- ${{ matrix.args }}
+        env:
+          # Signs in-app updates (README → Builds and releases). Without it the build
+          # still works, but produces no update packages.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          # Last.fm API account (README → Builds and releases). Without it, scrobbling is turned off.
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          UPDATER: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && matrix.os != 'linux' && '--config src-tauri/tauri.updater.conf.json' || '' }}
+        run: npm run tauri build -- ${{ matrix.args }} $UPDATER
 
       - name: Package
         run: |
@@ -126,10 +136,15 @@ jobs:
           case "${{ matrix.os }}" in
             macos)
               bundle=src-tauri/target/universal-apple-darwin/release/bundle/macos
-              scripts/macos-pkg.sh "$bundle/Yorify.app" "$version" src-tauri/macos/installer-background.png "release-files/$APP-macOS.pkg" ;;
+              scripts/macos-pkg.sh "$bundle/Yorify.app" "$version" src-tauri/macos/installer-background.png "release-files/$APP-macOS.pkg"
+              if [ -f "$bundle/Yorify.app.tar.gz.sig" ]; then
+                cp "$bundle/Yorify.app.tar.gz" "release-files/$APP-macOS-update.app.tar.gz"
+                cp "$bundle/Yorify.app.tar.gz.sig" "release-files/$APP-macOS-update.app.tar.gz.sig"
+              fi ;;
             windows)
               setup=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe)
-              cp "$setup" "release-files/$APP-Windows-Setup.exe" ;;
+              cp "$setup" "release-files/$APP-Windows-Setup.exe"
+              [ -f "$setup.sig" ] && cp "$setup.sig" "release-files/$APP-Windows-Setup.exe.sig" || true ;;
             linux)
               cp src-tauri/target/release/bundle/appimage/*.AppImage "release-files/$APP-Linux-x86_64.AppImage"
               scripts/linux-deb.sh "$version" "release-files/$APP-Linux-amd64.deb" ;;
@@ -194,15 +209,31 @@ jobs:
           path: release-files
           merge-multiple: true
 
-      - name: Checksums
+      - name: Checksums and update manifest
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           tag="v$version"
           [ -f "docs/releases/$tag.md" ] || { echo "::error::Write the notes for $tag in docs/releases/$tag.md"; exit 1; }
           echo "TAG=$tag" >> "$GITHUB_ENV"
           cd release-files
-          sha256sum "$APP"-* > SHA256SUMS.txt
+          sha256sum "$APP"-* | grep -v '\.sig$' > SHA256SUMS.txt
           cat SHA256SUMS.txt
+          # In-app updates for Windows and macOS (Linux users get a link to this page).
+          if [ -f "$APP-Windows-Setup.exe.sig" ] && [ -f "$APP-macOS-update.app.tar.gz.sig" ]; then
+            base="https://github.com/${{ github.repository }}/releases/download/$tag"
+            win=$(cat "$APP-Windows-Setup.exe.sig")
+            mac=$(cat "$APP-macOS-update.app.tar.gz.sig")
+            jq -n --arg v "$version" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg win "$win" --arg winurl "$base/$APP-Windows-Setup.exe" \
+              --arg mac "$mac" --arg macurl "$base/$APP-macOS-update.app.tar.gz" \
+              --arg notes "See the release page for what's new. Yorify updates itself from Settings → Updates." \
+              '{version:$v, notes:$notes, pub_date:$date, platforms:{
+                 "windows-x86_64":{signature:$win,url:$winurl}, "windows-x86_64-nsis":{signature:$win,url:$winurl},
+                 "darwin-aarch64":{signature:$mac,url:$macurl}, "darwin-aarch64-app":{signature:$mac,url:$macurl},
+                 "darwin-x86_64":{signature:$mac,url:$macurl}, "darwin-x86_64-app":{signature:$mac,url:$macurl}}}' > latest.json
+            rm ./*.sig
+          fi
+          ls -la
 
       - name: Create the release
         env:

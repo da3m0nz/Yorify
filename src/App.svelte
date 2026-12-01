@@ -1,7 +1,17 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { applyLang, t } from "./lib/i18n.svelte";
-  import { library, nav, panel, player, toasts } from "./lib/state.svelte";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { api } from "./lib/api";
+  import { applyLang, i18n, name, t } from "./lib/i18n.svelte";
+  import { checkForUpdate, drag, library, modal, nav, panel, player, toast, toasts } from "./lib/state.svelte";
+  import ArtworkPicker from "./components/ArtworkPicker.svelte";
+  import TagEditor from "./components/TagEditor.svelte";
+  import Folders from "./views/Folders.svelte";
+  import Genres from "./views/Genres.svelte";
+  import GroupView from "./views/GroupView.svelte";
+  import MiniPlayer from "./views/MiniPlayer.svelte";
+  import NowPlaying from "./views/NowPlaying.svelte";
+  import SmartView from "./views/SmartView.svelte";
   import "./lib/theme.svelte";
   import ContextMenu from "./components/ContextMenu.svelte";
   import Dialog from "./components/Dialog.svelte";
@@ -21,23 +31,78 @@
   import Settings from "./views/Settings.svelte";
   import Songs from "./views/Songs.svelte";
 
-  let sidebar: ReturnType<typeof Sidebar>;
+  let sidebar = $state<ReturnType<typeof Sidebar>>();
+
+  // The mini player is the same app in a small always-on-top window.
+  const mini = location.hash === "#mini";
 
   applyLang();
+  let dropping = $state(false);
   onMount(() => {
     player.init();
+    if (mini) return;
     library.init();
+    // Look for a new version quietly, a little after start.
+    const timer = setTimeout(() => checkForUpdate(true), 8000);
+    // Music and folders dropped onto the window from the system.
+    const unlisten = getCurrentWebview().onDragDropEvent(async (e) => {
+      if (e.payload.type === "over" || e.payload.type === "enter") dropping = true;
+      else if (e.payload.type === "leave") dropping = false;
+      else if (e.payload.type === "drop") {
+        dropping = false;
+        const r = await api.addPaths(e.payload.paths);
+        if (r.folders) {
+          library.hasFolders = true;
+          toast(t("toast.addedFolders", { n: r.folders }));
+        }
+        if (r.track_ids.length) {
+          player.playIds(r.track_ids);
+          toast(t("toast.playingDropped"));
+        }
+        library.version++;
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      unlisten.then((f) => f());
+    };
+  });
+
+  // Keep the tray / menu bar menu and tooltip in step with the song and language.
+  $effect(() => {
+    if (mini) return;
+    const tr = player.track;
+    const text = tr ? `${tr.title} — ${name(tr.artist)}` : "";
+    i18n.lang;
+    api
+      .updateTray(text, player.s.playing, {
+        show: t("tray.show"),
+        play: t("action.play"),
+        pause: t("action.pause"),
+        next: t("player.next"),
+        prev: t("player.previous"),
+        mini: t("tray.mini"),
+        quit: t("tray.quit"),
+      })
+      .catch(() => {});
   });
 
   // Rebuilt per route so each page starts scrolled to the top.
   const routeKey = $derived(JSON.stringify(nav.current));
 
   function onKey(e: KeyboardEvent) {
+    if (mini) {
+      if (e.code === "Space") {
+        e.preventDefault();
+        player.toggle();
+      }
+      return;
+    }
     const typing = (e.target as HTMLElement)?.closest("input, textarea, select");
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "f") {
       e.preventDefault();
-      sidebar.focusSearch();
+      sidebar?.focusSearch();
     } else if (typing) {
       return;
     } else if (e.code === "Space") {
@@ -60,9 +125,14 @@
 
 <svelte:window onkeydown={onKey} oncontextmenu={(e) => e.preventDefault()} onmouseup={(e) => {
   // Mouse back/forward buttons.
+  if (mini) return;
   if (e.button === 3) nav.back();
   if (e.button === 4) nav.forward();
 }} />
+
+{#if mini}
+  <MiniPlayer />
+{:else}
 
 <div class="app">
   <div class="body">
@@ -80,6 +150,11 @@
         {:else if r.name === "playlist"}<PlaylistView id={r.id} />
         {:else if r.name === "favorites"}<Favorites />
         {:else if r.name === "settings"}<Settings />
+        {:else if r.name === "genres"}<Genres />
+        {:else if r.name === "group"}<GroupView kind={r.kind} key={r.key} />
+        {:else if r.name === "folders"}<Folders dir={r.dir} />
+        {:else if r.name === "smart"}<SmartView id={r.id} />
+        {:else if r.name === "now"}<NowPlaying />
         {/if}
       {/key}
       <div class="drag-strip" data-tauri-drag-region></div>
@@ -103,6 +178,17 @@
 
 {#if player.s.error && !player.s.playing}
   <div class="error" role="alert" title={player.s.error}>{t("player.error", { error: player.s.error })}</div>
+{/if}
+
+{#if modal.tags}{#key modal.tags}<TagEditor ids={modal.tags} />{/key}{/if}
+{#if modal.artwork}{#key modal.artwork}<ArtworkPicker albumId={modal.artwork.albumId} title={modal.artwork.title} />{/key}{/if}
+
+{#if drag.active}
+  <div class="ghost" style="transform:translate({drag.x + 12}px,{drag.y + 12}px)" dir="auto">{drag.label}</div>
+{/if}
+{#if dropping}
+  <div class="dropzone" aria-hidden="true"><div class="drop-msg">{t("drop.hint")}</div></div>
+{/if}
 {/if}
 
 <style>
@@ -150,6 +236,42 @@
     font-size: 13px;
     font-weight: 500;
     animation: fade-in 0.2s ease-out;
+  }
+  .ghost {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--z-toast);
+    max-width: 280px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    box-shadow: var(--shadow);
+  }
+  .dropzone {
+    position: fixed;
+    inset: 8px;
+    z-index: var(--z-dialog);
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--accent);
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
+    pointer-events: none;
+  }
+  .drop-msg {
+    padding: 12px 20px;
+    border-radius: var(--radius);
+    background: var(--bg-elev);
+    font-weight: 600;
+    box-shadow: var(--shadow);
   }
   .error {
     position: fixed;

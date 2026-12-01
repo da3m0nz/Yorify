@@ -216,10 +216,41 @@ pub fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
+/// Columns and tables added after the first schema. Each step runs once
+/// (tracked with `PRAGMA user_version`), so existing libraries upgrade in place.
+const MIGRATIONS: &[&str] = &[
+    // 1: ReplayGain (from tags or Yorify's own loudness analysis), dropped files, play history.
+    "ALTER TABLE tracks ADD COLUMN rg_track_gain REAL;
+     ALTER TABLE tracks ADD COLUMN rg_track_peak REAL;
+     ALTER TABLE tracks ADD COLUMN rg_album_gain REAL;
+     ALTER TABLE tracks ADD COLUMN rg_album_peak REAL;
+     ALTER TABLE tracks ADD COLUMN loudness_analyzed INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN external INTEGER NOT NULL DEFAULT 0;
+     CREATE TABLE IF NOT EXISTS plays (
+         track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+         at       INTEGER NOT NULL
+     );
+     CREATE INDEX IF NOT EXISTS idx_plays_at ON plays(at);
+     CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre COLLATE NOCASE);
+     CREATE INDEX IF NOT EXISTS idx_tracks_year ON tracks(year);",
+];
+
+fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    let version: usize = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    for (i, step) in MIGRATIONS.iter().enumerate().skip(version) {
+        conn.execute_batch(&format!(
+            "BEGIN; {step} PRAGMA user_version = {}; COMMIT;",
+            i + 1
+        ))?;
+    }
+    Ok(())
+}
+
 impl Db {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Db {
             conn: Mutex::new(conn),
         })
@@ -229,6 +260,7 @@ impl Db {
     pub fn open_memory() -> rusqlite::Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Db {
             conn: Mutex::new(conn),
         })
@@ -472,11 +504,45 @@ impl Db {
     }
 
     pub fn mark_played(&self, id: i64) -> rusqlite::Result<()> {
-        self.conn.lock().execute(
+        let c = self.conn.lock();
+        let now = now_secs();
+        c.execute(
             "UPDATE tracks SET play_count = play_count + 1, last_played = ? WHERE id = ?",
-            params![now_secs(), id],
+            params![now, id],
+        )?;
+        c.execute(
+            "INSERT INTO plays(track_id, at) VALUES (?, ?)",
+            params![id, now],
         )?;
         Ok(())
+    }
+
+    /// ReplayGain values for a track: (track gain, track peak, album gain, album peak).
+    #[allow(clippy::type_complexity)]
+    pub fn replaygain(
+        &self,
+        id: i64,
+    ) -> Option<(Option<f64>, Option<f64>, Option<f64>, Option<f64>)> {
+        self.conn
+            .lock()
+            .query_row(
+                "SELECT rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak FROM tracks WHERE id = ?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .ok()
+    }
+
+    /// (album id, disc, track number) of a track.
+    pub fn album_pos(&self, id: i64) -> Option<(i64, Option<i64>, Option<i64>)> {
+        self.conn
+            .lock()
+            .query_row(
+                "SELECT album_id, disc_no, track_no FROM tracks WHERE id = ?",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .ok()
     }
 
     pub fn set_favorite(&self, id: i64, fav: bool) -> rusqlite::Result<()> {
@@ -629,6 +695,28 @@ impl Db {
         tx.commit()
     }
 
+    /// Moves the song at position `from` to position `to` (drag and drop).
+    pub fn move_in_playlist(&self, id: i64, from: usize, to: usize) -> rusqlite::Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let mut rows: Vec<i64> = {
+            let mut st =
+                tx.prepare("SELECT rowid FROM playlist_tracks WHERE playlist_id = ? ORDER BY pos")?;
+            let r = st.query_map([id], |r| r.get(0))?;
+            r.collect::<Result<_, _>>()?
+        };
+        if from < rows.len() && to < rows.len() {
+            let row = rows.remove(from);
+            rows.insert(to, row);
+            let mut st = tx.prepare("UPDATE playlist_tracks SET pos = ? WHERE rowid = ?")?;
+            for (i, r) in rows.iter().enumerate() {
+                st.execute(params![i as i64, r])?;
+            }
+        }
+        drop(rows);
+        tx.commit()
+    }
+
     pub fn playlist_tracks(&self, id: i64) -> rusqlite::Result<Vec<Track>> {
         let c = self.conn.lock();
         let mut st = c.prepare_cached(&format!(
@@ -638,5 +726,178 @@ impl Db {
         ))?;
         let rows = st.query_map([id], row_to_track)?;
         rows.collect()
+    }
+}
+
+// ---------------- browsing: genres, years, folders, smart playlists ----------------
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Group {
+    /// Genre name, decade ("1990") or folder path.
+    pub key: String,
+    pub album_count: i64,
+    pub track_count: i64,
+    pub cover_album_id: Option<i64>,
+}
+
+/// Built-in smart playlists, filled from the library each time they're opened.
+pub const SMART: &[&str] = &[
+    "most-played-month",
+    "recently-added",
+    "never-played",
+    "forgotten",
+    "hires",
+    "most-played",
+];
+
+impl Db {
+    pub fn genres(&self) -> rusqlite::Result<Vec<Group>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare_cached(
+            "SELECT t.genre, COUNT(DISTINCT t.album_id), COUNT(*),
+                    (SELECT a.id FROM tracks g JOIN albums a ON a.id = g.album_id
+                     WHERE g.genre = t.genre COLLATE NOCASE AND a.has_cover = 1
+                     ORDER BY a.added_at DESC LIMIT 1)
+             FROM tracks t WHERE t.genre IS NOT NULL AND t.genre != ''
+             GROUP BY t.genre COLLATE NOCASE ORDER BY COUNT(*) DESC",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(Group {
+                key: r.get(0)?,
+                album_count: r.get(1)?,
+                track_count: r.get(2)?,
+                cover_album_id: r.get(3)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    pub fn decades(&self) -> rusqlite::Result<Vec<Group>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare_cached(
+            "SELECT (year / 10) * 10 AS d, COUNT(*), SUM(track_count),
+                    (SELECT b.id FROM albums b WHERE b.year / 10 * 10 = (a.year / 10) * 10 AND b.has_cover = 1
+                     ORDER BY b.year DESC LIMIT 1)
+             FROM albums a WHERE year IS NOT NULL AND year > 0 GROUP BY d ORDER BY d DESC",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(Group {
+                key: r.get::<_, i64>(0)?.to_string(),
+                album_count: r.get(1)?,
+                track_count: r.get(2)?,
+                cover_album_id: r.get(3)?,
+            })
+        })?;
+        rows.collect()
+    }
+
+    /// Albums in a genre (`kind` = "genre") or a decade (`kind` = "decade").
+    pub fn albums_where(&self, kind: &str, key: &str) -> rusqlite::Result<Vec<Album>> {
+        let c = self.conn.lock();
+        let (sql, arg): (String, rusqlite::types::Value) = match kind {
+            "genre" => (
+                format!(
+                    "SELECT {ALBUM_COLS} FROM albums WHERE id IN
+                     (SELECT DISTINCT album_id FROM tracks WHERE genre = ? COLLATE NOCASE)
+                     ORDER BY artist COLLATE NOCASE, year"
+                ),
+                key.to_string().into(),
+            ),
+            _ => (
+                format!("SELECT {ALBUM_COLS} FROM albums WHERE year / 10 * 10 = ? ORDER BY year, artist COLLATE NOCASE"),
+                key.parse::<i64>().unwrap_or(0).into(),
+            ),
+        };
+        let mut st = c.prepare(&sql)?;
+        let rows = st.query_map([arg], row_to_album)?;
+        rows.collect()
+    }
+
+    /// Sub-folders (with song counts) and songs directly inside `dir`.
+    pub fn folder(&self, dir: &str) -> rusqlite::Result<(Vec<Group>, Vec<Track>)> {
+        let c = self.conn.lock();
+        let sep = if dir.contains('\\') && !dir.contains('/') {
+            '\\'
+        } else {
+            '/'
+        };
+        let prefix = if dir.ends_with(sep) {
+            dir.to_string()
+        } else {
+            format!("{dir}{sep}")
+        };
+        let like = format!("{}%", prefix.replace('%', "\\%").replace('_', "\\_"));
+        let mut st = c.prepare_cached(&format!(
+            "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
+             WHERE t.path LIKE ?1 ESCAPE '\\' ORDER BY t.path"
+        ))?;
+        let all = st
+            .query_map([&like], row_to_track)?
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut subs: Vec<Group> = vec![];
+        let mut here = vec![];
+        for t in all {
+            let rest = &t.path[prefix.len()..];
+            match rest.find(['/', '\\']) {
+                None => here.push(t),
+                Some(i) => {
+                    let name = &rest[..i];
+                    match subs.last_mut() {
+                        Some(g) if g.key == name => {
+                            g.track_count += 1;
+                            if g.cover_album_id.is_none() && t.has_cover {
+                                g.cover_album_id = Some(t.album_id);
+                            }
+                        }
+                        _ => subs.push(Group {
+                            key: name.to_string(),
+                            album_count: 0,
+                            track_count: 1,
+                            cover_album_id: t.has_cover.then_some(t.album_id),
+                        }),
+                    }
+                }
+            }
+        }
+        Ok((subs, here))
+    }
+
+    pub fn smart_playlist(&self, id: &str) -> rusqlite::Result<Vec<Track>> {
+        let month_ago = now_secs() - 30 * 86_400;
+        let quarter_ago = now_secs() - 90 * 86_400;
+        let (filter, order) = match id {
+            "most-played-month" => (
+                format!("t.id IN (SELECT track_id FROM plays WHERE at >= {month_ago})"),
+                format!("(SELECT COUNT(*) FROM plays p WHERE p.track_id = t.id AND p.at >= {month_ago}) DESC"),
+            ),
+            "recently-added" => (format!("t.added_at >= {month_ago}"), "t.added_at DESC, t.album_id, t.disc_no, t.track_no".into()),
+            "never-played" => ("t.play_count = 0".into(), "RANDOM()".into()),
+            // Songs you played a lot, but not in the last three months.
+            "forgotten" => (
+                format!("t.play_count >= 3 AND (t.last_played IS NULL OR t.last_played < {quarter_ago})"),
+                "t.play_count DESC".into(),
+            ),
+            "hires" => (
+                "(t.bit_depth > 16 OR t.sample_rate > 48000 OR t.codec = 'DSD')".into(),
+                "t.artist COLLATE NOCASE, t.album_id, t.disc_no, t.track_no".into(),
+            ),
+            _ => ("t.play_count > 0".into(), "t.play_count DESC, t.last_played DESC".into()), // most-played (all time)
+        };
+        let c = self.conn.lock();
+        let mut st = c.prepare(&format!(
+            "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
+             WHERE {filter} ORDER BY {order} LIMIT 200"
+        ))?;
+        let rows = st.query_map([], row_to_track)?;
+        rows.collect()
+    }
+
+    pub fn track_ids_by_paths(&self, paths: &[String]) -> rusqlite::Result<Vec<Option<i64>>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare_cached("SELECT id FROM tracks WHERE path = ?")?;
+        paths
+            .iter()
+            .map(|p| st.query_row([p], |r| r.get(0)).optional())
+            .collect()
     }
 }

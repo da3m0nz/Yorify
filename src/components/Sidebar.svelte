@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { api } from "../lib/api";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { api, SMART } from "../lib/api";
   import { num, t, type Key } from "../lib/i18n.svelte";
-  import { ask, confirmAction, library, nav, openMenu, toast, type Route } from "../lib/state.svelte";
+  import { ask, confirmAction, drag, library, nav, openMenu, toast, type Route } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   let q = $state("");
@@ -12,6 +13,8 @@
     { key: "nav.albums", icon: "album", route: { name: "albums" } },
     { key: "nav.artists", icon: "artist", route: { name: "artists" } },
     { key: "nav.songs", icon: "song", route: { name: "songs" } },
+    { key: "nav.genres", icon: "list", route: { name: "genres" } },
+    { key: "nav.folders", icon: "folder", route: { name: "folders", dir: "" } },
     { key: "nav.favorites", icon: "heart", route: { name: "favorites" } },
   ];
 
@@ -19,6 +22,8 @@
     const c = nav.current;
     if (r.name === "albums") return c.name === "albums" || c.name === "album";
     if (r.name === "artists") return c.name === "artists" || c.name === "artist";
+    if (r.name === "genres") return c.name === "genres" || c.name === "group";
+    if (r.name === "folders") return c.name === "folders";
     return c.name === r.name;
   };
 
@@ -35,6 +40,18 @@
   $effect(() => {
     if (nav.current.name !== "search") q = "";
   });
+
+  async function importPlaylist() {
+    const p = await open({ multiple: false, filters: [{ name: "M3U", extensions: ["m3u", "m3u8"] }] });
+    if (typeof p !== "string") return;
+    const r = await api.importPlaylist(p);
+    await library.loadPlaylists();
+    toast(t("toast.imported", { found: r.found }));
+    if (r.missing) toast(t("toast.importMissing", { n: r.missing }));
+    nav.go({ name: "playlist", id: r.id });
+  }
+
+  let smartOpen = $state(localStorage.getItem("smartOpen") !== "0");
 
   async function newPlaylist() {
     const name = await ask(t("nav.newPlaylist"), t("playlist.defaultName"), t("action.create"));
@@ -80,15 +97,43 @@
     {/each}
   </nav>
 
+  <div class="lists">
+  <div class="group">
+    <button
+      class="disclose"
+      aria-expanded={smartOpen}
+      onclick={() => {
+        smartOpen = !smartOpen;
+        localStorage.setItem("smartOpen", smartOpen ? "1" : "0");
+      }}
+    >
+      <h2>{t("nav.smart")}</h2>
+      <span class="chev" class:open={smartOpen}><Icon name="chev-right" size={12} flip /></span>
+    </button>
+  </div>
+  {#if smartOpen}
+    {#each SMART as id}
+      <button class="item pl" class:active={nav.current.name === "smart" && nav.current.id === id} onclick={() => nav.go({ name: "smart", id })}>
+        <Icon name="sliders" size={16} />
+        <span class="ellipsis">{t(`smart.${id}` as Key)}</span>
+      </button>
+    {/each}
+  {/if}
+
   <div class="group">
     <h2>{t("nav.playlists")}</h2>
-    <button class="icon-btn sm" aria-label={t("nav.newPlaylist")} onclick={newPlaylist}><Icon name="plus" size={16} /></button>
+    <div class="group-actions">
+      <button class="icon-btn sm" aria-label={t("playlists.import")} title={t("playlists.import")} onclick={importPlaylist}><Icon name="queue" size={15} /></button>
+      <button class="icon-btn sm" aria-label={t("nav.newPlaylist")} onclick={newPlaylist}><Icon name="plus" size={16} /></button>
+    </div>
   </div>
   <div class="playlists">
     {#each library.playlists as p (p.id)}
       <button
         class="item pl"
         class:active={nav.current.name === "playlist" && nav.current.id === p.id}
+        class:drop-over={drag.active && drag.over === `playlist:${p.id}`}
+        data-drop="playlist:{p.id}"
         onclick={() => nav.go({ name: "playlist", id: p.id })}
         oncontextmenu={(e) =>
           openMenu(e, [
@@ -121,6 +166,7 @@
     {:else}
       <p class="hint">{t("nav.playlistHint")}</p>
     {/each}
+  </div>
   </div>
 
   <div class="bottom">
@@ -243,10 +289,33 @@
     font-weight: 600;
     color: var(--text-3);
   }
-  .playlists {
+  .lists {
     flex: 1;
     overflow-y: auto;
     min-height: 0;
+  }
+  .group-actions {
+    display: flex;
+  }
+  .disclose {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-3);
+  }
+  .chev {
+    display: inline-grid;
+    transition: transform 0.15s ease-out;
+  }
+  .chev.open {
+    transform: rotate(90deg);
+  }
+  :global(:root[dir="rtl"]) .chev.open {
+    transform: rotate(-90deg);
+  }
+  .item.drop-over {
+    background: var(--accent);
+    color: var(--on-accent);
   }
   .pl span {
     min-width: 0;

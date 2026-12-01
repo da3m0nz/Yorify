@@ -2,8 +2,8 @@
 //! Point YORIFY_TEST_LIB at a folder made by scripts/make-test-library.sh.
 
 use rodio::Source;
-use yorify_lib::{db::Db, decoder::AudioFile, scanner};
 use std::path::PathBuf;
+use yorify_lib::{db::Db, decoder::AudioFile, scanner};
 
 fn lib_dir() -> Option<PathBuf> {
     std::env::var_os("YORIFY_TEST_LIB").map(PathBuf::from)
@@ -22,13 +22,13 @@ fn scan_group_search_decode() {
     db.add_folder(&root).unwrap();
     let covers = tmp.join("covers");
 
-    let s = scanner::scan(&db, &[root.clone()], &covers, &|_| {}).unwrap();
+    let s = scanner::scan(&db, std::slice::from_ref(&root), &covers, &|_| {}).unwrap();
     println!("first scan: {s:?}");
-    assert_eq!(s.found, 10);
-    assert_eq!(s.updated, 10);
+    assert_eq!(s.found, 14);
+    assert_eq!(s.updated, 14);
 
     // Incremental rescan touches nothing.
-    let s2 = scanner::scan(&db, &[root.clone()], &covers, &|_| {}).unwrap();
+    let s2 = scanner::scan(&db, std::slice::from_ref(&root), &covers, &|_| {}).unwrap();
     assert_eq!(s2.updated, 0);
 
     let albums = db.albums("title").unwrap();
@@ -40,9 +40,36 @@ fn scan_group_search_decode() {
     }
     assert_eq!(
         albums.len(),
-        4,
-        "The Wall (2 discs) / بیداد / NoTags / Now Hits"
+        6,
+        "The Wall (2 discs) / بیداد / NoTags / Now Hits / Formats / APE"
     );
+
+    // WavPack, Opus and DSD: tags and audio properties.
+    let formats = albums.iter().find(|a| a.title == "Formats").unwrap();
+    let (_, ft) = db.album(formats.id).unwrap().unwrap();
+    let got: Vec<_> = ft
+        .iter()
+        .map(|t| {
+            (
+                t.title.as_str(),
+                t.codec.as_deref(),
+                t.sample_rate,
+                t.bit_depth,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("WavPack Song", Some("WavPack"), Some(96_000), Some(24)),
+            ("Opus Song", Some("Opus"), Some(48_000), None),
+            ("DSD Song", Some("DSD"), Some(2_822_400), Some(1)),
+        ]
+    );
+    assert_eq!(formats.best_format.as_deref(), Some("DSD64"));
+    assert!(albums
+        .iter()
+        .any(|a| a.title == "APE" && a.best_format.as_deref() == Some("APE 16/44.1")));
     let wall = albums.iter().find(|a| a.title == "The Wall").unwrap();
     assert_eq!(wall.track_count, 4);
     assert!(wall.has_cover, "embedded art");
@@ -108,6 +135,74 @@ fn scan_group_search_decode() {
         assert!(n > 0);
     }
 
+    // Browsing by genre, decade and folder.
+    let genres = db.genres().unwrap();
+    let rock = genres.iter().find(|g| g.key == "Rock").unwrap();
+    assert_eq!((rock.album_count, rock.track_count), (1, 4));
+    let decades: Vec<String> = db.decades().unwrap().into_iter().map(|d| d.key).collect();
+    assert!(
+        decades.contains(&"1970".to_string()) && decades.contains(&"1980".to_string()),
+        "{decades:?}"
+    );
+    assert_eq!(
+        db.albums_where("decade", "1970").unwrap()[0].title,
+        "The Wall"
+    );
+    let (subs, here) = db.folder(&root).unwrap();
+    let names: Vec<&str> = subs.iter().map(|g| g.key.as_str()).collect();
+    assert!(
+        names.contains(&"Pink Floyd") && names.contains(&"Shajarian") && here.is_empty(),
+        "{names:?}"
+    );
+    let (_, files) = db.folder(&format!("{root}/Shajarian/Bidad")).unwrap();
+    assert_eq!(files.len(), 3);
+
+    // Smart playlists.
+    let hires: Vec<String> = db
+        .smart_playlist("hires")
+        .unwrap()
+        .into_iter()
+        .map(|t| t.title)
+        .collect();
+    assert_eq!(
+        hires.len(),
+        6,
+        "4 FLAC 24/96, WavPack 24/96, DSD: {hires:?}"
+    );
+    assert_eq!(db.smart_playlist("never-played").unwrap().len(), 14);
+
+    // Tag editing writes to the file and refreshes the library.
+    let bidad = db.album(bidad.id).unwrap().unwrap().1;
+    let first = bidad[0].clone();
+    let edit = yorify_lib::tags::TagEdit {
+        title: Some("بیداد ویرایش‌شده".into()),
+        genre: Some("آواز".into()),
+        ..Default::default()
+    };
+    let r = yorify_lib::tags::edit(&db, &covers, &[first.id], &edit, None).unwrap();
+    assert_eq!((r.saved, r.failed.len()), (1, 0));
+    let after = db.tracks_by_ids(&[first.id]).unwrap();
+    assert_eq!(after[0].title, "بیداد ویرایش‌شده");
+    let reread = yorify_lib::scanner::read_meta(std::path::Path::new(&first.path), 0, 0);
+    assert_eq!(
+        (reread.title.as_str(), reread.genre.as_deref()),
+        ("بیداد ویرایش‌شده", Some("آواز"))
+    );
+    // Put it back (the test library is shared between runs).
+    let undo = yorify_lib::tags::TagEdit {
+        title: Some(first.title.clone()),
+        genre: Some(String::new()),
+        ..Default::default()
+    };
+    yorify_lib::tags::edit(&db, &covers, &[first.id], &undo, None).unwrap();
+    assert_eq!(db.tracks_by_ids(&[first.id]).unwrap()[0].title, first.title);
+
+    // Loudness analysis fills ReplayGain for every song that has none.
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let measured = yorify_lib::loudness::analyze(&db, &cancel, &|_| {}).unwrap();
+    assert_eq!(measured, 14);
+    assert_eq!(yorify_lib::loudness::pending(&db), 0);
+
     // Playlists.
     let pl = db.create_playlist("Mix").unwrap();
     db.add_to_playlist(pl, &ids[..3]).unwrap();
@@ -117,7 +212,7 @@ fn scan_group_search_decode() {
     // Removing the folder removes its tracks on the next scan.
     db.remove_folder(&root).unwrap();
     let s3 = scanner::scan(&db, &[], &covers, &|_| {}).unwrap();
-    assert_eq!(s3.removed, 10);
+    assert_eq!(s3.removed, 14);
     assert_eq!(db.stats().unwrap().albums, 0);
 
     std::fs::remove_dir_all(&tmp).ok();

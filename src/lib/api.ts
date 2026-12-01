@@ -67,6 +67,9 @@ export interface PlayerState {
   repeat: Repeat;
   volume: number;
   output_rate: number | null;
+  output_device: string | null;
+  exclusive: boolean;
+  gain_db: number | null;
   queue_version: number;
   error: string | null;
 }
@@ -92,8 +95,64 @@ export interface LyricLine {
 export interface Lyrics {
   synced: boolean;
   lines: LyricLine[];
-  source: "file" | "tags";
+  source: "file" | "tags" | "online";
 }
+
+export type RgMode = "off" | "track" | "album" | "auto";
+export interface AudioSettings {
+  device: string | null;
+  exclusive: boolean;
+  replaygain: RgMode;
+  rg_preamp: number;
+  crossfade: number;
+}
+export interface Devices {
+  devices: string[];
+  default: string | null;
+  exclusive_supported: boolean;
+}
+export interface AppSettings {
+  close_to_tray: boolean;
+  global_shortcuts: boolean;
+}
+export interface Group {
+  key: string;
+  album_count: number;
+  track_count: number;
+  cover_album_id: number | null;
+}
+export interface TagFields {
+  id: number;
+  path: string;
+  title: string;
+  artist: string;
+  album: string;
+  album_artist: string | null;
+  genre: string | null;
+  year: number | null;
+  track: number | null;
+  disc: number | null;
+  editable: boolean;
+}
+/** null keeps each file's value, "" removes it, anything else sets it. */
+export interface TagEdit {
+  title?: string | null;
+  artist?: string | null;
+  album?: string | null;
+  album_artist?: string | null;
+  genre?: string | null;
+  year?: string | null;
+  track?: string | null;
+  disc?: string | null;
+}
+export interface ArtworkChoice {
+  title: string;
+  artist: string;
+  preview: string;
+  full: string;
+}
+export const SMART = ["most-played-month", "recently-added", "never-played", "forgotten", "hires", "most-played"] as const;
+export type SmartId = (typeof SMART)[number];
 
 export interface EqSettings {
   enabled: boolean;
@@ -162,4 +221,42 @@ export const api = {
   eq: () => invoke<EqSettings>("get_eq"),
   setEq: (settings: EqSettings) => invoke<void>("set_eq", { settings }),
   eqPresets: () => invoke<EqPreset[]>("eq_presets"),
+  moveInQueue: (from: number, to: number) => invoke<void>("move_in_queue", { from, to }),
+  moveInPlaylist: (id: number, from: number, to: number) => invoke<void>("move_in_playlist", { id, from, to }),
+
+  audio: () => invoke<AudioSettings>("get_audio"),
+  setAudio: (settings: AudioSettings) => invoke<void>("set_audio", { settings }),
+  devices: () => invoke<Devices>("list_devices"),
+  analyzeLoudness: () => invoke<void>("analyze_loudness"),
+  cancelLoudness: () => invoke<void>("cancel_loudness"),
+  loudnessPending: () => invoke<number>("loudness_pending"),
+
+  groups: () => invoke<{ genres: Group[]; decades: Group[] }>("get_groups"),
+  groupAlbums: (kind: "genre" | "decade", key: string) => invoke<Album[]>("get_group_albums", { kind, key }),
+  folder: (dir: string) => invoke<{ folders: Group[]; tracks: Track[] }>("get_folder", { dir }),
+  smart: (id: string) => invoke<Track[]>("get_smart_playlist", { id }),
+  addPaths: (paths: string[]) => invoke<{ track_ids: number[]; folders: number }>("add_paths", { paths }),
+
+  tagFields: (ids: number[]) => invoke<TagFields[]>("get_tag_fields", { ids }),
+  editTags: (ids: number[], edit: TagEdit, coverPath: string | null) =>
+    invoke<{ saved: number; failed: [string, string][] }>("edit_tags", { ids, edit, coverPath }),
+  findArtwork: (albumId: number) => invoke<ArtworkChoice[]>("find_artwork", { albumId }),
+  setArtwork: (albumId: number, url: string | null, path: string | null, saveToFiles: boolean) =>
+    invoke<void>("set_artwork", { albumId, url, path, saveToFiles }),
+  findLyricsOnline: (id: number) => invoke<Lyrics | null>("find_lyrics_online", { id }),
+  exportPlaylist: (id: number, path: string) => invoke<void>("export_playlist", { id, path }),
+  importPlaylist: (path: string) => invoke<{ id: number; found: number; missing: number }>("import_playlist", { path }),
+
+  lastfm: () => invoke<{ available: boolean; user: string | null }>("lastfm_info"),
+  lastfmBegin: () => invoke<string>("lastfm_begin_auth"),
+  lastfmComplete: () => invoke<string>("lastfm_complete_auth"),
+  lastfmLogout: () => invoke<void>("lastfm_logout"),
+
+  appSettings: () => invoke<AppSettings>("get_app_settings"),
+  setAppSettings: (settings: AppSettings) => invoke<void>("set_app_settings", { settings }),
+  platform: () => invoke<string>("platform"),
+  updateTray: (text: string, playing: boolean, labels: Record<string, string>) =>
+    invoke<void>("update_tray", { text, playing, labels }),
+  toggleMini: () => invoke<void>("toggle_mini_player"),
+  showMain: () => invoke<void>("show_main_window"),
 };

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { api } from "../lib/api";
   import { isHiRes, quality, time } from "../lib/format";
   import { name, t } from "../lib/i18n.svelte";
   import { nav, panel, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
@@ -21,7 +22,7 @@
 <footer class="material">
   <div class="now">
     {#if tr}
-      <button class="art" onclick={() => nav.go({ name: "album", id: tr.album_id })} aria-label={t("action.goToAlbum")}>
+      <button class="art" onclick={() => (nav.current.name === "now" ? nav.back() : nav.go({ name: "now" }))} aria-label={t("now.open")}>
         <Cover id={tr.album_id} has={tr.has_cover} size="56px" radius="8px" />
       </button>
       <div class="meta">
@@ -88,8 +89,16 @@
 
   <div class="right">
     {#if tr && tr.codec}
-      <span class="badge" class:hires={isHiRes(tr)} title={s.output_rate ? t("player.output", { rate: s.output_rate / 1000 }) : ""}
-        >{quality(tr)}</span
+      <span
+        class="badge"
+        class:hires={isHiRes(tr)}
+        title={[
+          s.output_rate ? t("player.output", { rate: s.output_rate / 1000 }) : "",
+          s.output_device ?? "",
+          s.gain_db != null ? t("player.gain", { db: (s.gain_db > 0 ? "+" : "") + s.gain_db.toFixed(1) }) : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}>{quality(tr)}{s.exclusive ? " · EX" : ""}</span
       >
     {/if}
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>
@@ -97,6 +106,9 @@
     </button>
     <button class="icon-btn" class:on={panel.open === "eq"} aria-label={t("player.equalizer")} aria-pressed={panel.open === "eq"} onclick={() => togglePanel("eq")}>
       <Icon name="sliders" size={18} />
+    </button>
+    <button class="icon-btn" aria-label={t("player.mini")} title={t("player.mini")} onclick={() => api.toggleMini()}>
+      <Icon name="mini" size={18} />
     </button>
     <button class="icon-btn" class:on={panel.open === "queue"} aria-label={t("player.queue")} aria-pressed={panel.open === "queue"} onclick={() => togglePanel("queue")}>
       <Icon name="queue" size={18} />

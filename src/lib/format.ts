@@ -30,6 +30,7 @@ export { num };
 /** Technical format labels stay in Latin script in both languages. */
 export function quality(t: { codec: string | null; bit_depth: number | null; sample_rate: number | null }): string {
   if (!t.codec) return "";
+  if (t.codec === "DSD" && t.sample_rate) return `DSD${Math.round(t.sample_rate / 44100)}`;
   if (t.bit_depth && t.sample_rate) return `${t.codec} ${t.bit_depth}/${+(t.sample_rate / 1000).toFixed(1)}`;
   return t.codec;
 }

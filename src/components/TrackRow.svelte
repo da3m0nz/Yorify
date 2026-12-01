@@ -2,7 +2,7 @@
   import type { Track } from "../lib/api";
   import { time } from "../lib/format";
   import { digits, name, t } from "../lib/i18n.svelte";
-  import { nav, player, toggleFavorite } from "../lib/state.svelte";
+  import { drag, nav, player, toggleFavorite } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import NowBars from "./NowBars.svelte";
   import Icon from "./Icon.svelte";
@@ -17,6 +17,8 @@
     onplay,
     onselect,
     onmenu,
+    ondragstart,
+    drop,
   }: {
     track: Track;
     num: number | string;
@@ -27,6 +29,10 @@
     onplay: () => void;
     onselect?: (e: MouseEvent) => void;
     onmenu?: (e: MouseEvent) => void;
+    /** Starts dragging this row (to a playlist, or to reorder). */
+    ondragstart?: (e: PointerEvent) => void;
+    /** Drop target id when this list can be reordered. */
+    drop?: string;
   } = $props();
 
   const current = $derived(player.s.track_id === track.id);
@@ -40,6 +46,9 @@
   class:with-album={showAlbum}
   ondblclick={onplay}
   onclick={(e) => onselect?.(e)}
+  onpointerdown={(e) => ondragstart?.(e)}
+  data-drop={drop}
+  class:drop-over={drop && drag.active && drag.over === drop}
   oncontextmenu={(e) => onmenu?.(e)}
 >
   <div class="num">
@@ -62,17 +71,17 @@
       <Cover id={track.album_id} has={track.has_cover} size="38px" radius="5px" />
     {/if}
     <div class="text">
-      <div class="title ellipsis" dir="auto">{track.title}</div>
+      <div class="title ellipsis"><bdi>{track.title}</bdi></div>
       {#if showArtist}
-        <div class="sub ellipsis" dir="auto">
-          <span class="link" onclick={(e) => { e.stopPropagation(); nav.go({ name: "artist", artist: track.artist }); }}>{name(track.artist)}</span>
+        <div class="sub ellipsis">
+          <bdi class="link" onclick={(e) => { e.stopPropagation(); nav.go({ name: "artist", artist: track.artist }); }}>{name(track.artist)}</bdi>
         </div>
       {/if}
     </div>
   </div>
   {#if showAlbum}
-    <div class="album ellipsis" dir="auto">
-      <span class="link" onclick={(e) => { e.stopPropagation(); nav.go({ name: "album", id: track.album_id }); }}>{name(track.album)}</span>
+    <div class="album ellipsis">
+      <bdi class="link" onclick={(e) => { e.stopPropagation(); nav.go({ name: "album", id: track.album_id }); }}>{name(track.album)}</bdi>
     </div>
   {/if}
   <button
@@ -109,6 +118,9 @@
   }
   .row.selected {
     background: var(--bg-active);
+  }
+  .row.drop-over {
+    box-shadow: inset 0 2px 0 var(--accent);
   }
   .row.current .title {
     color: var(--accent-text);

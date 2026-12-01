@@ -1,0 +1,120 @@
+<script lang="ts">
+  import { coverUrl } from "../lib/api";
+  import { isHiRes, quality } from "../lib/format";
+  import { name, t } from "../lib/i18n.svelte";
+  import { nav, player } from "../lib/state.svelte";
+  import Cover from "../components/Cover.svelte";
+  import Icon from "../components/Icon.svelte";
+  import LyricsView from "../components/LyricsView.svelte";
+
+  const tr = $derived(player.track);
+</script>
+
+<div class="now">
+  {#if tr?.has_cover}
+    <!-- The artwork, blurred, as a backdrop (static: never animated). -->
+    <img class="backdrop" src={coverUrl(tr.album_id)} alt="" aria-hidden="true" />
+  {/if}
+  <div class="scrim"></div>
+  <button class="icon-btn close" aria-label={t("action.close")} onclick={() => nav.back()}>
+    <Icon name="chev-left" size={20} flip />
+  </button>
+  {#if tr}
+    <div class="content">
+      <div class="left">
+        <Cover id={tr.album_id} has={tr.has_cover} size="min(42vh, 420px)" radius="var(--radius-lg)" shadow />
+        <h1 dir="auto">{tr.title}</h1>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <p class="meta" dir="auto">
+          <bdi class="link" onclick={() => nav.go({ name: "artist", artist: tr.artist })}>{name(tr.artist)}</bdi>
+          <span aria-hidden="true">·</span>
+          <bdi class="link" onclick={() => nav.go({ name: "album", id: tr.album_id })}>{name(tr.album)}</bdi>
+        </p>
+        {#if tr.codec}
+          <span class="badge" class:hires={isHiRes(tr)}>{quality(tr)}</span>
+        {/if}
+      </div>
+      <div class="right">
+        <LyricsView big />
+      </div>
+    </div>
+  {:else}
+    <div class="content"><p class="nothing">{t("player.nothing")}</p></div>
+  {/if}
+</div>
+
+<style>
+  .now {
+    position: relative;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+  }
+  .backdrop {
+    position: absolute;
+    inset: -10%;
+    width: 120%;
+    height: 120%;
+    object-fit: cover;
+    filter: blur(60px) saturate(1.3);
+    opacity: 0.55;
+  }
+  .scrim {
+    position: absolute;
+    inset: 0;
+    background: color-mix(in srgb, var(--bg) 55%, transparent);
+  }
+  .close {
+    position: absolute;
+    top: 40px;
+    inset-inline-start: 24px;
+    z-index: 2;
+    background: var(--bg-hover);
+  }
+  .content {
+    position: relative;
+    z-index: 1;
+    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    gap: 48px;
+    padding: 72px 48px 24px;
+  }
+  .left {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-width: 0;
+  }
+  h1 {
+    margin: 32px 0 8px;
+    font-size: 28px;
+    font-weight: 800;
+    max-width: 100%;
+  }
+  :global(:root[dir="rtl"]) .now h1,
+  .now h1 {
+    text-align: center;
+  }
+  .meta {
+    margin: 0 0 16px;
+    font-size: 17px;
+    color: var(--text-2);
+  }
+  .meta span {
+    margin: 0 6px;
+  }
+  .right {
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .nothing {
+    grid-column: 1 / -1;
+    align-self: center;
+    text-align: center;
+    color: var(--text-2);
+  }
+</style>

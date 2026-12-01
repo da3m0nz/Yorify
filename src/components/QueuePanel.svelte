@@ -2,7 +2,7 @@
   import { api } from "../lib/api";
   import { time } from "../lib/format";
   import { name, t } from "../lib/i18n.svelte";
-  import { player } from "../lib/state.svelte";
+  import { drag, onDrop, player, startDrag } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import NowBars from "./NowBars.svelte";
@@ -11,6 +11,16 @@
   const idx = $derived(player.s.index);
   // Keep the DOM small for huge queues ("play all 60,000 songs").
   const upcoming = $derived(player.queue.slice(idx + 1, idx + 201));
+
+  // Drag songs within "Up next" to change the order.
+  $effect(() =>
+    onDrop((target, p) => {
+      if (p.from?.list !== "queue" || !target.startsWith("q:")) return;
+      const to = Number(target.slice(2));
+      const from = p.from.index;
+      if (to !== from) api.moveInQueue(from, to > from ? to - 1 : to);
+    }),
+  );
 </script>
 
 <SidePanel title={t("player.queue")}>
@@ -36,7 +46,13 @@
       <h3 class="label">{t("queue.upNext")}</h3>
       {#each upcoming as tr, i (tr.id + ":" + (idx + 1 + i))}
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="item" ondblclick={() => api.jumpTo(idx + 1 + i)}>
+        <div
+          class="item"
+          class:drop-over={drag.active && drag.over === `q:${idx + 1 + i}`}
+          data-drop="q:{idx + 1 + i}"
+          ondblclick={() => api.jumpTo(idx + 1 + i)}
+          onpointerdown={(e) => startDrag(e, { ids: [tr.id], label: tr.title, from: { list: "queue", index: idx + 1 + i } })}
+        >
           <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
           <div class="meta">
             <div class="ti ellipsis" dir="auto">{tr.title}</div>
@@ -91,6 +107,9 @@
   }
   .item:hover {
     background: var(--bg-hover);
+  }
+  .item.drop-over {
+    box-shadow: inset 0 2px 0 var(--accent);
   }
   .item.current .ti {
     color: var(--accent-text);
