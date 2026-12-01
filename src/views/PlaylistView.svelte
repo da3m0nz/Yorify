@@ -2,7 +2,7 @@
   import { save } from "@tauri-apps/plugin-dialog";
   import { api, type Track } from "../lib/api";
   import { longDuration } from "../lib/format";
-  import { count, t } from "../lib/i18n.svelte";
+  import { count, t, sep } from "../lib/i18n.svelte";
   import { ask, confirmAction, library, nav, player, toast } from "../lib/state.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
@@ -66,7 +66,7 @@
       <div>
         <div class="kind">{t("kind.playlist")}</div>
         <h1 dir="auto">{pl.name}</h1>
-        <div class="facts">{count(tracks.length, "song")} · {longDuration(tracks.reduce((n, tr) => n + tr.duration_ms, 0))}</div>
+        <div class="facts">{count(tracks.length, "song")}{sep()}{longDuration(tracks.reduce((n, tr) => n + tr.duration_ms, 0))}</div>
         <div class="buttons">
           <button class="btn primary" disabled={!tracks.length} onclick={() => player.playTracks(tracks)}><Icon name="play" size={16} /> {t("action.play")}</button>
           <button class="btn" disabled={!tracks.length} onclick={() => player.playTracks(tracks, 0, true)}><Icon name="shuffle" size={16} /> {t("action.shuffle")}</button>

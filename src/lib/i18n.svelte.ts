@@ -15,7 +15,7 @@ const en = {
   "nav.forward": "Forward",
   "nav.search": "Search",
   "nav.newPlaylist": "New playlist",
-  "nav.playlistHint": "Right-click any song to add it to a playlist.",
+  "nav.playlistHint": "Drag songs here, or right-click a song to add it to a playlist.",
 
   // scanning
   "scan.discover": "Finding music…",
@@ -86,7 +86,7 @@ const en = {
   "album.notFound": "Album not found",
   "album.notFoundText": "It may have been removed from your library.",
   "artist.topSongs": "Top songs",
-  "playlist.empty": "This playlist is empty. Right-click any song and choose Add to playlist.",
+  "playlist.empty": "This playlist is empty. Drag songs here, or right-click a song and choose Add to playlist.",
   "playlist.removeFrom": "Remove from this playlist",
   "playlist.rename": "Rename playlist",
   "playlist.delete": "Delete playlist",
@@ -341,7 +341,7 @@ const fa: Record<Key, string> = {
   "nav.forward": "جلو",
   "nav.search": "جستجو",
   "nav.newPlaylist": "پلی‌لیست تازه",
-  "nav.playlistHint": "روی هر آهنگ راست‌کلیک کنید تا آن را به یک پلی‌لیست اضافه کنید.",
+  "nav.playlistHint": "آهنگ‌ها را به اینجا بکشید، یا روی یک آهنگ راست‌کلیک کنید تا به پلی‌لیست اضافه شود.",
 
   "scan.discover": "در حال پیدا کردن موسیقی…",
   "scan.read": "در حال خواندن اطلاعات آهنگ‌ها…",
@@ -407,7 +407,7 @@ const fa: Record<Key, string> = {
   "album.notFound": "آلبوم پیدا نشد",
   "album.notFoundText": "شاید از کتابخانهٔ شما حذف شده باشد.",
   "artist.topSongs": "آهنگ‌های محبوب",
-  "playlist.empty": "این پلی‌لیست خالی است. روی هر آهنگ راست‌کلیک کنید و «افزودن به پلی‌لیست» را بزنید.",
+  "playlist.empty": "این پلی‌لیست خالی است. آهنگ‌ها را به اینجا بکشید، یا روی یک آهنگ راست‌کلیک کنید و «افزودن به پلی‌لیست» را بزنید.",
   "playlist.removeFrom": "برداشتن از این پلی‌لیست",
   "playlist.rename": "تغییر نام پلی‌لیست",
   "playlist.delete": "حذف پلی‌لیست",
@@ -682,3 +682,8 @@ export function name(s: string): string {
   if (s === "Various Artists") return t("name.various");
   return s;
 }
+
+/** The separator between facts ("3 songs · 9 min"). In Persian a middle dot next to a
+ * digit reads as zero (۰), so Persian uses its own comma. */
+export const sep = () => (i18n.lang === "fa" ? "، " : " · ");
+export const dot = () => (i18n.lang === "fa" ? "،" : "·");

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Album, type Track } from "../lib/api";
-  import { count, name, t } from "../lib/i18n.svelte";
+  import { count, name, t, sep } from "../lib/i18n.svelte";
   import { library, player } from "../lib/state.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import Cover from "../components/Cover.svelte";
@@ -34,7 +34,7 @@
     <div>
       <div class="kind">{t("kind.artist")}</div>
       <h1 dir="auto">{name(artist)}</h1>
-      <div class="facts"><bdi>{count(albums.length, "album")}</bdi> · <bdi>{count(songs, "song")}</bdi></div>
+      <div class="facts"><bdi>{count(albums.length, "album")}</bdi>{sep()}<bdi>{count(songs, "song")}</bdi></div>
       <div class="buttons">
         <button class="btn primary" onclick={() => playAll(false)}><Icon name="play" size={16} /> {t("action.play")}</button>
         <button class="btn" onclick={() => playAll(true)}><Icon name="shuffle" size={16} /> {t("action.shuffle")}</button>

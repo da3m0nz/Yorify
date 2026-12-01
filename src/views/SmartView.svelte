@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Track } from "../lib/api";
   import { longDuration } from "../lib/format";
-  import { count, t, type Key } from "../lib/i18n.svelte";
+  import { count, t, type Key, sep } from "../lib/i18n.svelte";
   import { library, player } from "../lib/state.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackList from "../components/TrackList.svelte";
@@ -18,7 +18,7 @@
   <div class="page-head">
     <div>
       <h1>{t(`smart.${id}` as Key)}</h1>
-      <div class="sub"><bdi>{count(tracks.length, "song")}</bdi> · <bdi>{longDuration(tracks.reduce((n, x) => n + x.duration_ms, 0))}</bdi></div>
+      <div class="sub"><bdi>{count(tracks.length, "song")}</bdi>{sep()}<bdi>{longDuration(tracks.reduce((n, x) => n + x.duration_ms, 0))}</bdi></div>
     </div>
     {#if tracks.length}
       <div class="row">

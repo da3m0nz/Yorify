@@ -34,6 +34,11 @@ class Nav {
     else this.stack.push(r);
     this.forwardStack = [];
   }
+  /** Swaps the current page for another, without a new history entry. */
+  replace(r: Route) {
+    this.stack[this.stack.length - 1] = r;
+    this.forwardStack = [];
+  }
   back() {
     if (this.stack.length > 1) this.forwardStack.push(this.stack.pop()!);
   }

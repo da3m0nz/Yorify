@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Album, type Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
-  import { count, t, type Key } from "../lib/i18n.svelte";
+  import { count, t, type Key, sep } from "../lib/i18n.svelte";
   import appIcon from "../assets/icon.png";
   import { library, nav } from "../lib/state.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
@@ -44,8 +44,8 @@
         <h1>{greeting}</h1>
         {#if stats}
           <div class="sub">
-            <bdi>{count(stats.tracks, "song")}</bdi> · <bdi>{count(stats.albums, "album")}</bdi> ·
-            <bdi>{count(stats.artists, "artist")}</bdi> · <bdi>{longDuration(stats.duration_ms)}</bdi> ·
+            <bdi>{count(stats.tracks, "song")}</bdi>{sep()}<bdi>{count(stats.albums, "album")}</bdi>{sep()}
+            <bdi>{count(stats.artists, "artist")}</bdi>{sep()}<bdi>{longDuration(stats.duration_ms)}</bdi>{sep()}
             <bdi>{bytes(stats.size_bytes)}</bdi>
           </div>
         {/if}

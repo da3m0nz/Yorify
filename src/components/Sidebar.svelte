@@ -51,7 +51,7 @@
     nav.go({ name: "playlist", id: r.id });
   }
 
-  let smartOpen = $state(localStorage.getItem("smartOpen") !== "0");
+  let smartOpen = $state(localStorage.getItem("smartOpen") === "1");
 
   async function newPlaylist() {
     const name = await ask(t("nav.newPlaylist"), t("playlist.defaultName"), t("action.create"));
@@ -99,28 +99,6 @@
 
   <div class="lists">
   <div class="group">
-    <button
-      class="disclose"
-      aria-expanded={smartOpen}
-      onclick={() => {
-        smartOpen = !smartOpen;
-        localStorage.setItem("smartOpen", smartOpen ? "1" : "0");
-      }}
-    >
-      <h2>{t("nav.smart")}</h2>
-      <span class="chev" class:open={smartOpen}><Icon name="chev-right" size={12} flip /></span>
-    </button>
-  </div>
-  {#if smartOpen}
-    {#each SMART as id}
-      <button class="item pl" class:active={nav.current.name === "smart" && nav.current.id === id} onclick={() => nav.go({ name: "smart", id })}>
-        <Icon name="sliders" size={16} />
-        <span class="ellipsis">{t(`smart.${id}` as Key)}</span>
-      </button>
-    {/each}
-  {/if}
-
-  <div class="group">
     <h2>{t("nav.playlists")}</h2>
     <div class="group-actions">
       <button class="icon-btn sm" aria-label={t("playlists.import")} title={t("playlists.import")} onclick={importPlaylist}><Icon name="queue" size={15} /></button>
@@ -167,6 +145,29 @@
       <p class="hint">{t("nav.playlistHint")}</p>
     {/each}
   </div>
+
+  <div class="group">
+    <button
+      class="disclose"
+      aria-expanded={smartOpen}
+      onclick={() => {
+        smartOpen = !smartOpen;
+        localStorage.setItem("smartOpen", smartOpen ? "1" : "0");
+      }}
+    >
+      <h2>{t("nav.smart")}</h2>
+      <span class="chev" class:open={smartOpen}><Icon name="chev-right" size={12} flip /></span>
+    </button>
+  </div>
+  {#if smartOpen}
+    {#each SMART as id}
+      <button class="item pl" class:active={nav.current.name === "smart" && nav.current.id === id} onclick={() => nav.go({ name: "smart", id })}>
+        <Icon name="sliders" size={16} />
+        <span class="ellipsis">{t(`smart.${id}` as Key)}</span>
+      </button>
+    {/each}
+  {/if}
+
   </div>
 
   <div class="bottom">

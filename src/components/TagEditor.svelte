@@ -1,8 +1,9 @@
 <script lang="ts">
+  import { covers } from "../lib/covers.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type TagEdit, type TagFields } from "../lib/api";
   import { t, type Key } from "../lib/i18n.svelte";
-  import { library, modal, player, toast } from "../lib/state.svelte";
+  import { library, modal, nav, player, toast } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
@@ -47,11 +48,17 @@
       const r = await api.editTags(ids, edit, cover);
       if (r.saved) toast(t("tags.saved", { n: r.saved }));
       if (r.failed.length) toast(t("tags.failed", { n: r.failed.length, why: r.failed[0][1] }));
+      if (cover) covers.epoch++;
       library.version++;
-      if (player.track && ids.includes(player.track.id)) {
-        const [fresh] = await api.tracks([player.track.id]);
-        if (fresh) player.track = fresh;
+      const fresh = await api.tracks(ids);
+      if (player.track) {
+        const now = fresh.find((tr) => tr.id === player.track!.id);
+        if (now) player.track = now;
       }
+      // A new album name or artist moves the songs to another album: follow them.
+      const cur = nav.current;
+      const moved = new Set(fresh.map((tr) => tr.album_id));
+      if (cur.name === "album" && moved.size === 1 && !moved.has(cur.id)) nav.replace({ name: "album", id: fresh[0].album_id });
       modal.tags = null;
     } finally {
       saving = false;

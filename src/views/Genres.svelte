@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Group } from "../lib/api";
-  import { count, digits, t } from "../lib/i18n.svelte";
+  import { count, digits, t, sep } from "../lib/i18n.svelte";
   import { library, nav } from "../lib/state.svelte";
   import Cover from "../components/Cover.svelte";
 
@@ -23,7 +23,7 @@
         <Cover id={g.cover_album_id} has={g.cover_album_id != null} size="56px" radius="8px" />
         <span class="txt">
           <span class="name ellipsis" dir="auto">{g.key}</span>
-          <span class="sub">{count(g.album_count, "album")} · {count(g.track_count, "song")}</span>
+          <span class="sub">{count(g.album_count, "album")}{sep()}{count(g.track_count, "song")}</span>
         </span>
       </button>
     {/each}

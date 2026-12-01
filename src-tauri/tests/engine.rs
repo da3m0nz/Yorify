@@ -286,8 +286,12 @@ fn resume_restores_song_and_position() {
     assert!(!after.playing, "restored paused");
     // Pressing play continues from there.
     p2.send(Cmd::Toggle);
-    assert!(wait_until(&states2, 5, |s| s.playing
-        && s.position_ms >= before.position_ms));
+    assert!(
+        wait_until(&states2, 5, |s| s.playing
+            && s.position_ms >= before.position_ms + 1500),
+        "position moves on after resuming: {:?}",
+        states2.lock().unwrap().last().map(|s| s.position_ms)
+    );
 }
 
 #[test]
@@ -404,4 +408,28 @@ fn loudness_matches_ffmpeg() {
     // Tags are never overwritten.
     let (tg, ..) = db.replaygain(id(&names, "B1000")).unwrap();
     assert_eq!(tg, Some(-6.02));
+}
+
+#[test]
+#[ignore]
+fn position_advances_while_playing() {
+    let (db, names, _tmp) = setup();
+    let (p, states) = spawn(&db, AudioSettings::default(), None);
+    p.send(Cmd::PlayQueue {
+        ids: vec![id(&names, "A440")],
+        start: 0,
+        shuffle: false,
+    });
+    std::thread::sleep(Duration::from_millis(3000));
+    let pos: Vec<u64> = states
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|s| s.position_ms)
+        .collect();
+    let last = *pos.last().unwrap();
+    assert!(
+        (2000..=3500).contains(&last),
+        "position after 3 s: {last} ms ({pos:?})"
+    );
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { covers } from "../lib/covers.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type ArtworkChoice } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
@@ -27,6 +28,7 @@
     busy = true;
     try {
       await api.setArtwork(albumId, url, path, saveToFiles);
+      covers.epoch++;
       library.version++;
       toast(t("art.saved"));
       modal.artwork = null;

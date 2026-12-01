@@ -1,4 +1,4 @@
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { invoke } from "@tauri-apps/api/core";
 
 export interface Track {
   id: number;
@@ -169,7 +169,7 @@ export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 export type AlbumSort = "title" | "artist" | "year" | "recent";
 export type TrackSort = "title" | "artist" | "album" | "recent" | "plays" | "duration";
 
-export const coverUrl = (albumId: number) => convertFileSrc(String(albumId), "cover");
+export { coverUrl } from "./covers.svelte";
 
 export const api = {
   stats: () => invoke<Stats>("library_stats"),

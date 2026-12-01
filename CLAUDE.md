@@ -5,8 +5,8 @@ A fast player for your own music library: albums, artists, search, playlists, sy
 ## This project
 - Skills: `.claude/skills/ui-design` (required, for all interface work) and `.claude/skills/github-actions-templates` (CI), both from ckorhonen/claude-skills (MIT, licenses included).
 - Run / build: `npm install`, then `npm run tauri dev`. Installers: `npm run tauri build`. The Tauri CLI is pinned to 2.12.6 in `package.json` because the NSIS template is based on its bundler (2.10.6); upgrade both together.
-- Tests: `npm run check` (types), then `scripts/make-test-library.sh /tmp/yorify-lib` and `YORIFY_TEST_LIB=/tmp/yorify-lib cargo test --manifest-path src-tauri/Cargo.toml`. Scale benchmark: `src-tauri/tests/bench.rs` (see its header).
-- Code map: `src-tauri/src/` holds `scanner.rs` (library scan, albums, artwork), `db.rs` (SQLite + FTS5 search), `decoder.rs` (symphonia, gapless), `player.rs` (audio engine thread), `eq.rs` (equalizer), `lyrics.rs` (LRC and tag lyrics), `media.rs` (media keys and Now Playing via souvlaki) and `commands.rs` (the API the interface calls). The interface is in `src/` (views, components, `lib/state.svelte.ts`).
+- Tests: `npm run check` (types), then `scripts/make-test-library.sh /tmp/yorify-lib` and `YORIFY_TEST_LIB=/tmp/yorify-lib cargo test --manifest-path src-tauri/Cargo.toml`. Scale benchmark: `src-tauri/tests/bench.rs` (see its header). Run by hand: `src-tauri/tests/engine.rs` (real sound output through a PulseAudio null sink; see its header) and `src-tauri/tests/online.rs` (live LRCLIB and iTunes).
+- Code map: `src-tauri/src/` holds `scanner.rs` (library scan, albums, artwork), `db.rs` (SQLite + FTS5 search), `decoder.rs` (symphonia, APE, WavPack, Opus, DSD; gapless), `player.rs` (audio engine thread: crossfade, ReplayGain, resume), `output.rs` (devices, WASAPI exclusive), `loudness.rs` (EBU R128), `eq.rs` (equalizer), `lyrics.rs` (LRC and tag lyrics), `online.rs` (LRCLIB lyrics, iTunes artwork), `tags.rs` (tag editor), `m3u.rs`, `lastfm.rs`, `watcher.rs` (folder watching), `tray.rs` (tray, mini player, global shortcuts), `media.rs` (media keys and Now Playing via souvlaki) and `commands.rs` (the API the interface calls). The interface is in `src/` (views, components, `lib/state.svelte.ts`).
 - Interface text: `src/lib/i18n.svelte.ts`, in English and Persian; add every new string in both. Persian switches the layout to right to left; playback controls, sliders and the equalizer stay left to right (Apple HIG). Use `<bdi>` around names and numbers mixed into a sentence.
 - Theme: light and dark (or follow the system) in `src/lib/theme.svelte.ts`; colours are CSS variables in `src/app.css`. Interface fonts: Inter and Vazirmatn in `src/assets/fonts/` (SIL OFL).
 - Installers:
@@ -20,7 +20,7 @@ A fast player for your own music library: albums, artists, search, playlists, sy
   1. Bump `version` in `package.json`, `package-lock.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` and the `yorify` entry in `src-tauri/Cargo.lock`.
   2. Write the notes in a new file, `docs/releases/vX.Y.Z.md` (start with `## Yorify X.Y.Z`), then run `python3 scripts/rtl.py` on it.
   3. Merge, then publish from Actions → Build → Run workflow with **release** (and **publish**) ticked, or push a `vX.Y.Z` tag, which makes a draft. `scripts/release_notes.sh` puts the notes in the shared template; `.github/workflows/release-notes.yml` keeps published notes in step with their file.
-- In-app updates: none yet.
+- In-app updates: `tauri-plugin-updater` reads `latest.json` from the newest release; CI signs the update files with the `TAURI_SIGNING_PRIVATE_KEY` secret (public key in `tauri.conf.json`). Last.fm needs the `LASTFM_API_KEY` and `LASTFM_API_SECRET` secrets at build time. Without these secrets the features are off but the build works.
 
 ## YoRHa Software rules (shared by every YoRHa Software project)
 

@@ -62,14 +62,20 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 
 ## Features
 
-- **Your library, instantly.** Yorify reads your folders once (about 20,000 songs in under 10 seconds), then opens in a fraction of a second: later scans only read new or changed files.
+- **Your library, instantly.** Yorify reads your folders once (about 20,000 songs in under 10 seconds), then opens in a fraction of a second. It watches the folders, so new or changed songs appear on their own.
 - **Fast everywhere.** Search answers in a few milliseconds, and the album grid and song list stay smooth with tens of thousands of items.
 - **Albums done right.** Multi-disc albums in `CD1`/`Disc 2` folders are merged, compilations stay together, and artwork comes from the file or from `cover.jpg` in the folder.
-- **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF and OGG. Gapless playback, and the audio output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Hi-res files are marked in gold.
-- **Synced lyrics.** From a `.lrc` file next to the song, or from the song's tags. The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too.
+- **Browse your way:** albums, artists, songs, genres, decades and your folders, plus smart playlists (most played this month, recently added, never played, forgotten favorites, hi-res, most played).
+- **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF). Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback.
+- **Even loudness.** ReplayGain by song or by album (Automatic keeps an album's own dynamics), and Yorify can measure songs that don't have it (EBU R128). Optional crossfade, which never touches the gaps inside an album.
+- **Synced lyrics.** From a `.lrc` file next to the song or from its tags, or found online on request (LRCLIB). The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too.
 - **Equalizer.** Ten bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
+- **Now Playing, mini player and tray.** A full-screen view with big artwork and lyrics, a small always-on-top player, controls in the menu bar or tray, and global shortcuts that work while Yorify is in the background.
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
-- **Queue, playlists and favorites,** play counts, recently added and recently played.
+- **Picks up where you left off.** The queue and position are restored when you open Yorify again.
+- **Drag and drop.** Drop files or folders onto the window to play them, drag songs onto a playlist, and drag to reorder playlists and the queue. Select many songs with ⌘/Ctrl and ⇧.
+- **Edit your music.** Change titles, artists, albums, genres, years and covers for one song or many; find album artwork online (iTunes). Import and export M3U playlists.
+- **Last.fm scrobbling,** and updates from inside the app.
 - **Light and dark** (or follow the system), **English and Persian** with a full right-to-left layout, keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
@@ -84,6 +90,15 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 | `⇧` + `→` / `←` | Seek 10 seconds |
 | `⌘/Ctrl` + `↑` / `↓` | Volume |
 | `⌘/Ctrl` + `F` | Search |
+
+Global shortcuts (work while Yorify is in the background; turn them off in Settings):
+
+| Keys | Action |
+|---|---|
+| `⌘⌥` / `Ctrl+Alt` + `P` | Play or pause |
+| `⌘⌥` / `Ctrl+Alt` + `→` / `←` | Next or previous song |
+| `⌘⌥` / `Ctrl+Alt` + `Y` | Show Yorify |
+| `⌘⌥` / `Ctrl+Alt` + `M` | Mini player |
 
 ## Build from source
 
@@ -103,6 +118,8 @@ scripts/make-test-library.sh /tmp/yorify-lib
 YORIFY_TEST_LIB=/tmp/yorify-lib cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+Two more test sets run by hand: `src-tauri/tests/engine.rs` plays through a real sound device (PulseAudio null sink; see its header), and `src-tauri/tests/online.rs` checks the online lyrics and artwork services.
+
 ## Builds and releases
 
 On every pull request and push to `main`, GitHub Actions runs the tests, builds all installers, installs and uninstalls each one on a clean Windows, macOS and Linux machine, and keeps the files as the run's **Artifacts**. The installers share one layout with every YoRHa Software app:
@@ -115,20 +132,35 @@ On every pull request and push to `main`, GitHub Actions runs the tests, builds 
 
 Versions follow [semantic versioning](https://semver.org): `1.0.1` for fixes, `1.1.0` for new features, `2.0.0` for big changes. To publish a release, push a version tag (`git tag v1.0.0 && git push origin v1.0.0`) or use **Actions → Build → Run workflow** and tick **release**. CI creates a **draft** GitHub Release with the installers, `SHA256SUMS.txt` and the notes from `docs/releases/<tag>.md` (one file per version). Review it and publish it.
 
+Two features need repository secrets (**Settings → Secrets and variables → Actions**). Without them, builds still work and those features are simply off:
+
+| Secret | What it's for |
+|---|---|
+| `TAURI_SIGNING_PRIVATE_KEY` | Signs in-app updates. Make a key pair with `npx tauri signer generate -w yorify.key`, put the public key in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, and keep the private key safe: if it's lost, installed copies can't update anymore. |
+| `LASTFM_API_KEY`, `LASTFM_API_SECRET` | Last.fm scrobbling. Create an API account at [last.fm/api/account/create](https://www.last.fm/api/account/create). |
+
+The app checks `latest.json` in the newest release, which the release job makes from the signed update files.
+
 ## How it works
 
 | Part | What it does |
 |---|---|
 | `src-tauri/src/scanner.rs` | Reads tags in parallel (lofty + rayon), groups albums, makes 512 px artwork thumbnails (SIMD resize, scaled JPEG decoding) |
 | `src-tauri/src/db.rs` | SQLite with an FTS5 full-text index for instant prefix search |
-| `src-tauri/src/decoder.rs` | symphonia decoder with gapless trimming and sample-accurate seeking |
-| `src-tauri/src/player.rs` | Audio engine thread: queue, gapless hand-over, sample-rate matching |
+| `src-tauri/src/decoder.rs` | symphonia decoder with gapless trimming and sample-accurate seeking; APE, WavPack, Opus and DSD (converted to PCM) |
+| `src-tauri/src/player.rs` | Audio engine thread: queue, gapless hand-over, crossfade, ReplayGain, sample-rate matching, resume, recovery when a device stops |
+| `src-tauri/src/output.rs` | Output devices, and WASAPI exclusive mode on Windows |
+| `src-tauri/src/loudness.rs` | EBU R128 loudness measuring for songs without ReplayGain |
 | `src-tauri/src/eq.rs` | 10-band biquad equalizer with automatic headroom |
 | `src-tauri/src/lyrics.rs` | LRC and tag lyrics (UTF-8, UTF-16, Windows-1256) |
 | `src-tauri/src/media.rs` | Media keys and Now Playing through souvlaki |
+| `src-tauri/src/watcher.rs` | Watches the music folders and rescans on changes |
+| `src-tauri/src/tags.rs` | Tag and cover editing (lofty) |
+| `src-tauri/src/online.rs`, `lastfm.rs` | Online lyrics (LRCLIB), artwork (iTunes) and Last.fm scrobbling |
+| `src-tauri/src/m3u.rs`, `tray.rs` | M3U import and export; tray menu, mini player and global shortcuts |
 | `src/` | Svelte 5 interface: virtualised grids and lists, English and Persian |
 
-Your library database, play counts and artwork cache are stored in the app's data folder; your music files are only read, never changed.
+Your library database, play counts and artwork cache are stored in the app's data folder; your music files are only changed when you edit their info or save artwork into them.
 
 ## Contributors
 
@@ -183,20 +215,27 @@ The interface fonts [Inter](https://rsms.me/inter/) and [Vazirmatn](https://gith
 ‏برای اطمینان از سالم بودن فایل، آن را با `SHA256SUMS.txt` همان نسخه مقایسه کنید.
 ### ‏امکانات
 
-- ‏**کتابخانهٔ شما، فوری:** پوشه‌ها یک بار خوانده می‌شوند (حدود ۲۰ هزار آهنگ در کمتر از ۱۰ ثانیه) و از آن به بعد برنامه در کسری از ثانیه باز می‌شود؛ فقط فایل‌های تازه یا تغییرکرده دوباره خوانده می‌شوند.
+- ‏**کتابخانهٔ شما، فوری:** پوشه‌ها یک بار خوانده می‌شوند (حدود ۲۰ هزار آهنگ در کمتر از ۱۰ ثانیه) و از آن به بعد برنامه در کسری از ثانیه باز می‌شود. Yorify پوشه‌ها را زیر نظر دارد و آهنگ‌های تازه یا تغییرکرده خودشان اضافه می‌شوند.
 - ‏**سریع در همه‌جا:** جستجو در چند میلی‌ثانیه جواب می‌دهد و فهرست آلبوم‌ها و آهنگ‌ها با ده‌ها هزار مورد هم روان می‌ماند.
 - ‏**آلبوم‌های مرتب:** آلبوم‌های چنددیسکی (پوشه‌های `CD1` و `Disc 2`) یکی می‌شوند، مجموعه‌ها کنار هم می‌مانند و کاور از خود فایل یا از `cover.jpg` پوشه خوانده می‌شود.
-- ‏**کیفیت کامل:** FLAC، ALAC، AAC/M4A، MP3، WAV، AIFF و OGG. پخش بدون فاصله، و اگر کارت صدا پشتیبانی کند خروجی صدا با نرخ نمونه‌برداری خود هر فایل کار می‌کند. فایل‌های Hi-Res با رنگ طلایی مشخص می‌شوند.
-- ‏**متن هماهنگ آهنگ:** از فایل `.lrc` کنار آهنگ یا از اطلاعات خود آهنگ. خط فعلی همراه موسیقی جلو می‌رود و با کلیک روی هر خط به همان‌جا می‌روید. فایل‌های LRC فارسی با رمزگذاری قدیمی (Windows-1256) هم درست نمایش داده می‌شوند.
+- ‏**مرور به روش شما:** آلبوم‌ها، هنرمندان، آهنگ‌ها، ژانرها، دهه‌ها و پوشه‌های خودتان، به‌علاوهٔ پلی‌لیست‌های هوشمند (پرپخش‌های این ماه، تازه اضافه‌شده‌ها، هرگز پخش‌نشده‌ها، علاقه‌مندی‌های فراموش‌شده، Hi-Res و پرپخش‌ترین‌ها).
+- ‏**کیفیت کامل:** FLAC، ALAC، AAC/M4A، MP3، WAV، AIFF، OGG، Opus، WavPack، APE و DSD (DSF/DFF). پخش بدون فاصله، و اگر کارت صدا پشتیبانی کند خروجی با نرخ نمونه‌برداری خود هر فایل کار می‌کند. کارت صدای خروجی (DAC) را انتخاب کنید و در ویندوز با حالت انحصاری صدا را بدون هیچ تغییری بشنوید.
+- ‏**بلندی صدای یکسان:** ReplayGain برای هر آهنگ یا هر آلبوم (حالت خودکار دینامیک آلبوم را حفظ می‌کند) و Yorify می‌تواند بلندی آهنگ‌هایی را که این اطلاعات را ندارند اندازه بگیرد (EBU R128). محو شدن بین آهنگ‌ها هم هست، ولی هیچ‌وقت به آهنگ‌های پشت‌سرهم یک آلبوم دست نمی‌زند.
+- ‏**متن هماهنگ آهنگ:** از فایل `.lrc` کنار آهنگ یا از اطلاعات خود آهنگ، یا اگر بخواهید از اینترنت (LRCLIB). خط فعلی همراه موسیقی جلو می‌رود و با کلیک روی هر خط به همان‌جا می‌روید. فایل‌های LRC فارسی با رمزگذاری قدیمی (Windows-1256) هم درست نمایش داده می‌شوند.
 - ‏**اکولایزر:** ده باند با پیش‌تنظیم‌ها و نمودار زنده. صدا به اندازهٔ بیشترین تقویت پایین می‌آید تا هیچ‌وقت خش‌دار نشود؛ وقتی خاموش یا صاف است، صدا بدون هیچ تغییری پخش می‌شود.
+- ‏**صفحهٔ در حال پخش، پخش‌کنندهٔ کوچک و منوی سیستم:** نمای تمام‌صفحه با کاور بزرگ و متن آهنگ، پخش‌کنندهٔ کوچکی که همیشه رو است، کنترل از نوار منو یا سینی سیستم، و میان‌برهای سراسری که وقتی Yorify پشت پنجره‌های دیگر است هم کار می‌کنند.
 - ‏**کلیدهای مدیا:** پخش، توقف، بعدی، قبلی و جابه‌جایی از صفحه‌کلید، هدفون، Now Playing مک، منوی مدیای ویندوز و لینوکس (MPRIS).
-- ‏**صف پخش، پلی‌لیست و علاقه‌مندی‌ها،** تعداد پخش، تازه اضافه‌شده‌ها و اخیراً شنیده‌شده‌ها.
+- ‏**ادامه از همان‌جا:** صف پخش و جای آهنگ وقتی دوباره Yorify را باز می‌کنید برمی‌گردند.
+- ‏**کشیدن و رها کردن:** فایل یا پوشه را روی پنجره بیندازید تا پخش شود، آهنگ‌ها را روی پلی‌لیست بکشید و ترتیب پلی‌لیست و صف را با کشیدن عوض کنید. با ⌘/Ctrl و ⇧ چند آهنگ را با هم انتخاب کنید.
+- ‏**ویرایش موسیقی:** نام، هنرمند، آلبوم، ژانر، سال و کاور را برای یک یا چند آهنگ عوض کنید؛ کاور آلبوم را از اینترنت (iTunes) پیدا کنید. پلی‌لیست‌های M3U را وارد یا ذخیره کنید.
+- ‏**ثبت آهنگ‌ها در Last.fm** و به‌روزرسانی از داخل برنامه.
 - ‏**تم روشن و تیره** (یا مثل سیستم)، **فارسی و انگلیسی** با چیدمان کامل راست‌به‌چپ، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
 - ‏**امن برای هارد اکسترنال:** اگر هارد موسیقی وصل نباشد، آلبوم‌هایش از کتابخانه پاک نمی‌شوند.
 
 ### ‏میان‌برها
 
 - ‏`Space` پخش یا توقف · `⌘/Ctrl` + `→`/`←` آهنگ بعدی یا قبلی · `⇧` + `→`/`←` ۱۰ ثانیه جلو یا عقب · `⌘/Ctrl` + `↑`/`↓` بلندی صدا · `⌘/Ctrl` + `F` جستجو
+- ‏میان‌برهای سراسری: `⌘⌥` یا `Ctrl+Alt` با `P` پخش یا توقف · با `→`/`←` آهنگ بعدی یا قبلی · با `Y` نمایش Yorify · با `M` پخش‌کنندهٔ کوچک
 
 ### ‏ساخت از سورس
 
