@@ -95,7 +95,7 @@ fn scan_group_search_decode() {
     assert_eq!(t.len(), 1);
 
     // Every indexed file can be decoded by the playback engine.
-    let ids = db.track_ids("title").unwrap();
+    let ids = db.track_ids("title", &Default::default()).unwrap();
     for t in db.tracks_by_ids(&ids).unwrap() {
         let mut dec = AudioFile::open(std::path::Path::new(&t.path))
             .unwrap_or_else(|e| panic!("decode {}: {e}", t.path));

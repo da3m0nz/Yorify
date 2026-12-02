@@ -2,7 +2,8 @@
   import { coverUrl } from "../lib/api";
   import { isHiRes, quality } from "../lib/format";
   import { name, t } from "../lib/i18n.svelte";
-  import { nav, player } from "../lib/state.svelte";
+  import { nav, player, setRating } from "../lib/state.svelte";
+  import Stars from "../components/Stars.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
   import LyricsView from "../components/LyricsView.svelte";
@@ -30,9 +31,12 @@
           <span aria-hidden="true">·</span>
           <bdi class="link" onclick={() => nav.go({ name: "album", id: tr.album_id })}>{name(tr.album)}</bdi>
         </p>
-        {#if tr.codec}
-          <span class="badge" class:hires={isHiRes(tr)}>{quality(tr)}</span>
-        {/if}
+        <div class="facts">
+          <Stars value={tr.rating} onchange={(n) => setRating([tr], n)} />
+          {#if tr.codec}
+            <span class="badge" class:hires={isHiRes(tr)}>{quality(tr)}</span>
+          {/if}
+        </div>
       </div>
       <div class="right">
         <LyricsView big />
@@ -44,6 +48,11 @@
 </div>
 
 <style>
+  .facts {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
   .now {
     position: relative;
     height: 100%;

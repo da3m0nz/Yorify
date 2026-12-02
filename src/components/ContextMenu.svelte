@@ -61,7 +61,13 @@
         {#if it.separator}
           <div class="sep"></div>
         {:else}
-          <button class="mi" onclick={() => run(it)}><span class="ellipsis" dir="auto">{it.label}</span></button>
+          <button
+            class="mi"
+            role={it.checked != null ? "menuitemradio" : "menuitem"}
+            aria-checked={it.checked ?? undefined}
+            onclick={() => run(it)}
+            ><span class="check" aria-hidden="true">{it.checked ? "✓" : ""}</span><span class="ellipsis" dir="auto">{it.label}</span></button
+          >
         {/if}
       {/each}
     </div>
@@ -69,6 +75,12 @@
 {/if}
 
 <style>
+  .check {
+    display: inline-block;
+    width: 16px;
+    flex-shrink: 0;
+    color: var(--accent-text);
+  }
   .backdrop {
     position: fixed;
     inset: 0;

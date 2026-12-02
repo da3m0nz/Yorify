@@ -336,11 +336,11 @@ struct Engine {
     recoveries: u32,
 }
 
-fn open_decoder(path: &str) -> Result<AudioFile, String> {
+fn open_decoder(src: &crate::db::TrackSource) -> Result<AudioFile, String> {
     // Never let a malformed file take down the audio thread.
-    std::panic::catch_unwind(|| AudioFile::open(std::path::Path::new(path)))
+    std::panic::catch_unwind(|| src.open())
         .unwrap_or_else(|_| Err("decoder crashed".into()))
-        .map_err(|e| format!("{path}: {e}"))
+        .map_err(|e| format!("{}: {e}", src.file))
 }
 
 type Chain = Shaped<EqSource<AudioFile>>;
@@ -533,12 +533,12 @@ impl Engine {
         fade_in_secs: f32,
     ) -> Result<(Chain, Arc<FadeCtl>, Option<f32>), String> {
         let id = *self.queue.get(index).ok_or("no such track")?;
-        let path = self
+        let src = self
             .db
-            .track_path(id)
+            .track_source(id)
             .map_err(|e| e.to_string())?
             .ok_or("Track not found")?;
-        let dec = open_decoder(&path)?;
+        let dec = open_decoder(&src)?;
         let rate = dec.sample_rate();
         let eqd = if new_chain {
             self.eq.wrap_new_chain(dec)

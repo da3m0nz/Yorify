@@ -5,14 +5,12 @@
 //! measured together. Results go to the database only; music files are never
 //! changed. Songs that already have ReplayGain tags are skipped.
 
-use crate::db::Db;
-use crate::decoder::AudioFile;
+use crate::db::{Db, TrackSource};
 use ebur128::{EbuR128, Mode};
 use rayon::prelude::*;
 use rodio::Source;
 use rusqlite::params;
 use serde::Serialize;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub const REFERENCE_LUFS: f64 = -18.0;
@@ -24,8 +22,8 @@ pub struct Progress {
 }
 
 /// Measures one file: returns its loudness state (for the album) and sample peak.
-fn measure(path: &Path, cancel: &AtomicBool) -> Option<(EbuR128, f64)> {
-    let mut f = AudioFile::open(path).ok()?;
+fn measure(src: &TrackSource, cancel: &AtomicBool) -> Option<(EbuR128, f64)> {
+    let mut f = src.open().ok()?;
     let channels = f.channels() as u32;
     let rate = f.sample_rate();
     let mut meter = EbuR128::new(channels, rate, Mode::I | Mode::SAMPLE_PEAK).ok()?;
@@ -62,22 +60,28 @@ pub fn analyze(
     cancel: &AtomicBool,
     progress: &(dyn Fn(Progress) + Sync),
 ) -> rusqlite::Result<usize> {
-    let albums: Vec<(i64, Vec<(i64, String)>)> = {
+    let albums: Vec<(i64, Vec<(i64, TrackSource)>)> = {
         let c = db.conn.lock();
         let mut st = c.prepare(
-            "SELECT album_id, id, path FROM tracks
+            "SELECT album_id, id, path, cue_start, cue_end FROM tracks
              WHERE album_id IN (SELECT DISTINCT album_id FROM tracks
                                 WHERE rg_track_gain IS NULL AND loudness_analyzed = 0)
              ORDER BY album_id, disc_no, track_no",
         )?;
         let rows = st.query_map([], |r| {
+            let path: String = r.get(2)?;
+            let start: Option<i64> = r.get(3)?;
+            let end: Option<i64> = r.get(4)?;
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
-                r.get::<_, String>(2)?,
+                TrackSource {
+                    file: crate::cue::real_path(&path).to_string(),
+                    range: start.map(|s| (s as u64, end.unwrap_or(0) as u64)),
+                },
             ))
         })?;
-        let mut out: Vec<(i64, Vec<(i64, String)>)> = vec![];
+        let mut out: Vec<(i64, Vec<(i64, TrackSource)>)> = vec![];
         for row in rows {
             let (album, id, path) = row?;
             match out.last_mut() {
@@ -100,7 +104,7 @@ pub fn analyze(
             let measured: Vec<(i64, Option<(EbuR128, f64)>)> = tracks
                 .iter()
                 .map(|(id, path)| {
-                    let m = std::panic::catch_unwind(|| measure(Path::new(path), cancel))
+                    let m = std::panic::catch_unwind(|| measure(path, cancel))
                         .ok()
                         .flatten();
                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;

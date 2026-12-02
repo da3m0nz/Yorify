@@ -17,6 +17,9 @@ export interface Track {
   play_count: number;
   favorite: boolean;
   has_cover: boolean;
+  /** 0 (not rated) to 5 stars. */
+  rating: number;
+  bitrate: number | null;
 }
 
 export interface Album {
@@ -151,7 +154,7 @@ export interface ArtworkChoice {
   preview: string;
   full: string;
 }
-export const SMART = ["most-played-month", "recently-added", "never-played", "forgotten", "hires", "most-played"] as const;
+export const SMART = ["most-played-month", "recently-added", "never-played", "forgotten", "top-rated", "hires", "most-played"] as const;
 export type SmartId = (typeof SMART)[number];
 
 export interface EqSettings {
@@ -167,7 +170,32 @@ export interface EqPreset {
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
 
 export type AlbumSort = "title" | "artist" | "year" | "recent";
-export type TrackSort = "title" | "artist" | "album" | "recent" | "plays" | "duration";
+export type TrackSort =
+  | "title"
+  | "artist"
+  | "album"
+  | "recent"
+  | "plays"
+  | "duration"
+  | "rating"
+  | "year"
+  | "quality"
+  | "bitrate"
+  | "format";
+
+export interface SongFilter {
+  format?: string | null;
+  hires?: boolean;
+  min_rating?: number;
+  favorites?: boolean;
+}
+
+export interface Move {
+  id: number;
+  from: string;
+  to: string;
+  status: "move" | "same" | "conflict" | "skip";
+}
 
 export { coverUrl } from "./covers.svelte";
 
@@ -184,10 +212,18 @@ export const api = {
   album: (id: number) => invoke<{ album: Album; tracks: Track[] } | null>("get_album", { id }),
   artists: () => invoke<Artist[]>("get_artists"),
   artist: (name: string) => invoke<{ albums: Album[]; top: Track[] }>("get_artist", { name }),
-  trackCount: () => invoke<number>("get_track_count"),
-  tracksPage: (sort: TrackSort, offset: number, limit: number) =>
-    invoke<Track[]>("get_tracks_page", { sort, offset, limit }),
-  trackIds: (sort: TrackSort) => invoke<number[]>("get_track_ids", { sort }),
+  trackCount: (filter: SongFilter = {}) => invoke<number>("get_track_count", { filter }),
+  tracksPage: (sort: TrackSort, offset: number, limit: number, filter: SongFilter = {}) =>
+    invoke<Track[]>("get_tracks_page", { sort, filter, offset, limit }),
+  trackIds: (sort: TrackSort, filter: SongFilter = {}) => invoke<number[]>("get_track_ids", { sort, filter }),
+  formats: () => invoke<[string, number][]>("get_formats"),
+  setRating: (ids: number[], rating: number) => invoke<void>("set_rating", { ids, rating }),
+  duplicates: () => invoke<Track[][]>("find_duplicates"),
+  missing: () => invoke<Track[]>("find_missing"),
+  removeTracks: (ids: number[]) => invoke<void>("remove_tracks", { ids }),
+  organizePreview: (ids: number[], pattern: string) => invoke<Move[]>("organize_preview", { ids, pattern }),
+  organizeApply: (ids: number[], pattern: string) =>
+    invoke<{ moved: number; failed: [string, string][] }>("organize_apply", { ids, pattern }),
   tracks: (ids: number[]) => invoke<Track[]>("get_tracks", { ids }),
   search: (q: string) => invoke<{ tracks: Track[]; albums: Album[]; artists: Artist[] }>("search", { q }),
   favorites: () => invoke<Track[]>("get_favorites"),

@@ -98,10 +98,12 @@ fn scan_20k_tracks() {
     });
     time("all artists", &mut || db.artists().unwrap().len());
     time("songs page 200 @ offset 15000", &mut || {
-        db.tracks_page("title", 15000, 200).unwrap().len()
+        db.tracks_page("title", &Default::default(), 15000, 200)
+            .unwrap()
+            .len()
     });
     time("all track ids (play all)", &mut || {
-        db.track_ids("artist").unwrap().len()
+        db.track_ids("artist", &Default::default()).unwrap().len()
     });
     time("search 'riv'", &mut || db.search("riv").unwrap().0.len());
     time("search 'artist 12 gold'", &mut || {

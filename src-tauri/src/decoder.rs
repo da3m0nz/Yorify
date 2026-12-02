@@ -35,6 +35,11 @@ pub struct AudioFile {
     pos: usize,
     /// Samples to drop after a seek that landed early.
     skip: usize,
+    /// A CUE track plays a range of the file: first frame, and frames after it.
+    start: u64,
+    len: Option<u64>,
+    /// Samples left in the range.
+    left: Option<u64>,
 }
 
 fn ext(path: &Path) -> String {
@@ -57,11 +62,56 @@ impl AudioFile {
             buf: Vec::with_capacity(16384),
             pos: 0,
             skip: 0,
+            start: 0,
+            len: None,
+            left: None,
         };
         if !f.refill() {
             return Err("file contains no decodable audio".into());
         }
         Ok(f)
+    }
+
+    /// Opens a range of a file, given in CUE frames (1/75 s); `end` 0 means the end of the file.
+    pub fn open_range(path: &Path, start: u64, end: u64) -> Result<Self, String> {
+        let mut f = Self::open(path)?;
+        let rate = f.pcm.rate() as u64;
+        let first = start * rate / crate::cue::FRAMES_PER_SEC;
+        let last = if end > 0 {
+            end * rate / crate::cue::FRAMES_PER_SEC
+        } else {
+            f.pcm.total_frames().unwrap_or(u64::MAX)
+        };
+        f.start = first;
+        f.len = Some(last.saturating_sub(first));
+        f.seek_frame(0).map_err(|e| e.to_string())?;
+        Ok(f)
+    }
+
+    /// Opens a song: a whole file, or a range for a CUE track.
+    pub fn open_track(path: &Path, range: Option<(u64, u64)>) -> Result<Self, String> {
+        match range {
+            Some((start, end)) => Self::open_range(path, start, end),
+            None => Self::open(path),
+        }
+    }
+
+    /// Seeks to a frame counted from the start of the song.
+    fn seek_frame(&mut self, mut frame: u64) -> Result<(), String> {
+        if let Some(len) = self.len {
+            frame = frame.min(len.saturating_sub(1));
+        }
+        let mut at = self.start + frame;
+        if let Some(total) = self.pcm.total_frames() {
+            at = at.min(total.saturating_sub(1));
+        }
+        let early = self.pcm.seek(at)?;
+        let ch = self.pcm.channels() as u64;
+        self.skip = (early * ch) as usize;
+        self.left = self.len.map(|len| len.saturating_sub(frame) * ch);
+        self.buf.clear();
+        self.pos = 0;
+        Ok(())
     }
 
     fn refill(&mut self) -> bool {
@@ -88,6 +138,12 @@ impl Iterator for AudioFile {
 
     #[inline]
     fn next(&mut self) -> Option<f32> {
+        if let Some(left) = self.left.as_mut() {
+            if *left == 0 {
+                return None;
+            }
+            *left -= 1;
+        }
         if self.pos >= self.buf.len() && !self.refill() {
             return None;
         }
@@ -100,7 +156,11 @@ impl Iterator for AudioFile {
 impl Source for AudioFile {
     fn current_frame_len(&self) -> Option<usize> {
         // The format can only change between chunks.
-        Some((self.buf.len() - self.pos).max(1))
+        let n = (self.buf.len() - self.pos).max(1);
+        Some(match self.left {
+            Some(left) => n.min(left.max(1) as usize),
+            None => n,
+        })
     }
 
     fn channels(&self) -> u16 {
@@ -112,25 +172,15 @@ impl Source for AudioFile {
     }
 
     fn total_duration(&self) -> Option<Duration> {
-        self.pcm
-            .total_frames()
+        self.len
+            .or_else(|| self.pcm.total_frames())
             .map(|n| Duration::from_secs_f64(n as f64 / self.pcm.rate().max(1) as f64))
     }
 
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        let rate = self.pcm.rate() as f64;
-        let mut frame = (pos.as_secs_f64() * rate) as u64;
-        if let Some(total) = self.pcm.total_frames() {
-            frame = frame.min(total.saturating_sub(1));
-        }
-        let early = self
-            .pcm
-            .seek(frame)
-            .map_err(|e| SeekError::Other(Box::new(std::io::Error::other(e))))?;
-        self.skip = early as usize * self.pcm.channels() as usize;
-        self.buf.clear();
-        self.pos = 0;
-        Ok(())
+        let frame = (pos.as_secs_f64() * self.pcm.rate() as f64) as u64;
+        self.seek_frame(frame)
+            .map_err(|e| SeekError::Other(Box::new(std::io::Error::other(e))))
     }
 }
 

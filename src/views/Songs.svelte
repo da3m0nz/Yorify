@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, type Track, type TrackSort } from "../lib/api";
+  import { api, type SongFilter, type Track, type TrackSort } from "../lib/api";
   import { count, t, t as tt } from "../lib/i18n.svelte";
   import { library, openMenu, player, startDrag, trackMenu } from "../lib/state.svelte";
   import Icon from "../components/Icon.svelte";
@@ -11,6 +11,10 @@
   const PAGE = 200;
 
   let sort = $state<TrackSort>((localStorage.getItem("songSort") as TrackSort) || "title");
+  let filter = $state<SongFilter>(JSON.parse(localStorage.getItem("songFilter") || "{}"));
+  let formats = $state<[string, number][]>([]);
+  const filtered = $derived(!!(filter.format || filter.hires || filter.min_rating || filter.favorites));
+  const toggle = (k: "hires" | "favorites") => (filter = { ...filter, [k]: !filter[k] });
   let total = $state(0);
   let pages = $state<Record<number, Track[]>>({});
   let loading = new Set<number>();
@@ -40,16 +44,20 @@
     const idx = [...selected].sort((a, b) => a - b);
     const missing = idx.some((k) => !pages[Math.floor(k / PAGE)]?.[k % PAGE]);
     if (!missing) return idx.map((k) => pages[Math.floor(k / PAGE)][k % PAGE]);
-    const ids = await api.trackIds(sort);
+    const ids = await api.trackIds(sort, filter);
     return api.tracks(idx.map((k) => ids[k]).filter((x) => x != null));
   }
 
   $effect(() => {
     library.version;
     localStorage.setItem("songSort", sort);
+    localStorage.setItem("songFilter", JSON.stringify(filter));
+    const f = $state.snapshot(filter);
     pages = {};
     loading = new Set();
-    api.trackCount().then((c) => (total = c));
+    selected = new Set();
+    api.trackCount(f).then((c) => (total = c));
+    api.formats().then((v) => (formats = v));
   });
 
   const first = $derived(Math.max(0, Math.floor((scrollTop - headerH) / ROW) - 8));
@@ -60,8 +68,9 @@
       if (pages[p] || loading.has(p) || p * PAGE >= total) continue;
       loading.add(p);
       const s = sort;
-      api.tracksPage(s, p * PAGE, PAGE).then((rows) => {
-        if (s === sort) pages[p] = rows;
+      const f = $state.snapshot(filter);
+      api.tracksPage(s, p * PAGE, PAGE, f).then((rows) => {
+        if (s === sort && JSON.stringify(f) === JSON.stringify($state.snapshot(filter))) pages[p] = rows;
         loading.delete(p);
       });
     }
@@ -74,7 +83,7 @@
   });
 
   async function playFrom(i: number, shuffle = false) {
-    const ids = await api.trackIds(sort);
+    const ids = await api.trackIds(sort, $state.snapshot(filter));
     player.playIds(ids, shuffle ? ids.length : i, shuffle);
   }
 </script>
@@ -95,8 +104,34 @@
           <option value="recent">{t("sort.recent")}</option>
           <option value="plays">{t("sort.plays")}</option>
           <option value="duration">{t("sort.duration")}</option>
+          <option value="rating">{t("sort.rating")}</option>
+          <option value="year">{t("sort.year")}</option>
+          <option value="quality">{t("sort.quality")}</option>
+          <option value="bitrate">{t("sort.bitrate")}</option>
+          <option value="format">{t("sort.format")}</option>
         </select>
       </div>
+    </div>
+    <div class="filters" role="group" aria-label={t("filter.label")}>
+      <select
+        class="select chip-select"
+        class:on={!!filter.format}
+        aria-label={t("sort.format")}
+        value={filter.format ?? ""}
+        onchange={(e) => (filter = { ...filter, format: (e.target as HTMLSelectElement).value || null })}
+      >
+        <option value="">{t("filter.allFormats")}</option>
+        {#each formats as [f, n]}<option value={f}>{f} ({n})</option>{/each}
+      </select>
+      <button class="chip" class:on={filter.hires} aria-pressed={!!filter.hires} onclick={() => toggle("hires")}>{t("filter.hires")}</button>
+      <button
+        class="chip"
+        class:on={!!filter.min_rating}
+        aria-pressed={!!filter.min_rating}
+        onclick={() => (filter = { ...filter, min_rating: filter.min_rating ? 0 : 4 })}>{t("filter.rated")}</button
+      >
+      <button class="chip" class:on={filter.favorites} aria-pressed={!!filter.favorites} onclick={() => toggle("favorites")}>{t("filter.favorites")}</button>
+      {#if filtered}<button class="chip clear" onclick={() => (filter = {})}>{t("filter.clear")}</button>{/if}
     </div>
   </div>
   <div class="list" style="height:{total * ROW}px">
@@ -140,6 +175,41 @@
     display: flex;
     gap: 10px;
     align-items: center;
+  }
+  .filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 0 32px 16px;
+  }
+  .chip {
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 16px;
+    background: var(--bg-active);
+    color: var(--text-2);
+    font-size: 13px;
+    font-weight: 500;
+    transition: background-color 0.12s ease-out, color 0.12s ease-out;
+  }
+  .chip:hover {
+    color: var(--text);
+  }
+  .chip.on {
+    background: var(--accent);
+    color: var(--on-accent);
+  }
+  .chip.clear {
+    background: none;
+    color: var(--accent-text);
+  }
+  .chip-select {
+    height: 32px;
+    border-radius: 16px;
+    font-size: 13px;
+  }
+  .chip-select.on {
+    border-color: var(--accent);
   }
   .list {
     position: relative;

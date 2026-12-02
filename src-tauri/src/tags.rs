@@ -61,7 +61,7 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
                 .to_ascii_lowercase();
             Ok(TagFields {
                 id: r.get(0)?,
-                editable: !matches!(ext.as_str(), "dsf" | "dff"),
+                editable: !matches!(ext.as_str(), "dsf" | "dff") && !crate::cue::is_virtual(&path),
                 path,
                 title: r.get(2)?,
                 artist: r.get(3)?,

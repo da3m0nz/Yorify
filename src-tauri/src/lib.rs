@@ -1,4 +1,5 @@
 mod commands;
+pub mod cue;
 pub mod db;
 pub mod decoder;
 pub mod eq;
@@ -8,6 +9,7 @@ pub mod lyrics;
 pub mod m3u;
 mod media;
 pub mod online;
+pub mod organize;
 pub mod output;
 pub mod player;
 pub mod scanner;
@@ -233,6 +235,13 @@ pub fn run() {
             commands::set_app_settings,
             commands::platform,
             commands::move_in_playlist,
+            commands::get_formats,
+            commands::set_rating,
+            commands::find_duplicates,
+            commands::find_missing,
+            commands::remove_tracks,
+            commands::organize_preview,
+            commands::organize_apply,
             tray::update_tray,
             tray::toggle_mini_player,
             tray::show_main_window,

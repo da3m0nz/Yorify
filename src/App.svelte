@@ -29,6 +29,8 @@
   import PlaylistView from "./views/PlaylistView.svelte";
   import Search from "./views/Search.svelte";
   import Settings from "./views/Settings.svelte";
+  import Tools from "./views/Tools.svelte";
+  import Organize from "./components/Organize.svelte";
   import Songs from "./views/Songs.svelte";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
@@ -150,6 +152,7 @@
         {:else if r.name === "playlist"}<PlaylistView id={r.id} />
         {:else if r.name === "favorites"}<Favorites />
         {:else if r.name === "settings"}<Settings />
+        {:else if r.name === "tools"}<Tools />
         {:else if r.name === "genres"}<Genres />
         {:else if r.name === "group"}<GroupView kind={r.kind} key={r.key} />
         {:else if r.name === "folders"}<Folders dir={r.dir} />
@@ -181,6 +184,7 @@
 {/if}
 
 {#if modal.tags}{#key modal.tags}<TagEditor ids={modal.tags} />{/key}{/if}
+{#if modal.organize}{#key modal.organize}<Organize ids={modal.organize} />{/key}{/if}
 {#if modal.artwork}{#key modal.artwork}<ArtworkPicker albumId={modal.artwork.albumId} title={modal.artwork.title} />{/key}{/if}
 
 {#if drag.active}

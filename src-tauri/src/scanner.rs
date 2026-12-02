@@ -65,6 +65,8 @@ pub struct TrackMeta {
     pub album_id: i64,
     /// ReplayGain from tags: (track gain dB, track peak, album gain dB, album peak).
     pub rg: [Option<f64>; 4],
+    /// For a CUE track: its range of the file in 1/75 s (end 0: to the end of the file).
+    pub cue: Option<(i64, i64)>,
 }
 
 /// Stable 64-bit FNV-1a hash (must not change between versions: it names cached covers).
@@ -226,6 +228,7 @@ pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
         codec: None,
         album_id: 0,
         rg: [None; 4],
+        cue: None,
     };
 
     let dsd = is_dsd(path);
@@ -287,6 +290,115 @@ pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
     m
 }
 
+/// Songs of a CUE sheet: the file's own properties and tags, with titles,
+/// artists and ranges from the sheet.
+pub fn read_cue_metas(
+    audio: &Path,
+    sheet: &crate::cue::Sheet,
+    mtime: i64,
+    size: i64,
+) -> Vec<TrackMeta> {
+    use crate::cue::FRAMES_PER_SEC;
+    let base = read_meta(audio, mtime, size);
+    let file_frames = (base.duration_ms.max(0) as u64) * FRAMES_PER_SEC / 1000;
+    let album = sheet.title.clone().unwrap_or_else(|| base.album.clone());
+    let album_artist = sheet
+        .performer
+        .clone()
+        .or_else(|| base.album_artist.clone());
+    let album_id = album_key(audio, &album, album_artist.as_deref());
+    sheet
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let end = sheet.tracks.get(i + 1).map(|x| x.start);
+            let frames = end.unwrap_or(file_frames).saturating_sub(t.start);
+            TrackMeta {
+                path: crate::cue::track_path(audio, t.number),
+                title: t
+                    .title
+                    .clone()
+                    .unwrap_or_else(|| format!("Track {}", t.number)),
+                artist: t
+                    .performer
+                    .clone()
+                    .or_else(|| sheet.performer.clone())
+                    .unwrap_or_else(|| base.artist.clone()),
+                album: album.clone(),
+                album_artist: album_artist.clone(),
+                genre: sheet.genre.clone().or_else(|| base.genre.clone()),
+                year: sheet.year.or(base.year),
+                track_no: Some(t.number),
+                disc_no: sheet.disc.or(base.disc_no),
+                duration_ms: (frames * 1000 / FRAMES_PER_SEC) as i64,
+                album_id,
+                // The file's own track gain covers the whole disc, so only its album gain applies.
+                rg: [
+                    t.gain,
+                    t.peak,
+                    sheet.album_gain.or(base.rg[2]).or(base.rg[0]),
+                    sheet.album_peak.or(base.rg[3]).or(base.rg[1]),
+                ],
+                cue: Some((t.start as i64, end.map(|e| e as i64).unwrap_or(0))),
+                ..base.clone()
+            }
+        })
+        .collect()
+}
+
+fn is_cue(path: &Path) -> bool {
+    path.extension()
+        .map(|e| e.eq_ignore_ascii_case("cue"))
+        .unwrap_or(false)
+}
+
+/// A song to index: a file, or one track of a CUE sheet.
+enum Item {
+    File(PathBuf),
+    Cue(PathBuf, std::sync::Arc<crate::cue::Sheet>, usize),
+}
+
+/// Reads the CUE sheets found in a scan. The audio files they cover are taken out of
+/// `files` and replaced by one entry per track (path, stamp of file + sheet).
+fn cue_items(
+    cues: &[(PathBuf, i64, i64)],
+    files: &mut Vec<(PathBuf, i64, i64)>,
+) -> Vec<(String, i64, i64, Item)> {
+    let mut out = vec![];
+    let mut covered: HashSet<PathBuf> = HashSet::new();
+    for (cue, cue_mtime, cue_size) in cues {
+        let Ok(bytes) = std::fs::read(cue) else {
+            continue;
+        };
+        let Some(sheet) = crate::cue::parse(&crate::lyrics::decode(&bytes)) else {
+            continue;
+        };
+        let Some(audio) = crate::cue::resolve(cue, &sheet, is_audio) else {
+            continue;
+        };
+        if covered.contains(&audio) {
+            continue;
+        }
+        let Some((_, m, s)) = files.iter().find(|(p, _, _)| *p == audio).cloned() else {
+            continue;
+        };
+        covered.insert(audio.clone());
+        let sheet = std::sync::Arc::new(sheet);
+        let (mtime, size) = (m.max(*cue_mtime), s + cue_size);
+        for (i, t) in sheet.tracks.iter().enumerate() {
+            out.push((
+                crate::cue::track_path(&audio, t.number),
+                mtime,
+                size,
+                Item::Cue(audio.clone(), sheet.clone(), i),
+            ));
+        }
+    }
+    files.retain(|(p, _, _)| !covered.contains(p));
+    out
+}
+
 fn is_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -344,8 +456,9 @@ pub fn upsert_tracks(
         let mut st = tx.prepare_cached(
             "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, genre, year,
                 track_no, disc_no, duration_ms, sample_rate, bit_depth, bitrate, channels, codec,
-                album_id, added_at, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, external)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
+                album_id, added_at, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, external,
+                cue_start, cue_end)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
              ON CONFLICT(path) DO UPDATE SET
                 mtime=excluded.mtime, size=excluded.size, title=excluded.title,
                 artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist,
@@ -354,6 +467,7 @@ pub fn upsert_tracks(
                 sample_rate=excluded.sample_rate, bit_depth=excluded.bit_depth,
                 bitrate=excluded.bitrate, channels=excluded.channels, codec=excluded.codec,
                 album_id=excluded.album_id,
+                cue_start=excluded.cue_start, cue_end=excluded.cue_end,
                 rg_track_gain=COALESCE(excluded.rg_track_gain, rg_track_gain),
                 rg_track_peak=COALESCE(excluded.rg_track_peak, rg_track_peak),
                 rg_album_gain=COALESCE(excluded.rg_album_gain, rg_album_gain),
@@ -384,7 +498,9 @@ pub fn upsert_tracks(
                 m.rg[1],
                 m.rg[2],
                 m.rg[3],
-                external as i64
+                external as i64,
+                m.cue.map(|c| c.0),
+                m.cue.map(|c| c.1)
             ])?;
         }
     }
@@ -407,13 +523,19 @@ pub fn scan(
         total: 0,
     });
     let mut files: Vec<(PathBuf, i64, i64)> = Vec::new();
+    let mut cues: Vec<(PathBuf, i64, i64)> = Vec::new();
     for root in roots {
         for entry in WalkDir::new(root)
             .follow_links(true)
             .into_iter()
             .filter_map(Result::ok)
         {
-            if entry.file_type().is_file() && is_audio(entry.path()) {
+            if entry.file_type().is_file() && is_cue(entry.path()) {
+                if let Ok(md) = entry.metadata() {
+                    let (mtime, size) = file_stamp(&md);
+                    cues.push((entry.into_path(), mtime, size));
+                }
+            } else if entry.file_type().is_file() && is_audio(entry.path()) {
                 if let Ok(md) = entry.metadata() {
                     let (mtime, size) = file_stamp(&md);
                     files.push((entry.into_path(), mtime, size));
@@ -428,7 +550,13 @@ pub fn scan(
             }
         }
     }
-    summary.found = files.len();
+    let mut items = cue_items(&cues, &mut files);
+    items.extend(
+        files
+            .into_iter()
+            .map(|(p, m, s)| (p.to_string_lossy().to_string(), m, s, Item::File(p))),
+    );
+    summary.found = items.len();
 
     // 2. Compare with what is already indexed.
     let existing: HashMap<String, (i64, i64)> = {
@@ -444,13 +572,10 @@ pub fn scan(
         let rows = st.query_map([], |r| r.get::<_, String>(0))?;
         rows.collect::<Result<_, _>>()?
     };
-    let seen: HashSet<String> = files
+    let seen: HashSet<String> = items.iter().map(|(k, ..)| k.clone()).collect();
+    let changed: Vec<&(String, i64, i64, Item)> = items
         .iter()
-        .map(|(p, _, _)| p.to_string_lossy().to_string())
-        .collect();
-    let changed: Vec<&(PathBuf, i64, i64)> = files
-        .iter()
-        .filter(|(p, m, s)| existing.get(p.to_string_lossy().as_ref()) != Some(&(*m, *s)))
+        .filter(|(k, m, s, _)| existing.get(k) != Some(&(*m, *s)))
         .collect();
 
     // Tracks that disappeared. A root that is currently missing (e.g. an unplugged
@@ -459,7 +584,7 @@ pub fn scan(
     let removed: Vec<&String> = existing
         .keys()
         .filter(|p| !seen.contains(*p))
-        .filter(|p| !external.contains(*p) || !Path::new(p).exists())
+        .filter(|p| !external.contains(*p) || !Path::new(crate::cue::real_path(p)).exists())
         .filter(|p| {
             external.contains(*p) || {
                 let under_live = live_roots.iter().any(|r| Path::new(p).starts_with(r));
@@ -480,7 +605,17 @@ pub fn scan(
     for (i, chunk) in changed.chunks(BATCH).enumerate() {
         let metas: Vec<TrackMeta> = chunk
             .par_iter()
-            .filter_map(|(p, m, s)| std::panic::catch_unwind(|| read_meta(p, *m, *s)).ok())
+            .filter_map(|(_, m, s, item)| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match item {
+                    Item::File(p) => Some(read_meta(p, *m, *s)),
+                    Item::Cue(audio, sheet, i) => {
+                        let mut metas = read_cue_metas(audio, sheet, *m, *s);
+                        (*i < metas.len()).then(|| metas.swap_remove(*i))
+                    }
+                }))
+                .ok()
+                .flatten()
+            })
             .collect();
         summary.errors += chunk.len() - metas.len();
         upsert_tracks(db, &metas, now, false)?;
@@ -753,9 +888,11 @@ pub fn extract_covers(
             .par_iter()
             .map(|(id, path)| {
                 let out = cover_path(covers_dir, *id);
-                let color = std::panic::catch_unwind(|| make_cover(Path::new(path), &out))
-                    .ok()
-                    .flatten();
+                let color = std::panic::catch_unwind(|| {
+                    make_cover(Path::new(crate::cue::real_path(path)), &out)
+                })
+                .ok()
+                .flatten();
                 (*id, color)
             })
             .collect();

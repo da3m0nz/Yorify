@@ -1,6 +1,6 @@
 //! Tauri commands: the API the UI calls.
 
-use crate::db::{Album, Artist, Playlist, Stats, Track};
+use crate::db::{Album, Artist, Playlist, SongFilter, Stats, Track};
 use crate::player::{Cmd, PlayerState, Repeat};
 use crate::scanner::{self, ScanProgress};
 use crate::AppState;
@@ -148,18 +148,72 @@ pub fn get_artist(s: State<AppState>, name: String) -> R<ArtistDetail> {
 }
 
 #[tauri::command]
-pub fn get_track_count(s: State<AppState>) -> R<i64> {
-    s.db.track_count().map_err(e)
+pub fn get_track_count(s: State<AppState>, filter: Option<SongFilter>) -> R<i64> {
+    s.db.track_count(&filter.unwrap_or_default()).map_err(e)
 }
 
 #[tauri::command]
-pub fn get_tracks_page(s: State<AppState>, sort: String, offset: i64, limit: i64) -> R<Vec<Track>> {
-    s.db.tracks_page(&sort, offset, limit).map_err(e)
+pub fn get_tracks_page(
+    s: State<AppState>,
+    sort: String,
+    filter: Option<SongFilter>,
+    offset: i64,
+    limit: i64,
+) -> R<Vec<Track>> {
+    s.db.tracks_page(&sort, &filter.unwrap_or_default(), offset, limit)
+        .map_err(e)
 }
 
 #[tauri::command]
-pub fn get_track_ids(s: State<AppState>, sort: String) -> R<Vec<i64>> {
-    s.db.track_ids(&sort).map_err(e)
+pub fn get_track_ids(s: State<AppState>, sort: String, filter: Option<SongFilter>) -> R<Vec<i64>> {
+    s.db.track_ids(&sort, &filter.unwrap_or_default())
+        .map_err(e)
+}
+
+#[tauri::command]
+pub fn get_formats(s: State<AppState>) -> R<Vec<(String, i64)>> {
+    s.db.formats().map_err(e)
+}
+
+#[tauri::command]
+pub fn set_rating(s: State<AppState>, ids: Vec<i64>, rating: i64) -> R<()> {
+    s.db.set_rating(&ids, rating).map_err(e)
+}
+
+#[tauri::command]
+pub async fn find_duplicates(s: State<'_, AppState>) -> R<Vec<Vec<Track>>> {
+    s.db.duplicates().map_err(e)
+}
+
+#[tauri::command]
+pub async fn find_missing(s: State<'_, AppState>) -> R<Vec<Track>> {
+    s.db.missing().map_err(e)
+}
+
+/// Takes songs out of the library. Their files are not touched.
+#[tauri::command]
+pub async fn remove_tracks(s: State<'_, AppState>, ids: Vec<i64>) -> R<()> {
+    s.db.remove_tracks(&ids).map_err(e)?;
+    crate::scanner::rebuild_albums(&s.db).map_err(e)
+}
+
+#[tauri::command]
+pub async fn organize_preview(
+    s: State<'_, AppState>,
+    ids: Vec<i64>,
+    pattern: String,
+) -> R<Vec<crate::organize::Move>> {
+    crate::organize::plan(&s.db, &ids, &pattern).map_err(e)
+}
+
+#[tauri::command]
+pub async fn organize_apply(
+    s: State<'_, AppState>,
+    ids: Vec<i64>,
+    pattern: String,
+) -> R<crate::organize::Applied> {
+    let r = crate::organize::apply(&s.db, &s.covers_dir, &ids, &pattern).map_err(e)?;
+    Ok(r)
 }
 
 #[tauri::command]

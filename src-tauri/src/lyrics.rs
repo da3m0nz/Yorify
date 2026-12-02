@@ -25,7 +25,7 @@ pub struct Lyrics {
 
 /// Reads text in UTF-8/UTF-16 (with BOM), falling back to Windows-1256, the
 /// usual encoding of older Persian and Arabic .lrc files.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     if let Some((enc, bom)) = encoding_rs::Encoding::for_bom(bytes) {
         return enc
             .decode_without_bom_handling(&bytes[bom..])
@@ -72,6 +72,11 @@ fn embedded(track: &Path) -> Option<String> {
 /// Lyrics for a song: a `.lrc` next to it, then its tags, then lyrics Yorify
 /// downloaded earlier (`saved`, in Yorify's data folder).
 pub fn load(track: &Path, saved: Option<&Path>) -> Option<Lyrics> {
+    // A CUE track is a slice of a whole-disc file: the file's own lyrics belong to no single track.
+    if crate::cue::is_virtual(&track.to_string_lossy()) {
+        let text = std::fs::read_to_string(saved?).ok()?;
+        return parse(&text, "online");
+    }
     if let Some(p) = sidecar(track) {
         if let Ok(bytes) = std::fs::read(&p) {
             if let Some(l) = parse(&decode(&bytes), "file") {

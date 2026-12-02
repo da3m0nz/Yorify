@@ -23,7 +23,7 @@
   import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { digits, i18n, num, setLang, t } from "../lib/i18n.svelte";
-  import { checkForUpdate, confirmAction, player, RELEASES_URL, updates } from "../lib/state.svelte";
+  import { checkForUpdate, confirmAction, nav, player, RELEASES_URL, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
   import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
   import Icon from "../components/Icon.svelte";
@@ -155,6 +155,10 @@
         <div><b class="tabular">{num(stats.artists)}</b><span>{t("nav.artists")}</span></div>
         <div><b>{longDuration(stats.duration_ms)}</b><span>{t("settings.ofMusic")}</span></div>
         <div><b>{bytes(stats.size_bytes)}</b><span>{t("settings.onDisk")}</span></div>
+      </div>
+      <div class="setting">
+        <span class="hint">{t("tools.text")}</span>
+        <button class="btn" onclick={() => nav.go({ name: "tools" })}>{t("tools.open")}</button>
       </div>
     </section>
   {/if}

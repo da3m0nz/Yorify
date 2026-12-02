@@ -26,7 +26,7 @@ fn setup() -> (Arc<Db>, Vec<(String, i64)>, PathBuf) {
     let db = Arc::new(Db::open(&tmp.join("t.db")).unwrap());
     let root = lib.to_string_lossy().to_string();
     scanner::scan(&db, &[root], &tmp.join("covers"), &|_| {}).unwrap();
-    let ids = db.track_ids("title").unwrap();
+    let ids = db.track_ids("title", &Default::default()).unwrap();
     let names = db
         .tracks_by_ids(&ids)
         .unwrap()

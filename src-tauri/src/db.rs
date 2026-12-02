@@ -123,6 +123,9 @@ pub struct Track {
     pub play_count: i64,
     pub favorite: bool,
     pub has_cover: bool,
+    /// 0 (not rated) to 5 stars.
+    pub rating: i64,
+    pub bitrate: Option<i64>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -165,10 +168,57 @@ pub struct Stats {
     pub size_bytes: i64,
 }
 
+/// Narrows the song list. Empty fields don't filter.
+#[derive(serde::Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct SongFilter {
+    /// A codec name as shown in the list ("FLAC", "MP3", "DSD", …).
+    pub format: Option<String>,
+    /// Only songs above CD quality (more than 16 bit or 48 kHz, or DSD).
+    pub hires: bool,
+    /// Only songs with at least this many stars.
+    pub min_rating: i64,
+    pub favorites: bool,
+}
+
+impl SongFilter {
+    fn sql(&self) -> (String, Vec<rusqlite::types::Value>) {
+        let mut w = vec!["1".to_string()];
+        let mut p: Vec<rusqlite::types::Value> = vec![];
+        if let Some(f) = self.format.as_ref().filter(|f| !f.is_empty()) {
+            w.push("t.codec = ?".into());
+            p.push(f.clone().into());
+        }
+        if self.hires {
+            w.push("(t.bit_depth > 16 OR t.sample_rate > 48000 OR t.codec = 'DSD')".into());
+        }
+        if self.min_rating > 0 {
+            w.push("t.rating >= ?".into());
+            p.push(self.min_rating.into());
+        }
+        if self.favorites {
+            w.push("t.favorite = 1".into());
+        }
+        (w.join(" AND "), p)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TrackSource {
+    pub file: String,
+    pub range: Option<(u64, u64)>,
+}
+
+impl TrackSource {
+    pub fn open(&self) -> Result<crate::decoder::AudioFile, String> {
+        crate::decoder::AudioFile::open_track(Path::new(&self.file), self.range)
+    }
+}
+
 pub const TRACK_COLS: &str =
     "t.id, t.path, t.title, t.artist, t.album, t.album_id, t.year, t.track_no, \
      t.disc_no, t.duration_ms, t.sample_rate, t.bit_depth, t.codec, t.play_count, t.favorite, \
-     COALESCE(a.has_cover, 0)";
+     COALESCE(a.has_cover, 0), t.rating, t.bitrate";
 
 pub fn row_to_track(r: &rusqlite::Row) -> rusqlite::Result<Track> {
     Ok(Track {
@@ -188,6 +238,8 @@ pub fn row_to_track(r: &rusqlite::Row) -> rusqlite::Result<Track> {
         play_count: r.get(13)?,
         favorite: r.get::<_, i64>(14)? != 0,
         has_cover: r.get::<_, i64>(15)? != 0,
+        rating: r.get(16)?,
+        bitrate: r.get(17)?,
     })
 }
 
@@ -233,6 +285,12 @@ const MIGRATIONS: &[&str] = &[
      CREATE INDEX IF NOT EXISTS idx_plays_at ON plays(at);
      CREATE INDEX IF NOT EXISTS idx_tracks_genre ON tracks(genre COLLATE NOCASE);
      CREATE INDEX IF NOT EXISTS idx_tracks_year ON tracks(year);",
+    // 2: CUE tracks (a range of one file, in 1/75 s), star ratings, and the
+    // place to continue long files (audiobooks, podcasts, DJ mixes) from.
+    "ALTER TABLE tracks ADD COLUMN cue_start INTEGER;
+     ALTER TABLE tracks ADD COLUMN cue_end INTEGER;
+     ALTER TABLE tracks ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN bookmark_ms INTEGER;",
 ];
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -444,35 +502,136 @@ impl Db {
             "recent" => "t.added_at DESC, t.album_id, t.disc_no, t.track_no",
             "plays" => "t.play_count DESC, t.last_played DESC",
             "duration" => "t.duration_ms DESC",
+            "rating" => "t.rating DESC, t.play_count DESC, t.title COLLATE NOCASE",
+            "year" => "t.year IS NULL, t.year DESC, t.album_id, t.disc_no, t.track_no",
+            // Highest resolution first: DSD, then bit depth and sample rate, then bitrate.
+            "quality" => "t.codec = 'DSD' DESC, COALESCE(t.bit_depth, 0) DESC, COALESCE(t.sample_rate, 0) DESC, COALESCE(t.bitrate, 0) DESC",
+            "bitrate" => "COALESCE(t.bitrate, 0) DESC",
+            "format" => "t.codec COLLATE NOCASE, t.title COLLATE NOCASE",
             _ => "t.title COLLATE NOCASE",
         }
     }
 
-    pub fn track_count(&self) -> rusqlite::Result<i64> {
-        self.conn
-            .lock()
-            .query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0))
+    pub fn track_count(&self, filter: &SongFilter) -> rusqlite::Result<i64> {
+        let (w, p) = filter.sql();
+        self.conn.lock().query_row(
+            &format!("SELECT COUNT(*) FROM tracks t WHERE {w}"),
+            rusqlite::params_from_iter(p),
+            |r| r.get(0),
+        )
     }
 
-    pub fn tracks_page(&self, sort: &str, offset: i64, limit: i64) -> rusqlite::Result<Vec<Track>> {
+    pub fn tracks_page(
+        &self,
+        sort: &str,
+        filter: &SongFilter,
+        offset: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<Track>> {
+        let (w, mut p) = filter.sql();
+        p.push(limit.into());
+        p.push(offset.into());
         let c = self.conn.lock();
         let mut st = c.prepare_cached(&format!(
             "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
-             ORDER BY {} LIMIT ? OFFSET ?",
+             WHERE {w} ORDER BY {} LIMIT ? OFFSET ?",
             Self::track_order(sort)
         ))?;
-        let rows = st.query_map([limit, offset], row_to_track)?;
+        let rows = st.query_map(rusqlite::params_from_iter(p), row_to_track)?;
         rows.collect()
     }
 
-    pub fn track_ids(&self, sort: &str) -> rusqlite::Result<Vec<i64>> {
+    pub fn track_ids(&self, sort: &str, filter: &SongFilter) -> rusqlite::Result<Vec<i64>> {
+        let (w, p) = filter.sql();
         let c = self.conn.lock();
         let mut st = c.prepare_cached(&format!(
-            "SELECT t.id FROM tracks t ORDER BY {}",
+            "SELECT t.id FROM tracks t WHERE {w} ORDER BY {}",
             Self::track_order(sort)
         ))?;
-        let rows = st.query_map([], |r| r.get(0))?;
+        let rows = st.query_map(rusqlite::params_from_iter(p), |r| r.get(0))?;
         rows.collect()
+    }
+
+    /// Formats in the library with their song counts, most common first.
+    pub fn formats(&self) -> rusqlite::Result<Vec<(String, i64)>> {
+        let c = self.conn.lock();
+        let mut st = c.prepare_cached(
+            "SELECT codec, COUNT(*) FROM tracks WHERE codec IS NOT NULL GROUP BY codec ORDER BY COUNT(*) DESC",
+        )?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    pub fn set_rating(&self, ids: &[i64], rating: i64) -> rusqlite::Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        {
+            let mut st = tx.prepare_cached("UPDATE tracks SET rating = ? WHERE id = ?")?;
+            for id in ids {
+                st.execute(params![rating.clamp(0, 5), id])?;
+            }
+        }
+        tx.commit()
+    }
+
+    /// Songs that look like copies of each other: same title and artist, lengths within 2 s.
+    pub fn duplicates(&self) -> rusqlite::Result<Vec<Vec<Track>>> {
+        let all: Vec<Track> = {
+            let c = self.conn.lock();
+            let mut st = c.prepare(&format!(
+                "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
+                 WHERE (lower(t.title), lower(t.artist)) IN (
+                     SELECT lower(title), lower(artist) FROM tracks
+                     GROUP BY lower(title), lower(artist) HAVING COUNT(*) > 1)
+                 ORDER BY lower(t.title), lower(t.artist), t.duration_ms"
+            ))?;
+            let rows = st.query_map([], row_to_track)?;
+            rows.collect::<Result<_, _>>()?
+        };
+        let mut groups: Vec<Vec<Track>> = vec![];
+        for t in all {
+            match groups.last_mut() {
+                Some(g)
+                    if g[0].title.to_lowercase() == t.title.to_lowercase()
+                        && g[0].artist.to_lowercase() == t.artist.to_lowercase()
+                        && (t.duration_ms - g.last().unwrap().duration_ms).abs() <= 2000 =>
+                {
+                    g.push(t)
+                }
+                _ => groups.push(vec![t]),
+            }
+        }
+        groups.retain(|g| g.len() > 1);
+        Ok(groups)
+    }
+
+    /// Songs whose file is gone, or sits on a drive that isn't connected.
+    pub fn missing(&self) -> rusqlite::Result<Vec<Track>> {
+        let all: Vec<Track> = {
+            let c = self.conn.lock();
+            let mut st = c.prepare(&format!(
+                "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id ORDER BY t.path"
+            ))?;
+            let rows = st.query_map([], row_to_track)?;
+            rows.collect::<Result<_, _>>()?
+        };
+        Ok(all
+            .into_iter()
+            .filter(|t| !Path::new(crate::cue::real_path(&t.path)).exists())
+            .collect())
+    }
+
+    /// Takes songs out of the library (their files are not touched).
+    pub fn remove_tracks(&self, ids: &[i64]) -> rusqlite::Result<()> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        {
+            let mut st = tx.prepare_cached("DELETE FROM tracks WHERE id = ?")?;
+            for id in ids {
+                st.execute([id])?;
+            }
+        }
+        tx.commit()
     }
 
     pub fn tracks_by_ids(&self, ids: &[i64]) -> rusqlite::Result<Vec<Track>> {
@@ -500,6 +659,26 @@ impl Db {
         self.conn
             .lock()
             .query_row("SELECT path FROM tracks WHERE id = ?", [id], |r| r.get(0))
+            .optional()
+    }
+
+    /// What to decode for a song: its file, and the range for a CUE track.
+    pub fn track_source(&self, id: i64) -> rusqlite::Result<Option<TrackSource>> {
+        self.conn
+            .lock()
+            .query_row(
+                "SELECT path, cue_start, cue_end FROM tracks WHERE id = ?",
+                [id],
+                |r| {
+                    let path: String = r.get(0)?;
+                    let start: Option<i64> = r.get(1)?;
+                    let end: Option<i64> = r.get(2)?;
+                    Ok(TrackSource {
+                        file: crate::cue::real_path(&path).to_string(),
+                        range: start.map(|s| (s as u64, end.unwrap_or(0) as u64)),
+                    })
+                },
+            )
             .optional()
     }
 
@@ -746,6 +925,7 @@ pub const SMART: &[&str] = &[
     "recently-added",
     "never-played",
     "forgotten",
+    "top-rated",
     "hires",
     "most-played",
 ];
@@ -876,6 +1056,10 @@ impl Db {
             "forgotten" => (
                 format!("t.play_count >= 3 AND (t.last_played IS NULL OR t.last_played < {quarter_ago})"),
                 "t.play_count DESC".into(),
+            ),
+            "top-rated" => (
+                "t.rating >= 4".into(),
+                "t.rating DESC, t.play_count DESC, t.artist COLLATE NOCASE".into(),
             ),
             "hires" => (
                 "(t.bit_depth > 16 OR t.sample_rate > 48000 OR t.codec = 'DSD')".into(),

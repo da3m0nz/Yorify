@@ -19,7 +19,8 @@ export type Route =
   | { name: "group"; kind: "genre" | "decade"; key: string }
   | { name: "folders"; dir: string }
   | { name: "smart"; id: string }
-  | { name: "now" };
+  | { name: "now" }
+  | { name: "tools" };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);
@@ -205,6 +206,8 @@ export interface MenuItem {
   submenu?: MenuItem[];
   danger?: boolean;
   separator?: boolean;
+  /** Shows a check mark (for choices in a submenu). */
+  checked?: boolean;
 }
 export const menu = $state<{ open: boolean; x: number; y: number; items: MenuItem[] }>({
   open: false,
@@ -225,6 +228,16 @@ export function openMenu(e: MouseEvent, items: MenuItem[]) {
 export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   const editInfo: MenuItem = { label: t("action.editTags"), action: () => openTagEditor(tracks.map((x) => x.id)) };
   const ids = tracks.map((t) => t.id);
+  const current = tracks.every((x) => x.rating === tracks[0].rating) ? tracks[0].rating : -1;
+  const rating: MenuItem = {
+    label: t("rating.label"),
+    submenu: [0, 5, 4, 3, 2, 1].map((n) => ({
+      label: n === 0 ? t("rating.none") : `${"★".repeat(n)}${"☆".repeat(5 - n)}  ${n === 1 ? t("rating.one") : t("rating.stars", { n })}`,
+      checked: current === n,
+      action: () => setRating(tracks, n),
+    })),
+  };
+  const rename: MenuItem = { label: t("action.renameFiles"), action: () => openOrganize(ids) };
   const one = tracks.length === 1 ? tracks[0] : null;
   const items: MenuItem[] = [
     { label: t("action.playNext"), action: () => api.enqueue(ids, true).then(() => toast(t("toast.playingNext"))) },
@@ -265,14 +278,25 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
           if (player.track?.id === one.id) player.track.favorite = one.favorite;
         },
       },
+      rating,
       editInfo,
+      rename,
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, editInfo);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, rename);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
+}
+
+export async function setRating(tracks: Track[], rating: number) {
+  for (const x of tracks) x.rating = rating;
+  if (player.track && tracks.some((x) => x.id === player.track!.id)) player.track.rating = rating;
+  await api.setRating(
+    tracks.map((x) => x.id),
+    rating,
+  );
 }
 
 export async function toggleFavorite(t: Track) {
@@ -316,10 +340,18 @@ export function confirmAction(title: string, message: string, okLabel = t("actio
 
 // ---------------- modals: tag editor, artwork ----------------
 
-export const modal = $state<{ tags: number[] | null; artwork: { albumId: number; title: string } | null }>({
+export const modal = $state<{
+  tags: number[] | null;
+  artwork: { albumId: number; title: string } | null;
+  organize: number[] | null;
+}>({
   tags: null,
   artwork: null,
+  organize: null,
 });
+export function openOrganize(ids: number[]) {
+  modal.organize = ids;
+}
 export function openTagEditor(ids: number[]) {
   modal.tags = ids;
 }

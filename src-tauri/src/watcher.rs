@@ -17,7 +17,10 @@ pub struct LibraryWatcher {
 /// A change that can affect the library: a music file, or a folder (moved or deleted).
 fn relevant(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
-        Some(ext) => AUDIO_EXTS.contains(&ext.to_ascii_lowercase().as_str()),
+        Some(ext) => {
+            let ext = ext.to_ascii_lowercase();
+            ext == "cue" || AUDIO_EXTS.contains(&ext.as_str())
+        }
         None => true,
     }
 }
