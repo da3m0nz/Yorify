@@ -76,7 +76,10 @@ fn converts_to_mp3_flac_and_wav() {
                         o.title, o.artist
                     )
                 });
-            let tolerance = if format == Format::Mp3V0 { 120 } else { 30 };
+            // Lossy sources may carry encoder delay their file doesn't mark for trimming
+            // (it depends on the ffmpeg that made the test file); MP3 adds its own.
+            let lossy = matches!(o.codec.as_deref(), Some("MP3" | "AAC" | "OGG" | "Opus"));
+            let tolerance = if format == Format::Mp3V0 || lossy { 120 } else { 30 };
             assert!(
                 (c.duration_ms - o.duration_ms).abs() <= tolerance,
                 "{name}: {} lasts {} ms, was {} ms",
