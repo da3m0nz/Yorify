@@ -66,11 +66,11 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Fast everywhere.** Search answers in a few milliseconds, and the album grid and song list stay smooth with tens of thousands of items.
 - **Albums done right.** Multi-disc albums in `CD1`/`Disc 2` folders are merged, compilations stay together, and artwork comes from the file or from `cover.jpg` in the folder.
 - **Browse your way:** albums, artists, songs, genres, decades and your folders, plus smart playlists (most played this month, recently added, never played, forgotten favorites, hi-res, most played).
-- **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF). Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback.
+- **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF). Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback. DSD can go to your DAC unchanged as DoP.
 - **CUE sheets.** A whole CD in one FLAC, APE or WavPack file with a `.cue` sheet shows as separate songs, and still plays gapless.
 - **Even loudness.** ReplayGain by song or by album (Automatic keeps an album's own dynamics), and Yorify can measure songs that don't have it (EBU R128). Optional crossfade, which never touches the gaps inside an album.
 - **Playback your way.** Speed from 0.5× to 2× without changing the pitch, a sleep timer that fades out, "Stop after this song", and long files (audiobooks, podcasts, mixes) that continue where you left off. Balance, mono and headphone crossfeed; with all of them off, playback stays bit-perfect.
-- **Synced lyrics.** From a `.lrc` file next to the song or from its tags, or found online on request (LRCLIB). The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too.
+- **Synced lyrics.** From a `.lrc` file next to the song or from its tags, or found online on request (LRCLIB). The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too. Write or fix lyrics in Yorify and sync them by tapping along.
 - **Equalizer.** Ten bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
 - **Now Playing, mini player and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a small always-on-top player, controls in the menu bar or tray, and global shortcuts that work while Yorify is in the background.
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
@@ -78,8 +78,10 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Drag and drop.** Drop files or folders onto the window to play them, drag songs onto a playlist, and drag to reorder playlists and the queue. Select many songs with ⌘/Ctrl and ⇧.
 - **Edit your music.** Change titles, artists, albums, genres, years and covers for one song or many; find album artwork online (iTunes). Import and export M3U playlists.
 - **Keep it tidy.** Star ratings, filters and sorting by format, quality, bitrate, year and rating, duplicate songs, missing files, and renaming files into folders from their tags, with a preview first.
+- **Convert for your phone.** MP3 (LAME: V0, 320 or 192 kbps), FLAC or WAV, with tags and artwork; your originals stay as they are.
+- **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Last.fm scrobbling,** and updates from inside the app.
-- **Light and dark** (or follow the system), **English and Persian** with a full right-to-left layout, keyboard shortcuts and screen-reader labels.
+- **Light and dark** (or follow the system), skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, **English and Persian** with a full right-to-left layout, keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
 <p align="center"><img src="docs/screenshot-fa.png" alt="Yorify in Persian, dark theme, with synced lyrics" width="900"></p>
@@ -161,6 +163,8 @@ The app checks `latest.json` in the newest release, which the release job makes 
 | `src-tauri/src/tags.rs` | Tag and cover editing (lofty) |
 | `src-tauri/src/online.rs`, `lastfm.rs` | Online lyrics (LRCLIB), artwork (iTunes) and Last.fm scrobbling |
 | `src-tauri/src/m3u.rs`, `tray.rs` | M3U import and export; tray menu, mini player and global shortcuts |
+| `src-tauri/src/convert.rs` | Converting to MP3 (LAME), FLAC (flacenc) and WAV |
+| `src-tauri/src/listening.rs`, `skins.rs` | Listening stats; reading and checking skins |
 | `src/` | Svelte 5 interface: virtualised grids and lists, English and Persian |
 
 Your library database, play counts and artwork cache are stored in the app's data folder; your music files are only changed when you edit their info or save artwork into them.
@@ -222,11 +226,11 @@ The interface fonts [Inter](https://rsms.me/inter/) and [Vazirmatn](https://gith
 - ‏**سریع در همه‌جا:** جستجو در چند میلی‌ثانیه جواب می‌دهد و فهرست آلبوم‌ها و آهنگ‌ها با ده‌ها هزار مورد هم روان می‌ماند.
 - ‏**آلبوم‌های مرتب:** آلبوم‌های چنددیسکی (پوشه‌های `CD1` و `Disc 2`) یکی می‌شوند، مجموعه‌ها کنار هم می‌مانند و کاور از خود فایل یا از `cover.jpg` پوشه خوانده می‌شود.
 - ‏**مرور به روش شما:** آلبوم‌ها، هنرمندان، آهنگ‌ها، ژانرها، دهه‌ها و پوشه‌های خودتان، به‌علاوهٔ پلی‌لیست‌های هوشمند (پرپخش‌های این ماه، تازه اضافه‌شده‌ها، هرگز پخش‌نشده‌ها، علاقه‌مندی‌های فراموش‌شده، Hi-Res و پرپخش‌ترین‌ها).
-- ‏**کیفیت کامل:** FLAC، ALAC، AAC/M4A، MP3، WAV، AIFF، OGG، Opus، WavPack، APE و DSD (DSF/DFF). پخش بدون فاصله، و اگر کارت صدا پشتیبانی کند خروجی با نرخ نمونه‌برداری خود هر فایل کار می‌کند. کارت صدای خروجی (DAC) را انتخاب کنید و در ویندوز با حالت انحصاری صدا را بدون هیچ تغییری بشنوید.
+- ‏**کیفیت کامل:** FLAC، ALAC، AAC/M4A، MP3، WAV، AIFF، OGG، Opus، WavPack، APE و DSD (DSF/DFF). پخش بدون فاصله، و اگر کارت صدا پشتیبانی کند خروجی با نرخ نمونه‌برداری خود هر فایل کار می‌کند. کارت صدای خروجی (DAC) را انتخاب کنید و در ویندوز با حالت انحصاری صدا را بدون هیچ تغییری بشنوید. DSD می‌تواند بدون تغییر و به‌صورت DoP به DAC برسد.
 - ‏**فایل‌های CUE:** یک سی‌دی کامل در یک فایل FLAC، APE یا WavPack همراه فایل `.cue`، به شکل آهنگ‌های جدا نمایش داده می‌شود و باز هم بدون فاصله پخش می‌شود.
 - ‏**بلندی صدای یکسان:** ReplayGain برای هر آهنگ یا هر آلبوم (حالت خودکار دینامیک آلبوم را حفظ می‌کند) و Yorify می‌تواند بلندی آهنگ‌هایی را که این اطلاعات را ندارند اندازه بگیرد (EBU R128). محو شدن بین آهنگ‌ها هم هست، ولی هیچ‌وقت به آهنگ‌های پشت‌سرهم یک آلبوم دست نمی‌زند.
 - ‏**پخش به سلیقهٔ شما:** سرعت پخش از ۰٫۵ تا ۲ برابر بدون تغییر زیر و بمی صدا، تایمر خواب که صدا را آرام کم می‌کند، «توقف بعد از این آهنگ»، و فایل‌های طولانی (کتاب صوتی، پادکست، میکس) که از همان جایی که رها کرده‌اید ادامه پیدا می‌کنند. بالانس، مونو و Crossfeed برای هدفون؛ وقتی همه خاموش‌اند، صدا بدون هیچ تغییری پخش می‌شود.
-- ‏**متن هماهنگ آهنگ:** از فایل `.lrc` کنار آهنگ یا از اطلاعات خود آهنگ، یا اگر بخواهید از اینترنت (LRCLIB). خط فعلی همراه موسیقی جلو می‌رود و با کلیک روی هر خط به همان‌جا می‌روید. فایل‌های LRC فارسی با رمزگذاری قدیمی (Windows-1256) هم درست نمایش داده می‌شوند.
+- ‏**متن هماهنگ آهنگ:** از فایل `.lrc` کنار آهنگ یا از اطلاعات خود آهنگ، یا اگر بخواهید از اینترنت (LRCLIB). خط فعلی همراه موسیقی جلو می‌رود و با کلیک روی هر خط به همان‌جا می‌روید. فایل‌های LRC فارسی با رمزگذاری قدیمی (Windows-1256) هم درست نمایش داده می‌شوند. متن آهنگ را در Yorify بنویسید یا اصلاح کنید و با زدن کلید هم‌زمان با آهنگ، هماهنگش کنید.
 - ‏**اکولایزر:** ده باند با پیش‌تنظیم‌ها و نمودار زنده. صدا به اندازهٔ بیشترین تقویت پایین می‌آید تا هیچ‌وقت خش‌دار نشود؛ وقتی خاموش یا صاف است، صدا بدون هیچ تغییری پخش می‌شود.
 - ‏**صفحهٔ در حال پخش، پخش‌کنندهٔ کوچک و منوی سیستم:** نمای تمام‌صفحه با کاور بزرگ و متن آهنگ، پخش‌کنندهٔ کوچکی که همیشه رو است، کنترل از نوار منو یا سینی سیستم، و میان‌برهای سراسری که وقتی Yorify پشت پنجره‌های دیگر است هم کار می‌کنند.
 - ‏**کلیدهای مدیا:** پخش، توقف، بعدی، قبلی و جابه‌جایی از صفحه‌کلید، هدفون، Now Playing مک، منوی مدیای ویندوز و لینوکس (MPRIS).
@@ -234,8 +238,10 @@ The interface fonts [Inter](https://rsms.me/inter/) and [Vazirmatn](https://gith
 - ‏**کشیدن و رها کردن:** فایل یا پوشه را روی پنجره بیندازید تا پخش شود، آهنگ‌ها را روی پلی‌لیست بکشید و ترتیب پلی‌لیست و صف را با کشیدن عوض کنید. با ⌘/Ctrl و ⇧ چند آهنگ را با هم انتخاب کنید.
 - ‏**ویرایش موسیقی:** نام، هنرمند، آلبوم، ژانر، سال و کاور را برای یک یا چند آهنگ عوض کنید؛ کاور آلبوم را از اینترنت (iTunes) پیدا کنید. پلی‌لیست‌های M3U را وارد یا ذخیره کنید.
 - ‏**کتابخانهٔ مرتب:** امتیاز ستاره‌ای، فیلتر و مرتب‌سازی بر اساس فرمت، کیفیت، بیت‌ریت، سال و امتیاز، پیدا کردن آهنگ‌های تکراری و فایل‌های پیدانشده، و تغییر نام و مرتب کردن فایل‌ها در پوشه‌ها از روی اطلاعاتشان، با پیش‌نمایش.
+- ‏**تبدیل برای گوشی:** MP3 (با LAME: V0، ۳۲۰ یا ۱۹۲ کیلوبیت)، FLAC یا WAV، همراه با اطلاعات آهنگ و کاور؛ فایل‌های اصلی دست‌نخورده می‌مانند.
+- ‏**آمار شنیدن:** زمان شنیدن، آهنگ‌ها، هنرمندان، آلبوم‌ها و ژانرهای برتر، برای این ماه، یک سال یا همهٔ زمان‌ها.
 - ‏**ثبت آهنگ‌ها در Last.fm** و به‌روزرسانی از داخل برنامه.
-- ‏**تم روشن و تیره** (یا مثل سیستم)، **فارسی و انگلیسی** با چیدمان کامل راست‌به‌چپ، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
+- ‏**تم روشن و تیره** (یا مثل سیستم)، پوسته‌ها (راهنما در [docs/skins.md](docs/skins.md))، صفحهٔ «در حال پخش» به رنگ کاور، **فارسی و انگلیسی** با چیدمان کامل راست‌به‌چپ، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
 - ‏**امن برای هارد اکسترنال:** اگر هارد موسیقی وصل نباشد، آلبوم‌هایش از کتابخانه پاک نمی‌شوند.
 
 ### ‏میان‌برها
