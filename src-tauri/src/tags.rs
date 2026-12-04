@@ -26,6 +26,11 @@ pub struct TagEdit {
     pub year: Option<String>,
     pub track: Option<String>,
     pub disc: Option<String>,
+    pub composer: Option<String>,
+    pub comment: Option<String>,
+    pub bpm: Option<String>,
+    pub key: Option<String>,
+    pub lyrics: Option<String>,
 }
 
 /// What the tag editor shows for one song.
@@ -41,6 +46,12 @@ pub struct TagFields {
     pub year: Option<i64>,
     pub track: Option<i64>,
     pub disc: Option<i64>,
+    /// Read from the file itself (the library doesn't keep them).
+    pub composer: Option<String>,
+    pub comment: Option<String>,
+    pub bpm: Option<String>,
+    pub key: Option<String>,
+    pub lyrics: Option<String>,
     /// DSD files can't be edited (their tags are read-only in Yorify).
     pub editable: bool,
 }
@@ -59,9 +70,16 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
+            let editable = !matches!(ext.as_str(), "dsf" | "dff") && !crate::cue::is_virtual(&path);
+            let extra = if editable { read_extra(Path::new(&path)) } else { Default::default() };
             Ok(TagFields {
                 id: r.get(0)?,
-                editable: !matches!(ext.as_str(), "dsf" | "dff") && !crate::cue::is_virtual(&path),
+                editable,
+                composer: extra[0].clone(),
+                comment: extra[1].clone(),
+                bpm: extra[2].clone(),
+                key: extra[3].clone(),
+                lyrics: extra[4].clone(),
                 path,
                 title: r.get(2)?,
                 artist: r.get(3)?,
@@ -77,6 +95,79 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
         }
     }
     Ok(out)
+}
+
+const EXTRA: [ItemKey; 5] = [
+    ItemKey::Composer,
+    ItemKey::Comment,
+    ItemKey::Bpm,
+    ItemKey::InitialKey,
+    ItemKey::Lyrics,
+];
+
+/// Composer, comment, BPM, key and lyrics, straight from the file.
+fn read_extra(path: &Path) -> [Option<String>; 5] {
+    let Ok(Ok(file)) = std::panic::catch_unwind(|| Probe::open(path).and_then(|p| p.read())) else {
+        return Default::default();
+    };
+    let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
+        return Default::default();
+    };
+    EXTRA.map(|k| {
+        let v = tag.get_string(&k).or_else(|| {
+            (k == ItemKey::Bpm)
+                .then(|| tag.get_string(&ItemKey::IntegerBpm))
+                .flatten()
+        });
+        v.map(str::to_string).filter(|v| !v.trim().is_empty())
+    })
+}
+
+/// The last change, so it can be undone: each file's earlier values of the
+/// fields that changed, and its earlier front cover.
+struct Undo {
+    entries: Vec<(i64, TagEdit, Option<Option<Vec<u8>>>)>,
+}
+static UNDO: parking_lot::Mutex<Option<Undo>> = parking_lot::Mutex::new(None);
+
+pub fn can_undo() -> bool {
+    UNDO.lock().is_some()
+}
+
+/// What the file holds now for every field `edit` changes.
+fn snapshot(path: &Path, edit: &TagEdit, cover: bool) -> (TagEdit, Option<Option<Vec<u8>>>) {
+    let Ok(Ok(file)) = std::panic::catch_unwind(|| Probe::open(path).and_then(|p| p.read())) else {
+        return (TagEdit::default(), None);
+    };
+    let tag = file.primary_tag();
+    let text = |want: &Option<String>, k: ItemKey| -> Option<String> {
+        want.as_ref()?;
+        Some(tag.and_then(|t| t.get_string(&k)).unwrap_or("").to_string())
+    };
+    let num = |want: &Option<String>, v: Option<u32>| -> Option<String> {
+        want.as_ref()?;
+        Some(v.map(|n| n.to_string()).unwrap_or_default())
+    };
+    let old = TagEdit {
+        title: text(&edit.title, ItemKey::TrackTitle),
+        artist: text(&edit.artist, ItemKey::TrackArtist),
+        album: text(&edit.album, ItemKey::AlbumTitle),
+        album_artist: text(&edit.album_artist, ItemKey::AlbumArtist),
+        genre: text(&edit.genre, ItemKey::Genre),
+        year: num(&edit.year, tag.and_then(|t| t.year())),
+        track: num(&edit.track, tag.and_then(|t| t.track())),
+        disc: num(&edit.disc, tag.and_then(|t| t.disk())),
+        composer: text(&edit.composer, ItemKey::Composer),
+        comment: text(&edit.comment, ItemKey::Comment),
+        bpm: text(&edit.bpm, ItemKey::Bpm),
+        key: text(&edit.key, ItemKey::InitialKey),
+        lyrics: text(&edit.lyrics, ItemKey::Lyrics),
+    };
+    let old_cover = cover.then(|| {
+        tag.and_then(|t| t.get_picture_type(PictureType::CoverFront))
+            .map(|p| p.data().to_vec())
+    });
+    (old, old_cover)
 }
 
 fn apply_text(tag: &mut Tag, key: ItemKey, value: &Option<String>) {
@@ -129,7 +220,21 @@ fn write_file(path: &Path, edit: &TagEdit, cover: Option<&[u8]>) -> Result<(), S
         |t| t.remove_track(),
     )?;
     apply_number(tag, &edit.disc, |t, v| t.set_disk(v), |t| t.remove_disk())?;
-    if let Some(bytes) = cover {
+    for (k, v) in EXTRA.into_iter().zip([
+        &edit.composer,
+        &edit.comment,
+        &edit.bpm,
+        &edit.key,
+        &edit.lyrics,
+    ]) {
+        if k == ItemKey::Bpm && v.is_some() {
+            tag.remove_key(&ItemKey::IntegerBpm);
+        }
+        apply_text(tag, k, v);
+    }
+    if cover == Some(&[]) {
+        tag.remove_picture_type(PictureType::CoverFront);
+    } else if let Some(bytes) = cover {
         let mime = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
             MimeType::Png
         } else {
@@ -162,10 +267,41 @@ pub fn edit(
     edit: &TagEdit,
     cover: Option<&[u8]>,
 ) -> rusqlite::Result<EditResult> {
+    let edits: Vec<_> = ids.iter().map(|id| (*id, edit.clone(), cover.map(<[u8]>::to_vec))).collect();
+    edit_each(db, covers_dir, &edits, true)
+}
+
+/// Undoes the last edit, if there is one.
+pub fn undo(db: &Db, covers_dir: &Path) -> rusqlite::Result<EditResult> {
+    let Some(u) = UNDO.lock().take() else {
+        return Ok(EditResult::default());
+    };
+    let edits: Vec<_> = u
+        .entries
+        .into_iter()
+        // An empty picture removes the cover the edit added.
+        .map(|(id, e, c)| (id, e, c.map(|c| c.unwrap_or_default())))
+        .collect();
+    edit_each(db, covers_dir, &edits, false)
+}
+
+/// A different edit for each song (as when filling tags from file names).
+pub fn edit_each(
+    db: &Db,
+    covers_dir: &Path,
+    edits: &[(i64, TagEdit, Option<Vec<u8>>)],
+    remember: bool,
+) -> rusqlite::Result<EditResult> {
     let mut result = EditResult::default();
     let mut paths = vec![];
     let mut albums: HashSet<i64> = HashSet::new();
-    for f in fields(db, ids)? {
+    let mut undo = vec![];
+    let ids: Vec<i64> = edits.iter().map(|e| e.0).collect();
+    for f in fields(db, &ids)? {
+        let Some((_, edit, cover)) = edits.iter().find(|e| e.0 == f.id) else {
+            continue;
+        };
+        let cover = cover.as_deref();
         let name = Path::new(&f.path)
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
@@ -179,8 +315,12 @@ pub fn edit(
         if let Some((album, _, _)) = db.album_pos(f.id) {
             albums.insert(album);
         }
+        let before = remember.then(|| snapshot(Path::new(&f.path), edit, cover.is_some()));
         match std::panic::catch_unwind(|| write_file(Path::new(&f.path), edit, cover)) {
             Ok(Ok(())) => {
+                if let Some((e, c)) = before {
+                    undo.push((f.id, e, c));
+                }
                 result.saved += 1;
                 paths.push(f.path);
             }
@@ -189,6 +329,9 @@ pub fn edit(
                 .failed
                 .push((name, "the file couldn't be read".into())),
         }
+    }
+    if remember && !undo.is_empty() {
+        *UNDO.lock() = Some(Undo { entries: undo });
     }
     refresh(db, covers_dir, &paths, albums)?;
     Ok(result)

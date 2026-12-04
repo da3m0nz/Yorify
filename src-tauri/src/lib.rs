@@ -1,5 +1,6 @@
 mod commands;
 pub mod convert;
+pub mod chapters;
 pub mod cue;
 pub mod db;
 pub mod decoder;
@@ -261,6 +262,12 @@ pub fn run() {
             commands::set_sleep,
             commands::get_listening,
             commands::get_fx,
+            commands::edit_tags_each,
+            commands::can_undo_tags,
+            commands::undo_tags,
+            commands::find_tags,
+            commands::get_chapters,
+            commands::set_chapters,
             commands::create_smart_playlist,
             commands::get_playlist_rules,
             commands::set_playlist_rules,

@@ -842,6 +842,59 @@ pub async fn edit_tags(
     Ok(r)
 }
 
+/// A different edit for each song, as when filling tags from file names.
+#[tauri::command]
+pub async fn edit_tags_each(
+    s: State<'_, AppState>,
+    app: AppHandle,
+    edits: Vec<(i64, crate::tags::TagEdit)>,
+) -> R<crate::tags::EditResult> {
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let edits: Vec<_> = edits.into_iter().map(|(id, e)| (id, e, None)).collect();
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        crate::tags::edit_each(&db, &covers, &edits, true).map_err(e)
+    })
+    .await
+    .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}
+
+#[tauri::command]
+pub fn can_undo_tags() -> bool {
+    crate::tags::can_undo()
+}
+
+#[tauri::command]
+pub async fn undo_tags(s: State<'_, AppState>, app: AppHandle) -> R<crate::tags::EditResult> {
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || crate::tags::undo(&db, &covers).map_err(e))
+        .await
+        .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}
+
+#[tauri::command]
+pub async fn find_tags(title: String, artist: String, album: String) -> R<Vec<crate::online::TagChoice>> {
+    crate::online::find_tags(&title, &artist, &album).await
+}
+
+#[tauri::command]
+pub async fn get_chapters(s: State<'_, AppState>, id: i64) -> R<Vec<crate::chapters::Chapter>> {
+    let db = s.db.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::chapters::get(&db, id).map_err(e))
+        .await
+        .map_err(e)?
+}
+
+#[tauri::command]
+pub fn set_chapters(s: State<AppState>, id: i64, chapters: Vec<crate::chapters::Chapter>) -> R<()> {
+    crate::chapters::set(&s.db, id, &chapters).map_err(e)
+}
+
 #[tauri::command]
 pub async fn find_artwork(
     s: State<'_, AppState>,

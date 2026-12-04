@@ -175,3 +175,125 @@ pub async fn download_image(url: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
     Ok(bytes.to_vec())
 }
+
+// ---------------------------------------------------------------- tags
+
+/// One match for a song's tags from MusicBrainz (https://musicbrainz.org).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct TagChoice {
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub album_artist: String,
+    pub year: Option<i64>,
+    pub track: Option<i64>,
+    pub disc: Option<i64>,
+    pub genre: Option<String>,
+}
+
+fn credit(v: &serde_json::Value) -> String {
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .map(|c| {
+                    format!(
+                        "{}{}",
+                        c["name"].as_str().unwrap_or(""),
+                        c["joinphrase"].as_str().unwrap_or("")
+                    )
+                })
+                .collect::<String>()
+        })
+        .unwrap_or_default()
+}
+
+fn mb_quote(s: &str) -> String {
+    // Lucene syntax: quote the phrase and escape what would end it.
+    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// Reads MusicBrainz's recording search results.
+pub fn parse_recordings(json: &serde_json::Value) -> Vec<TagChoice> {
+    let mut out = vec![];
+    for rec in json["recordings"].as_array().into_iter().flatten() {
+        let title = rec["title"].as_str().unwrap_or("").to_string();
+        let artist = credit(&rec["artist-credit"]);
+        let genre = rec["tags"]
+            .as_array()
+            .and_then(|t| t.iter().max_by_key(|t| t["count"].as_i64().unwrap_or(0)))
+            .and_then(|t| t["name"].as_str())
+            .map(|g| {
+                let mut c = g.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            });
+        let releases = rec["releases"].as_array().cloned().unwrap_or_default();
+        if releases.is_empty() {
+            out.push(TagChoice {
+                title: title.clone(),
+                artist: artist.clone(),
+                album: String::new(),
+                album_artist: String::new(),
+                year: None,
+                track: None,
+                disc: None,
+                genre: genre.clone(),
+            });
+        }
+        for rel in releases.iter().take(4) {
+            let media = &rel["media"][0];
+            let choice = TagChoice {
+                title: title.clone(),
+                artist: artist.clone(),
+                album: rel["title"].as_str().unwrap_or("").to_string(),
+                album_artist: {
+                    let a = credit(&rel["artist-credit"]);
+                    if a.is_empty() { artist.clone() } else { a }
+                },
+                year: rel["date"]
+                    .as_str()
+                    .and_then(|d| d.get(..4))
+                    .and_then(|y| y.parse().ok()),
+                track: media["track"][0]["number"]
+                    .as_str()
+                    .and_then(|n| n.parse().ok()),
+                disc: media["position"].as_i64(),
+                genre: genre.clone(),
+            };
+            if !out.contains(&choice) {
+                out.push(choice);
+            }
+        }
+    }
+    out.truncate(20);
+    out
+}
+
+/// Looks a song up on MusicBrainz by title, artist and (if known) album.
+pub async fn find_tags(title: &str, artist: &str, album: &str) -> Result<Vec<TagChoice>, String> {
+    let mut q = format!("recording:{}", mb_quote(title));
+    if !artist.trim().is_empty() {
+        q.push_str(&format!(" AND artist:{}", mb_quote(artist)));
+    }
+    if !album.trim().is_empty() {
+        q.push_str(&format!(" AND release:{}", mb_quote(album)));
+    }
+    let json: serde_json::Value = client()?
+        .get("https://musicbrainz.org/ws/2/recording")
+        .query(&[("query", q.as_str()), ("fmt", "json"), ("limit", "10")])
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    let found = parse_recordings(&json);
+    // Without the album the tags may be from another release: try once more without it.
+    if found.is_empty() && !album.trim().is_empty() {
+        return Box::pin(find_tags(title, artist, "")).await;
+    }
+    Ok(found)
+}

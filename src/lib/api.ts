@@ -186,7 +186,26 @@ export interface TagFields {
   year: number | null;
   track: number | null;
   disc: number | null;
+  composer: string | null;
+  comment: string | null;
+  bpm: string | null;
+  key: string | null;
+  lyrics: string | null;
   editable: boolean;
+}
+export interface TagChoice {
+  title: string;
+  artist: string;
+  album: string;
+  album_artist: string;
+  year: number | null;
+  track: number | null;
+  disc: number | null;
+  genre: string | null;
+}
+export interface Chapter {
+  start_ms: number;
+  title: string;
 }
 /** null keeps each file's value, "" removes it, anything else sets it. */
 export interface TagEdit {
@@ -198,6 +217,11 @@ export interface TagEdit {
   year?: string | null;
   track?: string | null;
   disc?: string | null;
+  composer?: string | null;
+  comment?: string | null;
+  bpm?: string | null;
+  key?: string | null;
+  lyrics?: string | null;
 }
 export interface ArtworkChoice {
   title: string;
@@ -382,6 +406,12 @@ export const api = {
   addPaths: (paths: string[]) => invoke<{ track_ids: number[]; folders: number }>("add_paths", { paths }),
 
   tagFields: (ids: number[]) => invoke<TagFields[]>("get_tag_fields", { ids }),
+  editTagsEach: (edits: [number, TagEdit][]) => invoke<{ saved: number; failed: [string, string][] }>("edit_tags_each", { edits }),
+  canUndoTags: () => invoke<boolean>("can_undo_tags"),
+  undoTags: () => invoke<{ saved: number; failed: [string, string][] }>("undo_tags"),
+  findTags: (title: string, artist: string, album: string) => invoke<TagChoice[]>("find_tags", { title, artist, album }),
+  chapters: (id: number) => invoke<Chapter[]>("get_chapters", { id }),
+  setChapters: (id: number, chapters: Chapter[]) => invoke<void>("set_chapters", { id, chapters }),
   editTags: (ids: number[], edit: TagEdit, coverPath: string | null) =>
     invoke<{ saved: number; failed: [string, string][] }>("edit_tags", { ids, edit, coverPath }),
   findArtwork: (albumId: number) => invoke<ArtworkChoice[]>("find_artwork", { albumId }),

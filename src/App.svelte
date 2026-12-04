@@ -37,6 +37,7 @@
   import Convert from "./components/Convert.svelte";
   import SmartEditor from "./components/SmartEditor.svelte";
   import Bookmarks from "./components/Bookmarks.svelte";
+  import ChapterEditor from "./components/ChapterEditor.svelte";
   import Songs from "./views/Songs.svelte";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
@@ -197,6 +198,7 @@
 {#if modal.convert}{#key modal.convert}<Convert ids={modal.convert} />{/key}{/if}
 {#if modal.smart != null}{#key modal.smart}<SmartEditor id={modal.smart} />{/key}{/if}
 {#if modal.bookmarks}<Bookmarks />{/if}
+{#if modal.chapters != null}{#key modal.chapters}<ChapterEditor id={modal.chapters} />{/key}{/if}
 {#if modal.organize}{#key modal.organize}<Organize ids={modal.organize} />{/key}{/if}
 {#if modal.artwork}{#key modal.artwork}<ArtworkPicker albumId={modal.artwork.albumId} title={modal.artwork.title} />{/key}{/if}
 

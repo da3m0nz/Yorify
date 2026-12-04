@@ -316,6 +316,13 @@ const MIGRATIONS: &[&str] = &[
          created_at  INTEGER NOT NULL
      );
      CREATE INDEX IF NOT EXISTS idx_bookmarks_track ON bookmarks(track_id);",
+    // 4: chapters set in Yorify (a row with start_ms -1 means "none").
+    "CREATE TABLE IF NOT EXISTS chapters (
+         track_id INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+         start_ms INTEGER NOT NULL,
+         title    TEXT NOT NULL
+     );
+     CREATE INDEX IF NOT EXISTS idx_chapters_track ON chapters(track_id, start_ms);",
 ];
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {

@@ -208,7 +208,7 @@ fn codecs() -> &'static CodecRegistry {
     })
 }
 
-fn probe() -> &'static Probe {
+pub(crate) fn probe() -> &'static Probe {
     static P: OnceLock<Probe> = OnceLock::new();
     P.get_or_init(|| {
         let mut p = Probe::default();

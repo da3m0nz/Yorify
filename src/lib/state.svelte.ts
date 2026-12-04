@@ -1,6 +1,7 @@
 import { listen } from "@tauri-apps/api/event";
-import { api, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
+import { api, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
+import { time } from "./format";
 
 // ---------------- navigation ----------------
 
@@ -81,6 +82,8 @@ const emptyState: PlayerState = {
 class Player {
   s = $state<PlayerState>(emptyState);
   track = $state<Track | null>(null);
+  /** Chapters of the song playing (from the file or set in Yorify). */
+  chapters = $state<Chapter[]>([]);
   queue = $state<Track[]>([]);
   /** Smoothly interpolated position for the progress bar. */
   position = $state(0);
@@ -109,8 +112,15 @@ class Player {
     this.baseAt = performance.now();
     if (!this.scrubbing) this.position = s.position_ms;
     if (trackChanged) {
+      this.chapters = [];
       if (s.track_id == null) this.track = null;
-      else api.tracks([s.track_id]).then((t) => (this.track = t[0] ?? null));
+      else {
+        const id = s.track_id;
+        api.tracks([id]).then((t) => (this.track = t[0] ?? null));
+        api.chapters(id).then((c) => {
+          if (this.s.track_id === id) this.chapters = c;
+        });
+      }
     }
     if (s.queue_version !== this.loadedVersion && panel.open === "queue") this.loadQueue();
   }
@@ -290,6 +300,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       editInfo,
       rename,
       convert,
+      { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
     );
@@ -333,6 +344,18 @@ export function playbackMenu(): MenuItem[] {
         action: () => patchAudio({ speed: v }),
       })),
     },
+    ...(player.chapters.length
+      ? [
+          {
+            label: t("chapters.title"),
+            submenu: player.chapters.map((c, i) => ({
+              label: `${time(c.start_ms)}  ${c.title}`,
+              checked: player.position >= c.start_ms && (i === player.chapters.length - 1 || player.position < player.chapters[i + 1].start_ms),
+              action: () => player.seek(c.start_ms),
+            })),
+          },
+        ]
+      : []),
     { label: "", separator: true },
     ...(player.track ? [{ label: t("bookmark.add"), action: addBookmark }] : []),
     { label: t("bookmark.all"), action: () => (modal.bookmarks = true) },
@@ -398,6 +421,7 @@ export const modal = $state<{
   /** Smart playlist editor: a playlist id, or 0 for a new one. */
   smart: number | null;
   bookmarks: boolean;
+  chapters: number | null;
 }>({
   tags: null,
   artwork: null,
@@ -406,6 +430,7 @@ export const modal = $state<{
   convert: null,
   smart: null,
   bookmarks: false,
+  chapters: null,
 });
 
 /** Plays one song from a position (a bookmark). */
