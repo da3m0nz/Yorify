@@ -19,7 +19,8 @@ pub struct Line {
 pub struct Lyrics {
     pub synced: bool,
     pub lines: Vec<Line>,
-    /// "file" (a .lrc next to the song), "tags", or "online" (downloaded by Yorify).
+    /// "file" (a .lrc next to the song), "tags", "online" (downloaded by Yorify) or
+    /// "edited" (written in Yorify's editor and kept in its own folder).
     pub source: &'static str,
 }
 
@@ -38,7 +39,7 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
     }
 }
 
-fn sidecar(track: &Path) -> Option<PathBuf> {
+pub(crate) fn sidecar(track: &Path) -> Option<PathBuf> {
     let stem = track.file_stem()?.to_string_lossy().to_lowercase();
     let dir = track.parent()?;
     std::fs::read_dir(dir)
@@ -75,7 +76,7 @@ pub fn load(track: &Path, saved: Option<&Path>) -> Option<Lyrics> {
     // A CUE track is a slice of a whole-disc file: the file's own lyrics belong to no single track.
     if crate::cue::is_virtual(&track.to_string_lossy()) {
         let text = std::fs::read_to_string(saved?).ok()?;
-        return parse(&text, "online");
+        return parse(&text, saved_source(&text));
     }
     if let Some(p) = sidecar(track) {
         if let Ok(bytes) = std::fs::read(&p) {
@@ -88,7 +89,17 @@ pub fn load(track: &Path, saved: Option<&Path>) -> Option<Lyrics> {
         return Some(l);
     }
     let text = std::fs::read_to_string(saved?).ok()?;
-    parse(&text, "online")
+    parse(&text, saved_source(&text))
+}
+
+/// Lyrics in Yorify's own folder were either found online or written in Yorify's editor,
+/// which marks them with the standard `[re:]` (made with) tag.
+fn saved_source(text: &str) -> &'static str {
+    if text.contains("[re:Yorify") {
+        "edited"
+    } else {
+        "online"
+    }
 }
 
 /// `[mm:ss]`, `[mm:ss.xx]`, `[mm:ss.xxx]` or `[mm:ss:xx]` → milliseconds.
@@ -257,5 +268,25 @@ mod tests {
         assert_eq!(timestamp("01:02:05"), Some(62_050));
         assert_eq!(timestamp("01:02.123"), Some(62_123));
         assert_eq!(timestamp("ar:Foo"), None);
+    }
+}
+
+#[cfg(test)]
+mod editor_tests {
+    use super::*;
+
+    #[test]
+    fn lyrics_from_the_editor_read_back() {
+        let text = "[ar:Nava Ensemble]\n[ti:Avaz]\n[al:Live]\n[re:Yorify]\n[00:01.50]Hello\n[00:03.07]سلام\n";
+        let l = parse(text, saved_source(text)).unwrap();
+        assert!(l.synced);
+        assert_eq!(l.source, "edited");
+        let got: Vec<_> = l
+            .lines
+            .iter()
+            .map(|x| (x.time_ms, x.text.as_str()))
+            .collect();
+        assert_eq!(got, [(Some(1500), "Hello"), (Some(3070), "سلام")]);
+        assert_eq!(saved_source("[00:01.00]From LRCLIB\n"), "online");
     }
 }

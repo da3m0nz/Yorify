@@ -101,7 +101,7 @@ export interface LyricLine {
 export interface Lyrics {
   synced: boolean;
   lines: LyricLine[];
-  source: "file" | "tags" | "online";
+  source: "file" | "tags" | "online" | "edited";
 }
 
 export type RgMode = "off" | "track" | "album" | "auto";
@@ -270,6 +270,7 @@ export const api = {
   setSleep: (secs: number | null) => invoke<void>("set_sleep", { secs }),
   listening: (from: number, to: number, utcOffset: number) =>
     invoke<Listening>("get_listening", { from, to, utcOffset }),
+  saveLyrics: (id: number, text: string) => invoke<"file" | "app">("save_lyrics", { id, text }),
   setSpectrum: (on: boolean) => invoke<void>("set_spectrum", { on }),
   setStopAfter: (on: boolean) => invoke<void>("set_stop_after", { on }),
   next: () => invoke<void>("next"),

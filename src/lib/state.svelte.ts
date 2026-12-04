@@ -387,11 +387,19 @@ export const modal = $state<{
   tags: number[] | null;
   artwork: { albumId: number; title: string } | null;
   organize: number[] | null;
+  lyrics: number | null;
 }>({
   tags: null,
   artwork: null,
   organize: null,
+  lyrics: null,
 });
+
+/** Bumped when lyrics are saved, so the lyrics view reloads them. */
+export const lyricsState = $state({ version: 0 });
+export function lyricsChanged() {
+  lyricsState.version++;
+}
 export function openOrganize(ids: number[]) {
   modal.organize = ids;
 }

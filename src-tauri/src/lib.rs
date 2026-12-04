@@ -247,6 +247,7 @@ pub fn run() {
             commands::get_formats,
             commands::set_sleep,
             commands::get_listening,
+            commands::save_lyrics,
             commands::set_spectrum,
             commands::set_stop_after,
             commands::set_rating,

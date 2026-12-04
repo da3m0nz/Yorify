@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Lyrics } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import { player } from "../lib/state.svelte";
+  import { lyricsState, modal, player } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   let { big = false }: { big?: boolean } = $props();
@@ -11,13 +11,16 @@
   let searching = $state(false);
   let notFound = $state(false);
   let loadedFor = -1;
+  let loadedVersion = 0;
   let scroller = $state<HTMLDivElement>();
   let userScrollUntil = 0;
 
   $effect(() => {
     const id = player.s.track_id;
-    if (id == null || id === loadedFor) return;
+    const v = lyricsState.version;
+    if (id == null || (id === loadedFor && v === loadedVersion)) return;
     loadedFor = id;
+    loadedVersion = v;
     loading = true;
     notFound = false;
     lyrics = null;
@@ -74,7 +77,13 @@
   });
 
   const sourceLabel = (s: Lyrics["source"]) =>
-    s === "file" ? t("lyrics.fromFile") : s === "online" ? t("lyrics.fromOnline") : t("lyrics.fromTags");
+    s === "file"
+      ? t("lyrics.fromFile")
+      : s === "online"
+        ? t("lyrics.fromOnline")
+        : s === "edited"
+          ? t("lyrics.fromEdited")
+          : t("lyrics.fromTags");
 </script>
 
 {#if !player.s.track_id}
@@ -91,6 +100,10 @@
       {searching ? t("lyrics.searching") : t("lyrics.findOnline")}
     </button>
     {#if notFound}<p class="note" role="status">{t("lyrics.notFound")}</p>{/if}
+    <button class="btn write" onclick={() => (modal.lyrics = player.s.track_id)}>
+      <Icon name="lyrics" size={16} />
+      {t("lyricsEdit.write")}
+    </button>
   </div>
 {:else}
   <div
@@ -118,7 +131,10 @@
         <p class="plain" dir="auto">{line.text || " "}</p>
       {/if}
     {/each}
-    <p class="source">{sourceLabel(lyrics.source)}</p>
+    <p class="source">
+      {sourceLabel(lyrics.source)} ·
+      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button>
+    </p>
   </div>
 {/if}
 
@@ -169,6 +185,13 @@
   }
   .big .plain {
     font-size: 20px;
+  }
+  .write {
+    margin-top: 8px;
+  }
+  .edit {
+    color: var(--accent-text);
+    font-weight: 600;
   }
   .source {
     margin-top: 32px;

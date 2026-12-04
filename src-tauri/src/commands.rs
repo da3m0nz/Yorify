@@ -410,6 +410,30 @@ pub async fn get_lyrics(s: State<'_, AppState>, id: i64) -> R<Option<crate::lyri
     .map_err(e)
 }
 
+/// Saves lyrics made or edited in Yorify: as a .lrc next to the song, or in Yorify's own
+/// folder when that isn't possible (songs from a CUE sheet, read-only folders).
+/// Returns where they went: "file" or "app".
+#[tauri::command]
+pub async fn save_lyrics(s: State<'_, AppState>, id: i64, text: String) -> R<String> {
+    if text.trim().is_empty() {
+        return Err("There are no lyrics to save.".into());
+    }
+    let path = s.db.track_path(id).map_err(e)?.ok_or("Song not found")?;
+    let app_copy = s.data_dir.join("lyrics").join(format!("{id}.lrc"));
+    if !crate::cue::is_virtual(&path) {
+        let song = std::path::Path::new(&path);
+        let sidecar = crate::lyrics::sidecar(song).unwrap_or_else(|| song.with_extension("lrc"));
+        if std::fs::write(&sidecar, &text).is_ok() {
+            // The file next to the song now wins; drop an older copy of Yorify's own.
+            let _ = std::fs::remove_file(&app_copy);
+            return Ok("file".into());
+        }
+    }
+    std::fs::create_dir_all(app_copy.parent().unwrap()).map_err(e)?;
+    std::fs::write(&app_copy, &text).map_err(e)?;
+    Ok("app".into())
+}
+
 // ---------------- equalizer ----------------
 
 #[tauri::command]
