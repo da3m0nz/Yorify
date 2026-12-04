@@ -16,13 +16,14 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Playback speed shared by every song; `f32` bits.
+/// Playback speed shared by every song, and the pitch ratio of the pitch effect
+/// (time is stretched by speed ÷ pitch, so a pitch change keeps the tempo); `f32` bits.
 #[derive(Debug)]
-pub struct Speed(AtomicU32);
+pub struct Speed(AtomicU32, AtomicU32);
 
 impl Default for Speed {
     fn default() -> Self {
-        Speed(AtomicU32::new(1f32.to_bits()))
+        Speed(AtomicU32::new(1f32.to_bits()), AtomicU32::new(1f32.to_bits()))
     }
 }
 
@@ -32,6 +33,13 @@ impl Speed {
     }
     pub fn set(&self, v: f32) {
         self.0.store(v.clamp(0.5, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    pub fn set_pitch(&self, ratio: f32) {
+        self.1.store(ratio.clamp(0.5, 2.0).to_bits(), Ordering::Relaxed);
+    }
+    /// How much faster the song's time runs through the time stretcher.
+    pub fn stretch(&self) -> f32 {
+        (self.get() / f32::from_bits(self.1.load(Ordering::Relaxed))).clamp(0.25, 4.0)
     }
 }
 
@@ -249,7 +257,7 @@ impl<S: Source<Item = f32>> Iterator for Tempo<S> {
         }
         // Speed changes take effect between frames.
         if self.ch_i == 0 {
-            let speed = self.speed.get();
+            let speed = self.speed.stretch();
             let stretch = (speed - 1.0).abs() > 0.001;
             if stretch != self.stretching {
                 self.switch(stretch);

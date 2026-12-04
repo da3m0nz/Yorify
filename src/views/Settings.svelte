@@ -61,7 +61,8 @@
   api.devices().then((d) => (devices = d));
   api.loudnessPending().then((n) => (pending = n));
   const saveAudio = () => audio && api.setAudio($state.snapshot(audio));
-  const rgModes: RgMode[] = ["off", "track", "album", "auto"];
+  const rgModes: RgMode[] = ["off", "track", "album", "auto", "peak"];
+  const RATES = [44100, 48000, 88200, 96000, 176400, 192000];
 
   $effect(() => {
     const a = listen<{ done: number; total: number }>("loudness-progress", (e) => (measuring = e.payload));
@@ -366,6 +367,61 @@
         <input type="checkbox" class="toggle" bind:checked={audio.remember_long} onchange={saveAudio} />
       </label>
       <p class="hint">{t("settings.rememberLongText")}</p>
+    </section>
+
+    <section>
+      <h2>{t("settings.transitions")}</h2>
+      <label class="setting">
+        <span>{t("settings.fadeTransport")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.fade_transport} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.fadeTransportText")}</p>
+      <div class="setting">
+        <span>{t("settings.gap")}</span>
+        <div class="slider-row" dir="ltr">
+          <Slider
+            label={t("settings.gap")}
+            value={audio.gap_ms / 100}
+            max={50}
+            step={1}
+            valueText={audio.gap_ms ? t("settings.seconds", { n: audio.gap_ms / 1000 }) : t("settings.off")}
+            oninput={(v) => (audio!.gap_ms = Math.round(v) * 100)}
+            onchange={saveAudio}
+          />
+          <span class="val tabular">{audio.gap_ms ? t("settings.seconds", { n: num(audio.gap_ms / 1000) }) : t("settings.off")}</span>
+        </div>
+      </div>
+      <p class="hint">{t("settings.gapText")}</p>
+      <label class="setting">
+        <span>{t("settings.trimSilence")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.trim_silence} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.trimSilenceText")}</p>
+    </section>
+
+    <section>
+      <h2>{t("settings.processing")}</h2>
+      <label class="setting">
+        <span>{t("settings.downmix")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.downmix} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.downmixText")}</p>
+      <label class="setting">
+        <span>{t("settings.outputRate")}</span>
+        <select
+          class="select"
+          value={audio.output_rate ?? ""}
+          onchange={(e) => {
+            const v = (e.target as HTMLSelectElement).value;
+            audio!.output_rate = v ? +v : null;
+            saveAudio();
+          }}
+        >
+          <option value="">{t("settings.outputRateOriginal")}</option>
+          {#each RATES as r}<option value={r}>{digits(num(r / 1000))} kHz</option>{/each}
+        </select>
+      </label>
+      <p class="hint">{t("settings.outputRateText")}</p>
     </section>
   {/if}
 

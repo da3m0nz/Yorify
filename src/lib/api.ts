@@ -105,7 +105,7 @@ export interface Lyrics {
   source: "file" | "tags" | "online" | "edited";
 }
 
-export type RgMode = "off" | "track" | "album" | "auto";
+export type RgMode = "off" | "track" | "album" | "auto" | "peak";
 export interface AudioSettings {
   device: string | null;
   exclusive: boolean;
@@ -118,6 +118,23 @@ export interface AudioSettings {
   crossfeed: "off" | "light" | "strong";
   remember_long: boolean;
   dop: boolean;
+  fade_transport: boolean;
+  gap_ms: number;
+  trim_silence: boolean;
+  downmix: boolean;
+  output_rate: number | null;
+}
+export interface FxSettings {
+  enabled: boolean;
+  reverb: number;
+  echo: number;
+  echo_ms: number;
+  chorus: number;
+  flanger: number;
+  bass: number;
+  enhancer: number;
+  voice_remover: boolean;
+  pitch: number;
 }
 export interface Devices {
   devices: string[];
@@ -313,6 +330,8 @@ export const api = {
   lyrics: (id: number) => invoke<Lyrics | null>("get_lyrics", { id }),
   eq: () => invoke<EqSettings>("get_eq"),
   setEq: (settings: EqSettings) => invoke<void>("set_eq", { settings }),
+  fx: () => invoke<FxSettings>("get_fx"),
+  setFx: (settings: FxSettings) => invoke<void>("set_fx", { settings }),
   eqPresets: () => invoke<EqPreset[]>("eq_presets"),
   moveInQueue: (from: number, to: number) => invoke<void>("move_in_queue", { from, to }),
   moveInPlaylist: (id: number, from: number, to: number) => invoke<void>("move_in_playlist", { id, from, to }),

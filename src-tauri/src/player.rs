@@ -16,6 +16,7 @@
 use crate::db::Db;
 use crate::decoder::AudioFile;
 use crate::eq::Equalizer;
+use crate::fx::{Downmix, Effects, FxSource, Pitch, Resample, TrimSilence};
 use crate::output::Output;
 use crate::spectrum::{Analyzer, Tap};
 use crate::stereo::{Crossfeed, Stereo, StereoCtl};
@@ -54,6 +55,8 @@ pub enum RgMode {
     Album,
     /// Album gain when playing an album in order, track gain otherwise.
     Auto,
+    /// Each song as loud as its peak allows (no ReplayGain needed).
+    Peak,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -78,6 +81,16 @@ pub struct AudioSettings {
     pub remember_long: bool,
     /// Send DSD to the DAC as DoP instead of converting it to PCM.
     pub dop: bool,
+    /// Short fades when pausing, resuming and seeking.
+    pub fade_transport: bool,
+    /// Silence between songs that don't continue an album, in milliseconds.
+    pub gap_ms: u32,
+    /// Skip long silence at the start and end of songs.
+    pub trim_silence: bool,
+    /// Mix multichannel (5.1, 7.1) files down to stereo.
+    pub downmix: bool,
+    /// Play everything at one sample rate (resampled); `None` follows each file.
+    pub output_rate: Option<u32>,
 }
 
 impl Default for AudioSettings {
@@ -94,6 +107,11 @@ impl Default for AudioSettings {
             crossfeed: Crossfeed::Off,
             remember_long: true,
             dop: false,
+            fade_transport: true,
+            gap_ms: 0,
+            trim_silence: false,
+            downmix: true,
+            output_rate: None,
         }
     }
 }
@@ -144,6 +162,8 @@ pub enum Cmd {
     Sleep(Option<u64>),
     /// Pauses when the current song ends.
     StopAfter(bool),
+    /// The effects changed (the pitch effect also changes the time stretch).
+    FxChanged,
     /// Saves the resume state now (the app is closing).
     Save,
 }
@@ -186,6 +206,8 @@ pub struct Player {
     pub shared: Arc<Mutex<Shared>>,
     /// What is playing, for the spectrum in Now Playing.
     pub analyzer: Arc<Analyzer>,
+    /// Sound effects; after changing them, send `Cmd::FxChanged`.
+    pub fx: Arc<Effects>,
 }
 
 impl Player {
@@ -204,10 +226,12 @@ impl Player {
         let sh = shared.clone();
         let analyzer = Analyzer::new();
         let an = analyzer.clone();
+        let fx = Effects::new(Default::default());
+        let fx2 = fx.clone();
         std::thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
-                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume, audio, an);
+                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume, audio, an, fx2);
                 if let Some(r) = resume {
                     e.restore(r);
                 }
@@ -228,6 +252,7 @@ impl Player {
             tx,
             shared,
             analyzer,
+            fx,
         }
     }
 
@@ -384,6 +409,7 @@ struct Engine {
     speed: Arc<Speed>,
     stereo: Arc<StereoCtl>,
     analyzer: Arc<Analyzer>,
+    fx: Arc<Effects>,
     sleep_at: Option<Instant>,
     stop_after: bool,
     /// The current song plays as DoP: nothing may change its samples.
@@ -414,6 +440,7 @@ impl Engine {
         volume: f32,
         audio: AudioSettings,
         analyzer: Arc<Analyzer>,
+        fx: Arc<Effects>,
     ) -> Self {
         let speed = Arc::new(Speed::default());
         speed.set(audio.speed);
@@ -450,6 +477,7 @@ impl Engine {
             speed,
             stereo,
             analyzer,
+            fx,
             sleep_at: None,
             stop_after: false,
             dop_now: false,
@@ -597,9 +625,15 @@ impl Engine {
         let Some((tg, tp, ag, ap)) = self.db.replaygain(id) else {
             return (1.0, None);
         };
+        if self.audio.replaygain == RgMode::Peak {
+            // Raise the song until its loudest sample is just under full scale (at most +12 dB).
+            let Some(p) = tp.filter(|p| *p > 0.0) else { return (1.0, None) };
+            let lin = (0.98 / p as f32).min(4.0);
+            return (lin, Some(20.0 * lin.log10()));
+        }
         let album = match self.audio.replaygain {
             RgMode::Album => true,
-            RgMode::Track | RgMode::Off => false,
+            RgMode::Track | RgMode::Off | RgMode::Peak => false,
             RgMode::Auto => {
                 // Playing an album in order: a neighbour in the queue is the same album.
                 let album_of = |i: usize| {
@@ -654,15 +688,27 @@ impl Engine {
             return Ok((Box::new(s), ctl, None, true));
         }
         let dec = open_decoder(&src)?;
-        let rate = dec.sample_rate();
         let clock = Arc::new(Clock::default());
-        let dec = Tempo::new(dec, self.speed.clone(), clock.clone());
+        // Optional stages are boxed, so each song gets only the ones it needs.
+        type Boxed = Box<dyn Source<Item = f32> + Send>;
+        let mut s: Boxed = Box::new(dec);
+        if self.audio.downmix && s.channels() > 2 {
+            s = Box::new(Downmix::new(s));
+        }
+        if self.audio.trim_silence {
+            s = Box::new(TrimSilence::new(s));
+        }
+        let mut s: Boxed = Box::new(Pitch::new(Tempo::new(s, self.speed.clone(), clock.clone()), self.fx.clone()));
+        if let Some(rate) = self.audio.output_rate.filter(|r| *r != s.sample_rate()) {
+            s = Box::new(Resample::new(s, rate)?);
+        }
+        let rate = s.sample_rate();
         let eqd = if new_chain {
-            self.eq.wrap_new_chain(dec)
+            self.eq.wrap_new_chain(s)
         } else {
-            self.eq.wrap(dec)
+            self.eq.wrap(s)
         };
-        let st = Stereo::new(eqd, self.stereo.clone());
+        let st = Stereo::new(FxSource::new(eqd, self.fx.clone()), self.stereo.clone());
         let (gain, gain_db) = self.replaygain(index);
         let (s, ctl) = shaped(st, gain, (fade_in_secs * rate as f32) as u64, clock);
         Ok((
@@ -870,12 +916,40 @@ impl Engine {
         }
     }
 
+    /// Short fades around pause, resume and seek (not for DoP, which must stay untouched).
+    fn fades(&self) -> bool {
+        self.audio.fade_transport && !self.dop_now
+    }
+
+    /// Moves the current song's volume from one level to another over `ms`.
+    fn ramp(&self, from: f32, to: f32, ms: u64) {
+        let Some(c) = &self.cur else { return };
+        let steps = (ms / 10).max(1);
+        for i in 1..=steps {
+            let t = i as f32 / steps as f32;
+            c.sink.set_volume(from + (to - from) * t);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     fn set_playing(&mut self, on: bool) {
+        let fade = self.fades() && self.cur.as_ref().map(|c| !c.sink.empty()).unwrap_or(false);
+        let g = self.sink_gain();
         if let Some(c) = &self.cur {
             if on {
-                c.sink.play();
+                if fade {
+                    c.sink.set_volume(0.0);
+                    c.sink.play();
+                    self.ramp(0.0, g, 120);
+                } else {
+                    c.sink.play();
+                }
             } else {
+                if fade {
+                    self.ramp(g, 0.0, 120);
+                }
                 c.sink.pause();
+                c.sink.set_volume(g);
             }
         }
         for s in &self.fading {
@@ -1071,6 +1145,9 @@ impl Engine {
                 }
                 self.publish();
             }
+            Cmd::FxChanged => {
+                self.speed.set_pitch(self.fx.settings().pitch_ratio());
+            }
             Cmd::StopAfter(on) => {
                 self.stop_after = on;
                 // The next song may already be queued up for a gapless start: take it back.
@@ -1105,6 +1182,11 @@ impl Engine {
         for s in self.fading.drain(..) {
             s.stop();
         }
+        let fade = self.fades() && self.playing;
+        let g = self.sink_gain();
+        if fade {
+            self.ramp(g, 0.0, 60);
+        }
         match &self.cur {
             Some(c) if !c.sink.empty() => {
                 if c.sink.try_seek(to).is_err() {
@@ -1112,6 +1194,9 @@ impl Engine {
                 }
             }
             _ => self.pending_pos = Some(to),
+        }
+        if fade {
+            self.ramp(0.0, g, 60);
         }
         self.last_pos = to;
         self.last_move = Instant::now();
@@ -1264,6 +1349,12 @@ impl Engine {
         // Only gapless when no device reconfiguration is needed; otherwise the
         // next track starts fresh (at its own sample rate) when this one ends.
         if src.sample_rate() == out.rate {
+            // A pause between songs, except where an album continues.
+            if self.audio.gap_ms > 0 && !self.continues_album(next) {
+                let gap = rodio::source::Zero::<f32>::new(src.channels(), src.sample_rate())
+                    .take_duration(Duration::from_millis(self.audio.gap_ms as u64));
+                cur.sink.append(gap);
+            }
             cur.sink.append(src);
             self.preloaded = Some((self.queue[next], ctl));
         }

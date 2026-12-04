@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { api, EQ_BANDS, type EqPreset, type EqSettings } from "../lib/api";
+  import { api, EQ_BANDS, type EqPreset, type EqSettings, type FxSettings } from "../lib/api";
   import { digits, t, type Key } from "../lib/i18n.svelte";
   import SidePanel from "./SidePanel.svelte";
   import VSlider from "./VSlider.svelte";
@@ -8,6 +8,24 @@
   let presets = $state<EqPreset[]>([]);
 
   api.eq().then((s) => (eq = s));
+
+  let fx = $state<FxSettings | null>(null);
+  api.fx().then((s) => (fx = s));
+  let fxTimer: ReturnType<typeof setTimeout> | null = null;
+  function pushFx() {
+    if (fxTimer) return;
+    fxTimer = setTimeout(() => {
+      fxTimer = null;
+      if (fx) api.setFx($state.snapshot(fx));
+    }, 40);
+  }
+  type Amount = "reverb" | "echo" | "chorus" | "flanger" | "enhancer";
+  const AMOUNTS: Amount[] = ["reverb", "echo", "chorus", "flanger", "enhancer"];
+  function resetFx() {
+    if (!fx) return;
+    Object.assign(fx, { reverb: 0, echo: 0, echo_ms: 300, chorus: 0, flanger: 0, bass: 0, enhancer: 0, voice_remover: false, pitch: 0 });
+    pushFx();
+  }
   api.eqPresets().then((p) => (presets = p));
 
   // Send changes at most every 40 ms while dragging; the engine applies them live.
@@ -140,6 +158,52 @@
       <p class="note">{t("eq.headroom")}</p>
     </div>
   {/if}
+  {#if fx}
+    <div class="eq fx">
+      <div class="row head">
+        <h3>{t("fx.title")}</h3>
+        <label class="switch">
+          <input type="checkbox" role="switch" bind:checked={fx.enabled} onchange={pushFx} aria-label={t("fx.title")} />
+          <span class="track"><span class="knob"></span></span>
+          <span class="switch-label">{t("eq.on")}</span>
+        </label>
+      </div>
+      {#each AMOUNTS as k}
+        <label class="row fxrow">
+          <span>{t(`fx.${k}`)}</span>
+          <input dir="ltr" type="range" min="0" max="100" step="1" disabled={!fx.enabled}
+            value={Math.round(fx[k] * 100)}
+            oninput={(e) => { fx![k] = +(e.target as HTMLInputElement).value / 100; pushFx(); }} />
+          <span class="tabular val">{digits(Math.round(fx[k] * 100))}%</span>
+        </label>
+        {#if k === "echo" && fx.echo > 0}
+          <label class="row fxrow sub">
+            <span>{t("fx.echoDelay")}</span>
+            <input dir="ltr" type="range" min="50" max="1500" step="10" disabled={!fx.enabled} bind:value={fx.echo_ms} oninput={pushFx} />
+            <span class="tabular val">{digits(Math.round(fx.echo_ms))} ms</span>
+          </label>
+        {/if}
+      {/each}
+      <label class="row fxrow">
+        <span>{t("fx.bass")}</span>
+        <input dir="ltr" type="range" min="0" max="12" step="0.5" disabled={!fx.enabled} bind:value={fx.bass} oninput={pushFx} />
+        <span class="tabular val">{digits("+" + fx.bass.toFixed(1))} dB</span>
+      </label>
+      <label class="row fxrow">
+        <span>{t("fx.pitch")}</span>
+        <input dir="ltr" type="range" min="-12" max="12" step="1" disabled={!fx.enabled} bind:value={fx.pitch} oninput={pushFx} />
+        <span class="tabular val">{digits((fx.pitch > 0 ? "+" : "") + fx.pitch)}</span>
+      </label>
+      <label class="row fxrow">
+        <span>{t("fx.voiceRemover")}</span>
+        <input type="checkbox" class="toggle" disabled={!fx.enabled} bind:checked={fx.voice_remover} onchange={pushFx} />
+      </label>
+      <p class="note">{t("fx.note")}</p>
+      <div class="foot">
+        <button class="btn" onclick={resetFx}>{t("eq.reset")}</button>
+      </div>
+    </div>
+  {/if}
 </SidePanel>
 
 <style>
@@ -153,6 +217,32 @@
     justify-content: space-between;
     gap: 16px;
     font-weight: 500;
+  }
+  .fx {
+    border-top: 1px solid var(--border);
+    padding-top: 16px;
+  }
+  .fx h3 {
+    margin: 0;
+    font-size: 15px;
+  }
+  .fxrow {
+    margin-top: 12px;
+    font-weight: 400;
+    font-size: 13px;
+  }
+  .fxrow > span:first-child {
+    width: 96px;
+    flex-shrink: 0;
+  }
+  .fxrow.sub > span:first-child {
+    color: var(--text-2);
+    padding-inline-start: 12px;
+  }
+  .fxrow input[type="range"] {
+    flex: 1;
+    min-width: 0;
+    accent-color: var(--accent);
   }
   .curve {
     display: block;

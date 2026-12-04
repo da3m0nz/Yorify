@@ -4,6 +4,7 @@ pub mod cue;
 pub mod db;
 pub mod decoder;
 pub mod eq;
+pub mod fx;
 pub mod lastfm;
 pub mod listening;
 pub mod loudness;
@@ -129,6 +130,11 @@ pub fn run() {
                     scrobbler.on_state(state);
                 },
             );
+            // Saved sound effects.
+            if let Some(fx) = db.get_setting("fx").and_then(|v| serde_json::from_str::<fx::FxSettings>(&v).ok()) {
+                player.fx.set(fx);
+                player.send(player::Cmd::FxChanged);
+            }
             // The spectrum in Now Playing.
             let spectrum_handle = app.handle().clone();
             player.analyzer.clone().run(move |bands| {
@@ -253,6 +259,8 @@ pub fn run() {
             commands::get_formats,
             commands::set_sleep,
             commands::get_listening,
+            commands::get_fx,
+            commands::set_fx,
             commands::save_lyrics,
             commands::convert_songs,
             commands::cancel_convert,

@@ -451,6 +451,21 @@ pub fn open_skins_folder(s: State<AppState>, app: AppHandle) -> R<()> {
         .map_err(e)
 }
 
+// ---------------- effects ----------------
+
+#[tauri::command]
+pub fn get_fx(s: State<AppState>) -> crate::fx::FxSettings {
+    s.player.fx.settings()
+}
+
+#[tauri::command]
+pub fn set_fx(s: State<AppState>, settings: crate::fx::FxSettings) -> R<()> {
+    s.player.fx.set(settings);
+    s.player.send(Cmd::FxChanged);
+    let json = serde_json::to_string(&s.player.fx.settings()).map_err(e)?;
+    s.db.set_setting("fx", &json).map_err(e)
+}
+
 // ---------------- equalizer ----------------
 
 #[tauri::command]
@@ -501,6 +516,8 @@ pub fn set_audio(s: State<AppState>, settings: crate::player::AudioSettings) -> 
     } else {
         1.0
     };
+    a.gap_ms = a.gap_ms.min(5000);
+    a.output_rate = a.output_rate.filter(|r| [44_100, 48_000, 88_200, 96_000, 176_400, 192_000].contains(r));
     a.balance = if a.balance.is_finite() {
         a.balance.clamp(-1.0, 1.0)
     } else {
