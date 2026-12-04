@@ -1,4 +1,5 @@
-//! Converts songs to MP3 (LAME), FLAC or WAV, for a phone or another player.
+//! Converts songs to MP3 (LAME), Opus, Ogg Vorbis, FLAC or WAV, or with any
+//! command-line encoder, for a phone or another player.
 //!
 //! Each song is decoded the same way it is played (CUE ranges and DSD
 //! included), resampled when the format needs it, written under the chosen
@@ -11,7 +12,14 @@
 //! * FLAC and WAV keep the sample rate (DSD becomes 88.2 kHz) and the bit
 //!   depth (16 or 24 bit); lowering to 16 bit uses triangular dither.
 //!
-//! AAC isn't offered: the encoders that sound good aren't licensed for a GPL app.
+//! * Opus (160 kbps VBR) always runs at 48 kHz; Ogg Vorbis (quality 6) keeps the rate.
+//! * Another encoder (ffmpeg, qaac, wavpack, mac…) gets a WAV file and the
+//!   output name: the command is written with `{in}` and `{out}`.
+//! * Optional: loudness normalization (ReplayGain, measured when the song has
+//!   none), and merging all songs into one file with a CUE sheet.
+//!
+//! AAC isn't built in: the encoders that sound good aren't licensed for a GPL
+//! app; an external encoder can be used instead.
 
 use crate::db::{Db, TrackSource};
 use crate::organize;
@@ -29,14 +37,37 @@ pub enum Format {
     Mp3_192,
     Flac,
     Wav,
+    Opus,
+    Ogg,
+    External,
+}
+
+/// Choices beyond the format.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct Options {
+    /// Same loudness for every song (ReplayGain track gain, or album gain when merging).
+    pub normalize: bool,
+    /// All songs in one file, with a CUE sheet next to it.
+    pub merge: bool,
+    /// External encoder: the command, with {in} (a WAV file) and {out}.
+    pub command: String,
+    /// External encoder: the extension of the files it makes.
+    pub ext: String,
 }
 
 impl Format {
-    fn ext(self) -> &'static str {
+    fn ext(self, o: &Options) -> String {
         match self {
-            Format::Flac => "flac",
-            Format::Wav => "wav",
-            _ => "mp3",
+            Format::Flac => "flac".into(),
+            Format::Wav => "wav".into(),
+            Format::Opus => "opus".into(),
+            Format::Ogg => "ogg".into(),
+            Format::External => {
+                let e = o.ext.trim().trim_start_matches('.');
+                if e.is_empty() { "out".into() } else { e.to_lowercase() }
+            }
+            _ => "mp3".into(),
         }
     }
     fn is_mp3(self) -> bool {
@@ -143,9 +174,11 @@ fn lossless_factor(rate: u32) -> usize {
 
 // ------------------------------------------------------------ encoders
 
-/// Pulls interleaved samples from the decoder in blocks, resampled if needed.
+type Src = Box<dyn Source<Item = f32> + Send>;
+
+/// Pulls interleaved samples from the source in blocks, resampled if needed.
 struct Feed {
-    dec: crate::decoder::AudioFile,
+    dec: Src,
     channels: usize,
     rate: u32,
     dec8: Option<Decimator>,
@@ -153,8 +186,7 @@ struct Feed {
 }
 
 impl Feed {
-    fn new(src: &TrackSource, factor_for: impl Fn(u32) -> Option<usize>) -> Result<Self, String> {
-        let dec = src.open()?;
+    fn new(dec: Src, factor_for: impl Fn(u32) -> Option<usize>) -> Result<Self, String> {
         let channels = dec.channels().max(1) as usize;
         let in_rate = dec.sample_rate();
         let factor = factor_for(in_rate)
@@ -207,7 +239,7 @@ fn quantize(s: f32, bits: u32, dither: bool, rng: &mut u32) -> i32 {
     v.round().clamp(-scale, scale - 1.0) as i32
 }
 
-fn encode_mp3(src: &TrackSource, format: Format, out: &Path) -> Result<(), String> {
+fn encode_mp3(src: Src, format: Format, out: &Path) -> Result<(), String> {
     use mp3lame_encoder::{
         Bitrate, Builder, FlushNoGap, InterleavedPcm, MonoPcm, Quality, VbrMode,
     };
@@ -274,7 +306,7 @@ fn lossless_bits(src_bits: Option<i64>, lossy: bool) -> (u32, bool) {
     }
 }
 
-fn encode_flac(src: &TrackSource, bits: u32, dither: bool, out: &Path) -> Result<(), String> {
+fn encode_flac(src: Src, bits: u32, dither: bool, out: &Path) -> Result<(), String> {
     use flacenc::component::BitRepr;
     use flacenc::error::Verify;
     let mut feed = Feed::new(src, |r| Some(lossless_factor(r)))?;
@@ -327,7 +359,7 @@ fn with_padding(flac: &[u8]) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn encode_wav(src: &TrackSource, bits: u32, dither: bool, out: &Path) -> Result<(), String> {
+fn encode_wav(src: Src, bits: u32, dither: bool, out: &Path) -> Result<(), String> {
     use std::io::{Seek, SeekFrom, Write};
     let mut feed = Feed::new(src, |r| Some(lossless_factor(r)))?;
     let ch = feed.channels as u16;
@@ -373,10 +405,331 @@ fn encode_wav(src: &TrackSource, bits: u32, dither: bool, out: &Path) -> Result<
     f.flush().map_err(io)
 }
 
+/// Opus in Ogg, 160 kbps VBR, 48 kHz (the only rate Opus runs at), stereo at most.
+fn encode_opus(src: Src, out: &Path) -> Result<(), String> {
+    use ogg::writing::{PacketWriteEndInfo, PacketWriter};
+    let src: Src = if src.channels() > 2 {
+        Box::new(crate::fx::Downmix::new(src))
+    } else {
+        src
+    };
+    let src: Src = if src.sample_rate() != 48_000 {
+        Box::new(crate::fx::Resample::new(src, 48_000)?)
+    } else {
+        src
+    };
+    let mut feed = Feed::new(src, |_| Some(1))?;
+    let ch = feed.channels;
+    let e = |e: opus::Error| format!("Opus encoder: {e}");
+    let mut enc = opus::Encoder::new(
+        48_000,
+        if ch == 1 { opus::Channels::Mono } else { opus::Channels::Stereo },
+        opus::Application::Audio,
+    )
+    .map_err(e)?;
+    enc.set_bitrate(opus::Bitrate::Bits(if ch == 1 { 96_000 } else { 160_000 }))
+        .map_err(e)?;
+    enc.set_vbr(true).map_err(e)?;
+    let pre_skip = enc.get_lookahead().map_err(e)?.max(0) as u64;
+
+    let file = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
+    let mut w = PacketWriter::new(file);
+    let serial = 0x5946_4f52; // "YFOR"
+    let io = |e: std::io::Error| e.to_string();
+    let mut head = b"OpusHead".to_vec();
+    head.push(1);
+    head.push(ch as u8);
+    head.extend_from_slice(&(pre_skip as u16).to_le_bytes());
+    head.extend_from_slice(&48_000u32.to_le_bytes());
+    head.extend_from_slice(&0i16.to_le_bytes());
+    head.push(0);
+    w.write_packet(head, serial, PacketWriteEndInfo::EndPage, 0).map_err(io)?;
+    let vendor = b"Yorify";
+    let mut tags = b"OpusTags".to_vec();
+    tags.extend_from_slice(&(vendor.len() as u32).to_le_bytes());
+    tags.extend_from_slice(vendor);
+    tags.extend_from_slice(&0u32.to_le_bytes());
+    w.write_packet(tags, serial, PacketWriteEndInfo::EndPage, 0).map_err(io)?;
+
+    const FRAME: usize = 960; // 20 ms
+    let mut pending: Vec<f32> = Vec::new();
+    let mut total: u64 = 0; // real samples per channel
+    let mut packets: Vec<(Vec<u8>, u64)> = Vec::new();
+    let mut buf = vec![0u8; 4000];
+    let mut ended = false;
+    while !ended {
+        let block = feed.next();
+        if block.is_empty() {
+            ended = true;
+        } else {
+            total += (block.len() / ch) as u64;
+            pending.extend_from_slice(&block);
+        }
+        while pending.len() >= FRAME * ch || (ended && !pending.is_empty()) {
+            let take = (FRAME * ch).min(pending.len());
+            let mut frame: Vec<f32> = pending.drain(..take).collect();
+            frame.resize(FRAME * ch, 0.0);
+            let n = enc.encode_float(&frame, &mut buf).map_err(e)?;
+            let done = packets.len() as u64 + 1;
+            packets.push((buf[..n].to_vec(), (pre_skip + done * FRAME as u64).min(pre_skip + total)));
+        }
+        // Flush the encoder's lookahead with one more silent frame.
+        if ended {
+            let silence = vec![0.0f32; FRAME * ch];
+            let n = enc.encode_float(&silence, &mut buf).map_err(e)?;
+            packets.push((buf[..n].to_vec(), pre_skip + total));
+        }
+        // Write all but the last packet (which must end the stream).
+        let keep = if ended { 0 } else { 1 };
+        while packets.len() > keep {
+            let (p, gp) = packets.remove(0);
+            let end = if ended && packets.is_empty() {
+                PacketWriteEndInfo::EndStream
+            } else {
+                PacketWriteEndInfo::NormalPacket
+            };
+            w.write_packet(p, serial, end, gp).map_err(io)?;
+        }
+    }
+    Ok(())
+}
+
+/// Ogg Vorbis at quality 6 (about 192 kbps), at the song's own rate.
+fn encode_vorbis(src: Src, out: &Path) -> Result<(), String> {
+    use std::num::{NonZeroU32, NonZeroU8};
+    use vorbis_rs::{VorbisBitrateManagementStrategy, VorbisEncoderBuilder};
+    let mut feed = Feed::new(src, |_| Some(1))?;
+    let ch = feed.channels.min(255);
+    let file = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
+    let e = |e: vorbis_rs::VorbisError| format!("Vorbis encoder: {e}");
+    let mut enc = VorbisEncoderBuilder::new_with_serial(
+        NonZeroU32::new(feed.rate).ok_or("no sample rate")?,
+        NonZeroU8::new(ch as u8).ok_or("no channels")?,
+        file,
+        0x5946_4f52,
+    )
+    .bitrate_management_strategy(VorbisBitrateManagementStrategy::QualityVbr {
+        target_quality: 0.6,
+    })
+    .build()
+    .map_err(e)?;
+    loop {
+        let block = feed.next();
+        if block.is_empty() {
+            break;
+        }
+        let frames = block.len() / ch;
+        let planar: Vec<Vec<f32>> = (0..ch)
+            .map(|c| (0..frames).map(|i| block[i * ch + c]).collect())
+            .collect();
+        enc.encode_audio_block(&planar).map_err(e)?;
+    }
+    enc.finish().map_err(e)?;
+    Ok(())
+}
+
+/// Splits a command line into words, keeping "quoted parts" together.
+fn split_command(s: &str) -> Vec<String> {
+    let mut out = vec![];
+    let mut cur = String::new();
+    let mut quote: Option<char> = None;
+    let mut any = false;
+    for c in s.chars() {
+        match (quote, c) {
+            (Some(q), c) if c == q => quote = None,
+            (Some(_), c) => cur.push(c),
+            (None, '"' | '\'') => {
+                quote = Some(c);
+                any = true;
+            }
+            (None, c) if c.is_whitespace() => {
+                if !cur.is_empty() || any {
+                    out.push(std::mem::take(&mut cur));
+                }
+                any = false;
+            }
+            (None, c) => cur.push(c),
+        }
+    }
+    if !cur.is_empty() || any {
+        out.push(cur);
+    }
+    out
+}
+
+/// Writes a WAV and hands it to the listener's own encoder.
+fn encode_external(src: Src, bits: u32, dither: bool, out: &Path, command: &str) -> Result<(), String> {
+    let wav = out.with_extension("yorify-tmp.wav");
+    encode_wav(src, bits, dither, &wav)?;
+    let words: Vec<String> = split_command(command)
+        .into_iter()
+        .map(|w| {
+            w.replace("{in}", &wav.to_string_lossy())
+                .replace("{out}", &out.to_string_lossy())
+        })
+        .collect();
+    let result = (|| {
+        let (prog, args) = words.split_first().ok_or("no encoder command")?;
+        let mut cmd = std::process::Command::new(prog);
+        cmd.args(args)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let o = cmd.output().map_err(|e| format!("{prog}: {e}"))?;
+        if !o.status.success() {
+            let err = String::from_utf8_lossy(&o.stderr);
+            let last = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("");
+            return Err(format!("{prog} failed ({}): {last}", o.status));
+        }
+        if !out.is_file() {
+            return Err(format!("{prog} didn't write the file"));
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(&wav);
+    result
+}
+
+// ------------------------------------------------------------ sources
+
+/// Plays several sources one after another, noting where each starts (in frames).
+struct Concat {
+    parts: std::collections::VecDeque<Src>,
+    channels: u16,
+    rate: u32,
+    frames: u64,
+    pos: usize,
+    starts: std::sync::Arc<parking_lot::Mutex<Vec<u64>>>,
+}
+
+impl Concat {
+    fn new(parts: Vec<Src>) -> Result<(Self, std::sync::Arc<parking_lot::Mutex<Vec<u64>>>), String> {
+        let first = parts.first().ok_or("no songs")?;
+        let (channels, rate) = (first.channels(), first.sample_rate());
+        let mut fixed = std::collections::VecDeque::new();
+        for p in parts {
+            if p.channels() != channels {
+                return Err("songs with different channel counts can't be merged".into());
+            }
+            fixed.push_back(if p.sample_rate() != rate {
+                Box::new(crate::fx::Resample::new(p, rate)?) as Src
+            } else {
+                p
+            });
+        }
+        let starts = std::sync::Arc::new(parking_lot::Mutex::new(vec![0]));
+        Ok((
+            Concat {
+                parts: fixed,
+                channels,
+                rate,
+                frames: 0,
+                pos: 0,
+                starts: starts.clone(),
+            },
+            starts,
+        ))
+    }
+}
+
+impl Iterator for Concat {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        loop {
+            let s = self.parts.front_mut()?.next();
+            match s {
+                Some(v) => {
+                    self.pos += 1;
+                    if self.pos == self.channels as usize {
+                        self.pos = 0;
+                        self.frames += 1;
+                    }
+                    return Some(v);
+                }
+                None => {
+                    self.parts.pop_front();
+                    if !self.parts.is_empty() {
+                        self.starts.lock().push(self.frames);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Source for Concat {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        None
+    }
+}
+
+/// The gain that brings a song (or its album) to the ReplayGain level,
+/// lowered if needed so the peak stays below full scale.
+fn normalize_gain(db: &Db, id: i64, src: &TrackSource, album: bool) -> f32 {
+    let rg = db.replaygain(id);
+    let (g, p) = match rg {
+        Some((_, tp, ag, ap)) if album && ag.is_some() => (ag, ap.or(tp)),
+        Some((tg, tp, _, _)) => (tg, tp),
+        None => (None, None),
+    };
+    let (g, p) = match g {
+        Some(g) => (g, p),
+        None => match crate::loudness::measure(src, &AtomicBool::new(false)) {
+            Some((m, peak)) => match m.loudness_global().ok().and_then(crate::loudness::gain) {
+                Some(g) => (g, Some(peak)),
+                None => return 1.0,
+            },
+            None => return 1.0,
+        },
+    };
+    let mut lin = 10f64.powf(g / 20.0);
+    if let Some(peak) = p.filter(|p| *p > 0.0) {
+        lin = lin.min(0.99 / peak);
+    }
+    lin as f32
+}
+
+fn open(db: &Db, id: i64, normalize: bool, album: bool) -> Result<Src, String> {
+    let src = db
+        .track_source(id)
+        .map_err(|e| e.to_string())?
+        .ok_or("song not found")?;
+    let dec = src.open()?;
+    Ok(if normalize {
+        let g = normalize_gain(db, id, &src, album);
+        Box::new(dec.amplify(g))
+    } else {
+        Box::new(dec)
+    })
+}
+
+fn cue_time(frames: u64, rate: u32) -> String {
+    let cd = frames * 75 / rate.max(1) as u64; // CD frames, 1/75 s
+    format!("{:02}:{:02}:{:02}", cd / 75 / 60, cd / 75 % 60, cd % 75)
+}
+
+fn cue_text(s: &str) -> String {
+    s.replace('"', "'")
+}
+
 // ------------------------------------------------------------ tags
 
 /// Writes the song's information and artwork into the new file.
-fn tag(db: &Db, covers_dir: &Path, id: i64, path: &Path, format: Format) -> Result<(), String> {
+fn tag(db: &Db, covers_dir: &Path, id: i64, path: &Path, format: Format, merged: bool) -> Result<(), String> {
     use lofty::config::WriteOptions;
     use lofty::picture::{MimeType, Picture, PictureType};
     use lofty::prelude::*;
@@ -390,11 +743,25 @@ fn tag(db: &Db, covers_dir: &Path, id: i64, path: &Path, format: Format) -> Resu
         .map_err(|e| e.to_string())?
         .pop()
         .ok_or("song not found")?;
-    let mut tag = Tag::new(match format {
-        Format::Flac => TagType::VorbisComments,
+    let kind = match format {
+        Format::Flac | Format::Opus | Format::Ogg => TagType::VorbisComments,
         Format::Wav => TagType::RiffInfo,
+        Format::External => lofty::probe::Probe::open(path)
+            .and_then(|p| Ok(p.guess_file_type()?))
+            .ok()
+            .and_then(|p| p.file_type())
+            .map(|ft| match ft {
+                lofty::file::FileType::Mpeg => TagType::Id3v2,
+                lofty::file::FileType::Mp4 => TagType::Mp4Ilst,
+                lofty::file::FileType::Ape | lofty::file::FileType::WavPack | lofty::file::FileType::Mpc => TagType::Ape,
+                lofty::file::FileType::Aiff => TagType::Id3v2,
+                lofty::file::FileType::Wav => TagType::RiffInfo,
+                _ => TagType::VorbisComments,
+            })
+            .ok_or("unknown file type")?,
         _ => TagType::Id3v2,
-    });
+    };
+    let mut tag = Tag::new(kind);
     tag.set_title(t.title.clone());
     tag.set_artist(t.artist.clone());
     tag.set_album(t.album.clone());
@@ -413,8 +780,15 @@ fn tag(db: &Db, covers_dir: &Path, id: i64, path: &Path, format: Format) -> Resu
     if let Some(d) = t.disc_no {
         tag.set_disk(d as u32);
     }
+    if merged {
+        // One file for the whole album: no song title or number.
+        tag.remove_key(&ItemKey::TrackTitle);
+        tag.set_title(t.album.clone());
+        tag.remove_track();
+        tag.remove_disk();
+    }
     // Artwork: the full picture from the original file, or the library's thumbnail.
-    if format != Format::Wav {
+    if kind != TagType::RiffInfo {
         let original = (!crate::cue::is_virtual(&t.path))
             .then(|| lofty::read_from_path(&t.path).ok())
             .flatten()
@@ -452,6 +826,7 @@ pub fn targets(
     dest: &Path,
     pattern: &str,
     format: Format,
+    o: &Options,
 ) -> rusqlite::Result<Vec<(i64, PathBuf)>> {
     Ok(organize::named(db, ids, pattern)?
         .into_iter()
@@ -460,7 +835,7 @@ pub fn targets(
             let name = format!(
                 "{}.{}",
                 p.file_name().unwrap_or_default().to_string_lossy(),
-                format.ext()
+                format.ext(o)
             );
             p.set_file_name(name);
             (id, p)
@@ -475,10 +850,14 @@ pub fn convert(
     format: Format,
     dest: &Path,
     pattern: &str,
+    o: &Options,
     cancel: &AtomicBool,
     progress: &(dyn Fn(Progress) + Sync),
 ) -> rusqlite::Result<Done> {
-    let jobs = targets(db, ids, dest, pattern, format)?;
+    if o.merge && ids.len() > 1 {
+        return Ok(merge(db, covers_dir, ids, format, dest, o, progress));
+    }
+    let jobs = targets(db, ids, dest, pattern, format, o)?;
     let total = jobs.len();
     let done = AtomicUsize::new(0);
     progress(Progress { done: 0, total });
@@ -507,31 +886,17 @@ pub fn convert(
                     if out.exists() {
                         return Ok(false);
                     }
-                    let src = db
-                        .track_source(*id)
-                        .map_err(|e| e.to_string())?
-                        .ok_or("song not found")?;
-                    let info = db.tracks_by_ids(&[*id]).ok().and_then(|mut t| t.pop());
-                    let lossy = info
-                        .as_ref()
-                        .and_then(|t| t.codec.as_deref())
-                        .map(|c| matches!(c, "MP3" | "AAC" | "OGG" | "Opus"))
-                        .unwrap_or(false);
-                    let dsd = info.as_ref().and_then(|t| t.codec.as_deref()) == Some("DSD");
-                    let (bits, dither) = if dsd {
-                        (24, false)
-                    } else {
-                        lossless_bits(info.as_ref().and_then(|t| t.bit_depth), lossy)
-                    };
+                    let src = open(db, *id, o.normalize, false)?;
+                    let (bits, dither) = depth(db, *id);
                     if let Some(dir) = out.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                     }
-                    let part = out.with_extension(format!("{}.part", format.ext()));
+                    let ext = format.ext(o);
+                    // External encoders pick the format from the name: keep the extension last.
+                    let part = out.with_extension(format!("part.{ext}"));
                     let written =
-                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match format {
-                            f if f.is_mp3() => encode_mp3(&src, f, &part),
-                            Format::Flac => encode_flac(&src, bits, dither, &part),
-                            _ => encode_wav(&src, bits, dither, &part),
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            encode(src, format, bits, dither, &part, o)
                         }))
                         .unwrap_or_else(|_| Err("the encoder stopped unexpectedly".into()));
                     if let Err(e) = written {
@@ -540,7 +905,7 @@ pub fn convert(
                     }
                     std::fs::rename(&part, out).map_err(|e| e.to_string())?;
                     // Tags are written last, on the finished file; a failure there keeps the audio.
-                    if let Err(e) = tag(db, covers_dir, *id, out, format) {
+                    if let Err(e) = tag(db, covers_dir, *id, out, format, false) {
                         log::warn!("{}: {e}", out.display());
                     }
                     Ok(true)
@@ -563,6 +928,134 @@ pub fn convert(
         }
     }
     Ok(d)
+}
+
+fn encode(src: Src, format: Format, bits: u32, dither: bool, out: &Path, o: &Options) -> Result<(), String> {
+    match format {
+        f if f.is_mp3() => encode_mp3(src, f, out),
+        Format::Flac => encode_flac(src, bits, dither, out),
+        Format::Opus => encode_opus(src, out),
+        Format::Ogg => encode_vorbis(src, out),
+        Format::External => encode_external(src, bits, dither, out, &o.command),
+        _ => encode_wav(src, bits, dither, out),
+    }
+}
+
+/// Bit depth for a song: DSD and lossy sources become 24 bit, others keep theirs.
+fn depth(db: &Db, id: i64) -> (u32, bool) {
+    let info = db.tracks_by_ids(&[id]).ok().and_then(|mut t| t.pop());
+    let codec = info.as_ref().and_then(|t| t.codec.clone());
+    let lossy = codec
+        .as_deref()
+        .map(|c| matches!(c, "MP3" | "AAC" | "OGG" | "Opus"))
+        .unwrap_or(false);
+    if codec.as_deref() == Some("DSD") {
+        (24, false)
+    } else {
+        lossless_bits(info.as_ref().and_then(|t| t.bit_depth), lossy)
+    }
+}
+
+/// All songs into one file named after the album, with a CUE sheet beside it.
+fn merge(
+    db: &Db,
+    covers_dir: &Path,
+    ids: &[i64],
+    format: Format,
+    dest: &Path,
+    o: &Options,
+    progress: &(dyn Fn(Progress) + Sync),
+) -> Done {
+    let mut d = Done {
+        folder: dest.to_string_lossy().to_string(),
+        ..Default::default()
+    };
+    progress(Progress { done: 0, total: 1 });
+    let r = (|| -> Result<bool, String> {
+        let tracks = db.tracks_by_ids(ids).map_err(|e| e.to_string())?;
+        let first = tracks.first().ok_or("no songs")?;
+        let base = organize::named(db, &[first.id], "{albumartist} - {album}")
+            .map_err(|e| e.to_string())?
+            .pop()
+            .map(|(_, p)| p)
+            .unwrap_or_else(|| PathBuf::from("Merged"));
+        let ext = format.ext(o);
+        let out = dest.join(format!("{}.{ext}", base.to_string_lossy()));
+        if out.exists() {
+            return Ok(false);
+        }
+        std::fs::create_dir_all(dest).map_err(|e| e.to_string())?;
+        // The order the songs were chosen in (tracks_by_ids may sort).
+        let ordered: Vec<_> = ids
+            .iter()
+            .filter_map(|id| tracks.iter().find(|t| t.id == *id))
+            .collect();
+        let mut sources = vec![];
+        let mut bits = (16, false);
+        for t in &ordered {
+            sources.push(open(db, t.id, o.normalize, true)?);
+            let b = depth(db, t.id);
+            if b.0 > bits.0 {
+                bits = b;
+            }
+        }
+        let (concat, starts) = Concat::new(sources)?;
+        let rate = concat.sample_rate();
+        let part = out.with_extension(format!("part.{ext}"));
+        let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            encode(Box::new(concat), format, bits.0, bits.1, &part, o)
+        }))
+        .unwrap_or_else(|_| Err("the encoder stopped unexpectedly".into()));
+        if let Err(e) = written {
+            let _ = std::fs::remove_file(&part);
+            return Err(e);
+        }
+        std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+        // Opus always plays at 48 kHz: its CUE times count 48 kHz frames.
+        let cue_rate = if format == Format::Opus { 48_000 } else { rate };
+        let scale = cue_rate as f64 / rate as f64;
+        let starts = starts.lock().clone();
+        let album_artist = crate::tags::fields(db, &[first.id])
+            .ok()
+            .and_then(|mut f| f.pop())
+            .and_then(|f| f.album_artist)
+            .unwrap_or_else(|| first.artist.clone());
+        let mut cue = format!(
+            "PERFORMER \"{}\"\nTITLE \"{}\"\n",
+            cue_text(&album_artist),
+            cue_text(&first.album)
+        );
+        if let Some(y) = first.year {
+            cue = format!("REM DATE {y}\n{cue}");
+        }
+        cue.push_str(&format!(
+            "FILE \"{}\" {}\n",
+            cue_text(&out.file_name().unwrap_or_default().to_string_lossy()),
+            if matches!(format, Format::Wav) { "WAVE" } else if format.is_mp3() { "MP3" } else { "WAVE" }
+        ));
+        for (i, t) in ordered.iter().enumerate() {
+            let at = starts.get(i).copied().unwrap_or(0);
+            cue.push_str(&format!(
+                "  TRACK {:02} AUDIO\n    TITLE \"{}\"\n    PERFORMER \"{}\"\n    INDEX 01 {}\n",
+                i + 1,
+                cue_text(&t.title),
+                cue_text(&t.artist),
+                cue_time((at as f64 * scale) as u64, cue_rate)
+            ));
+        }
+        std::fs::write(out.with_extension("cue"), cue).map_err(|e| e.to_string())?;
+        if let Err(e) = tag(db, covers_dir, first.id, &out, format, true) {
+            log::warn!("{}: {e}", out.display());
+        }
+        Ok(true)
+    })();
+    match r {
+        Ok(true) => d.converted = 1,
+        Ok(false) => d.skipped = 1,
+        Err(e) => d.failed.push(("merge".into(), e)),
+    }
+    progress(Progress { done: 1, total: 1 });
+    d
 }
 
 #[cfg(test)]
@@ -592,6 +1085,15 @@ mod tests {
                 rms(&out)
             );
         }
+    }
+
+    #[test]
+    fn splits_commands_and_cue_times() {
+        assert_eq!(
+            split_command(r#"ffmpeg -i {in} -c:a "aac at" '' {out}"#),
+            ["ffmpeg", "-i", "{in}", "-c:a", "aac at", "", "{out}"]
+        );
+        assert_eq!(cue_time(44_100 * 61 + 44_100 / 2, 44_100), "01:01:37");
     }
 
     #[test]

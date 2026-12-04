@@ -1,6 +1,6 @@
 <script lang="ts">
   import { open } from "@tauri-apps/plugin-dialog";
-  import type { ConvertFormat } from "../lib/api";
+  import type { ConvertFormat, ConvertOptions } from "../lib/api";
   import { count, t } from "../lib/i18n.svelte";
   import { modal, startConvert } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
@@ -8,18 +8,30 @@
 
   let { ids }: { ids: number[] } = $props();
 
-  const FORMATS: { id: ConvertFormat; label: string; hint: "convert.hintV0" | "convert.hint320" | "convert.hint192" | "convert.hintFlac" | "convert.hintWav" }[] = [
+  type Hint = "convert.hintV0" | "convert.hint320" | "convert.hint192" | "convert.hintFlac" | "convert.hintWav" | "convert.hintOpus" | "convert.hintOgg" | "convert.hintExternal";
+  const FORMATS: { id: ConvertFormat; label: string; hint: Hint }[] = [
     { id: "mp3-v0", label: "MP3 V0", hint: "convert.hintV0" },
     { id: "mp3-320", label: "MP3 320", hint: "convert.hint320" },
     { id: "mp3-192", label: "MP3 192", hint: "convert.hint192" },
     { id: "flac", label: "FLAC", hint: "convert.hintFlac" },
     { id: "wav", label: "WAV", hint: "convert.hintWav" },
+    { id: "opus", label: "Opus", hint: "convert.hintOpus" },
+    { id: "ogg", label: "OGG", hint: "convert.hintOgg" },
+    { id: "external", label: t("convert.other"), hint: "convert.hintExternal" },
   ];
+  const saved: Partial<ConvertOptions> = JSON.parse(localStorage.getItem("convertOptions") || "{}");
+  let options = $state<ConvertOptions>({
+    normalize: saved.normalize ?? false,
+    merge: false,
+    command: saved.command ?? "ffmpeg -i {in} -c:a aac -b:a 256k {out}",
+    ext: saved.ext ?? "m4a",
+  });
 
   let format = $state<ConvertFormat>((localStorage.getItem("convertFormat") as ConvertFormat) || "mp3-v0");
   let dest = $state(localStorage.getItem("convertDest") || "");
   let pattern = $state(localStorage.getItem("convertPattern") || "{albumartist}/{album}/{track} {title}");
   const hint = $derived(FORMATS.find((f) => f.id === format)!.hint);
+  const externalOk = $derived(format !== "external" || (options.command.includes("{in}") && options.command.includes("{out}") && !!options.ext.trim()));
 
   async function pick() {
     const d = await open({ directory: true, multiple: false, defaultPath: dest || undefined });
@@ -30,7 +42,8 @@
     localStorage.setItem("convertFormat", format);
     localStorage.setItem("convertDest", dest);
     localStorage.setItem("convertPattern", pattern);
-    startConvert(ids, format, dest, pattern);
+    localStorage.setItem("convertOptions", JSON.stringify({ normalize: options.normalize, command: options.command, ext: options.ext }));
+    startConvert(ids, format, dest, pattern, $state.snapshot(options));
     modal.convert = null;
   }
 </script>
@@ -46,6 +59,30 @@
     <p class="hint">{t(hint)}</p>
   </div>
 
+  {#if format === "external"}
+    <label class="field">
+      <span>{t("convert.command")}</span>
+      <input class="input" bind:value={options.command} dir="ltr" spellcheck="false" />
+    </label>
+    <label class="field short">
+      <span>{t("convert.ext")}</span>
+      <input class="input" bind:value={options.ext} dir="ltr" spellcheck="false" />
+    </label>
+  {/if}
+
+  <label class="check">
+    <input type="checkbox" class="toggle" bind:checked={options.normalize} />
+    <span>{t("convert.normalize")}</span>
+  </label>
+  <p class="hint">{t("convert.normalizeText")}</p>
+  {#if ids.length > 1}
+    <label class="check">
+      <input type="checkbox" class="toggle" bind:checked={options.merge} />
+      <span>{t("convert.merge")}</span>
+    </label>
+    <p class="hint">{t("convert.mergeText")}</p>
+  {/if}
+
   <div class="field">
     <span>{t("convert.folder")}</span>
     <div class="row">
@@ -54,16 +91,18 @@
     </div>
   </div>
 
-  <label class="field">
-    <span>{t("organize.pattern")}</span>
-    <input class="input" bind:value={pattern} dir="ltr" spellcheck="false" />
-  </label>
-  <p class="hint">{t("organize.tokens")}</p>
+  {#if !(options.merge && ids.length > 1)}
+    <label class="field">
+      <span>{t("organize.pattern")}</span>
+      <input class="input" bind:value={pattern} dir="ltr" spellcheck="false" />
+    </label>
+    <p class="hint">{t("organize.tokens")}</p>
+  {/if}
   <p class="hint">{t("convert.note")}</p>
 
   {#snippet footer()}
     <button class="btn" onclick={() => (modal.convert = null)}>{t("action.cancel")}</button>
-    <button class="btn primary" disabled={!dest || !pattern.trim()} onclick={go}>{t("convert.start")}</button>
+    <button class="btn primary" disabled={!dest || !pattern.trim() || !externalOk} onclick={go}>{t("convert.start")}</button>
   {/snippet}
 </Modal>
 
@@ -110,5 +149,17 @@
   }
   .segmented {
     align-self: flex-start;
+    flex-wrap: wrap;
+  }
+  .field.short .input {
+    width: 120px;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 4px;
+    font-size: 14px;
   }
 </style>

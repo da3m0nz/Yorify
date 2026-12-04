@@ -29,6 +29,8 @@ fn converts_to_mp3_flac_and_wav() {
         (Format::Mp3V0, "mp3"),
         (Format::Flac, "flac"),
         (Format::Wav, "wav"),
+        (Format::Opus, "opus"),
+        (Format::Ogg, "ogg"),
     ] {
         let dest = tmp.join(name);
         let done = convert::convert(
@@ -38,6 +40,7 @@ fn converts_to_mp3_flac_and_wav() {
             format,
             &dest,
             "{albumartist}/{album}/{track} {title}",
+            &convert::Options::default(),
             &AtomicBool::new(false),
             &|_| {},
         )
@@ -79,7 +82,7 @@ fn converts_to_mp3_flac_and_wav() {
             // Lossy sources may carry encoder delay their file doesn't mark for trimming
             // (it depends on the ffmpeg that made the test file); MP3 adds its own.
             let lossy = matches!(o.codec.as_deref(), Some("MP3" | "AAC" | "OGG" | "Opus"));
-            let tolerance = if format == Format::Mp3V0 || lossy { 120 } else { 30 };
+            let tolerance = if matches!(format, Format::Mp3V0 | Format::Opus | Format::Ogg) || lossy { 120 } else { 30 };
             assert!(
                 (c.duration_ms - o.duration_ms).abs() <= tolerance,
                 "{name}: {} lasts {} ms, was {} ms",
@@ -88,7 +91,11 @@ fn converts_to_mp3_flac_and_wav() {
                 o.duration_ms
             );
             assert_eq!(c.album, o.album, "{name}: album of {}", o.title);
-            if format == Format::Mp3V0 {
+            if format == Format::Opus {
+                assert_eq!(c.sample_rate, Some(48_000));
+            } else if format == Format::Ogg {
+                continue;
+            } else if format == Format::Mp3V0 {
                 assert!(c.sample_rate.unwrap() <= 48_000);
             } else if o.codec.as_deref() == Some("DSD") {
                 assert_eq!(
@@ -141,6 +148,7 @@ fn converts_to_mp3_flac_and_wav() {
         Format::Mp3V0,
         &tmp.join("mp3"),
         "{albumartist}/{album}/{track} {title}",
+        &convert::Options::default(),
         &AtomicBool::new(false),
         &|_| {},
     )

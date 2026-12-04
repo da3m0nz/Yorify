@@ -52,6 +52,9 @@ rustls = { version = "0.23", default-features = false, features = ["ring"] }
 md-5 = "0.10"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-single-instance = "2"
+vorbis_rs = "0.5"
+ogg = "0.9"
+opus = "0.4"
 
 [profile.release]
 opt-level = 3

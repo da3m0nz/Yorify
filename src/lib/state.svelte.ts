@@ -457,7 +457,7 @@ export const conversion = $state<{ running: boolean; done: number; total: number
 });
 
 let convertListening = false;
-export async function startConvert(ids: number[], format: Parameters<typeof api.convert>[1], dest: string, pattern: string) {
+export async function startConvert(ids: number[], format: Parameters<typeof api.convert>[1], dest: string, pattern: string, options: Parameters<typeof api.convert>[4]) {
   if (!convertListening) {
     convertListening = true;
     await listen<{ done: number; total: number }>("convert-progress", (e) => {
@@ -474,10 +474,10 @@ export async function startConvert(ids: number[], format: Parameters<typeof api.
   }
   conversion.result = null;
   conversion.done = 0;
-  conversion.total = ids.length;
+  conversion.total = options.merge && ids.length > 1 ? 1 : ids.length;
   conversion.running = true;
   try {
-    await api.convert(ids, format, dest, pattern);
+    await api.convert(ids, format, dest, pattern, options);
   } catch (e) {
     conversion.running = false;
     toast(String(e));

@@ -639,7 +639,12 @@ pub fn convert_songs(
     format: crate::convert::Format,
     dest: String,
     pattern: String,
+    options: Option<crate::convert::Options>,
 ) -> R<()> {
+    let options = options.unwrap_or_default();
+    if options_bad(&options, format) {
+        return Err("Write the encoder command with {in} and {out}.".into());
+    }
     if s.converting.swap(true, Ordering::SeqCst) {
         return Err("A conversion is already running.".into());
     }
@@ -660,6 +665,7 @@ pub fn convert_songs(
             format,
             std::path::Path::new(&dest),
             &pattern,
+            &options,
             &cancel,
             &progress,
         );
@@ -667,6 +673,10 @@ pub fn convert_songs(
         let _ = app.emit("convert-done", r.map_err(|e| e.to_string()));
     });
     Ok(())
+}
+
+fn options_bad(o: &crate::convert::Options, f: crate::convert::Format) -> bool {
+    f == crate::convert::Format::External && (!o.command.contains("{in}") || !o.command.contains("{out}"))
 }
 
 #[tauri::command]

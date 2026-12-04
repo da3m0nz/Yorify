@@ -292,7 +292,13 @@ export interface Skin {
   dark: Record<string, string>;
 }
 
-export type ConvertFormat = "mp3-v0" | "mp3-320" | "mp3-192" | "flac" | "wav";
+export type ConvertFormat = "mp3-v0" | "mp3-320" | "mp3-192" | "flac" | "wav" | "opus" | "ogg" | "external";
+export interface ConvertOptions {
+  normalize: boolean;
+  merge: boolean;
+  command: string;
+  ext: string;
+}
 export interface ConvertDone {
   converted: number;
   skipped: number;
@@ -364,8 +370,8 @@ export const api = {
   saveLyrics: (id: number, text: string) => invoke<"file" | "app">("save_lyrics", { id, text }),
   skins: () => invoke<{ folder: string; skins: Skin[]; problems: [string, string][] }>("list_skins"),
   openSkinsFolder: () => invoke<void>("open_skins_folder"),
-  convert: (ids: number[], format: ConvertFormat, dest: string, pattern: string) =>
-    invoke<void>("convert_songs", { ids, format, dest, pattern }),
+  convert: (ids: number[], format: ConvertFormat, dest: string, pattern: string, options: ConvertOptions) =>
+    invoke<void>("convert_songs", { ids, format, dest, pattern, options }),
   cancelConvert: () => invoke<void>("cancel_convert"),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   setSpectrum: (on: boolean) => invoke<void>("set_spectrum", { on }),

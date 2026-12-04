@@ -22,7 +22,7 @@ pub struct Progress {
 }
 
 /// Measures one file: returns its loudness state (for the album) and sample peak.
-fn measure(src: &TrackSource, cancel: &AtomicBool) -> Option<(EbuR128, f64)> {
+pub(crate) fn measure(src: &TrackSource, cancel: &AtomicBool) -> Option<(EbuR128, f64)> {
     let mut f = src.open().ok()?;
     let channels = f.channels() as u32;
     let rate = f.sample_rate();
@@ -50,7 +50,7 @@ fn measure(src: &TrackSource, cancel: &AtomicBool) -> Option<(EbuR128, f64)> {
     Some((meter, peak))
 }
 
-fn gain(lufs: f64) -> Option<f64> {
+pub(crate) fn gain(lufs: f64) -> Option<f64> {
     lufs.is_finite().then_some(REFERENCE_LUFS - lufs)
 }
 
