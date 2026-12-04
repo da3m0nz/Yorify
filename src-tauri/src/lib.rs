@@ -4,6 +4,7 @@ pub mod db;
 pub mod decoder;
 pub mod eq;
 pub mod lastfm;
+pub mod listening;
 pub mod loudness;
 pub mod lyrics;
 pub mod m3u;
@@ -245,6 +246,7 @@ pub fn run() {
             commands::move_in_playlist,
             commands::get_formats,
             commands::set_sleep,
+            commands::get_listening,
             commands::set_spectrum,
             commands::set_stop_after,
             commands::set_rating,

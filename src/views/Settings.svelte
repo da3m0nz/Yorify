@@ -48,6 +48,7 @@
   }
 
   const themes: ThemePref[] = ["system", "light", "dark"];
+  let tintNow = $state(localStorage.getItem("tintNow") !== "0");
 
   // ---- audio
   let audio = $state<AudioSettings | null>(null);
@@ -180,6 +181,18 @@
         <button aria-pressed={i18n.lang === "fa"} onclick={() => setLang("fa")} lang="fa">فارسی</button>
       </div>
     </div>
+    <label class="setting">
+      <span>{t("settings.tintNow")}</span>
+      <input
+        type="checkbox"
+        class="toggle"
+        checked={tintNow}
+        onchange={(e) => {
+          tintNow = (e.target as HTMLInputElement).checked;
+          localStorage.setItem("tintNow", tintNow ? "1" : "0");
+        }}
+      />
+    </label>
   </section>
 
   <section>

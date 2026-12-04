@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { coverUrl } from "../lib/api";
+  import { api, coverUrl } from "../lib/api";
   import { isHiRes, quality } from "../lib/format";
   import { name, t } from "../lib/i18n.svelte";
   import { nav, player, setRating } from "../lib/state.svelte";
@@ -10,6 +10,16 @@
   import LyricsView from "../components/LyricsView.svelte";
 
   const tr = $derived(player.track);
+  // The album's own colour tints the page (Settings → Appearance can turn it off).
+  let color = $state<string | null>(null);
+  const tint = localStorage.getItem("tintNow") !== "0";
+  $effect(() => {
+    const id = tr?.album_id;
+    if (!id || !tint) return void (color = null);
+    api.album(id).then((d) => {
+      if (player.track?.album_id === id) color = d?.album.color ?? null;
+    });
+  });
   let showSpectrum = $state(localStorage.getItem("spectrum") !== "0");
   function toggleSpectrum() {
     showSpectrum = !showSpectrum;
@@ -17,7 +27,7 @@
   }
 </script>
 
-<div class="now">
+<div class="now" class:tinted={!!color} style={color ? `--c:${color}` : undefined}>
   {#if tr?.has_cover}
     <!-- The artwork, blurred, as a backdrop (static: never animated). -->
     <img class="backdrop" src={coverUrl(tr.album_id)} alt="" aria-hidden="true" />
@@ -68,6 +78,7 @@
   .spectrum {
     width: min(42vh, 420px);
     margin-top: 16px;
+    color: var(--accent);
   }
   .icon-btn.sm {
     width: 28px;
@@ -86,6 +97,16 @@
     height: 100%;
     overflow: hidden;
     background: var(--bg);
+  }
+  .now.tinted {
+    background: color-mix(in srgb, var(--c) 34%, var(--bg));
+  }
+  .now.tinted .scrim {
+    background: color-mix(in srgb, color-mix(in srgb, var(--c) 30%, var(--bg)) 60%, transparent);
+  }
+  /* The spectrum takes the artwork's colour, kept readable against the page. */
+  .now.tinted .spectrum {
+    color: color-mix(in srgb, var(--c) 65%, var(--text));
   }
   .backdrop {
     position: absolute;

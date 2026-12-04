@@ -16,6 +16,7 @@
     { key: "nav.genres", icon: "list", route: { name: "genres" } },
     { key: "nav.folders", icon: "folder", route: { name: "folders", dir: "" } },
     { key: "nav.favorites", icon: "heart", route: { name: "favorites" } },
+    { key: "nav.stats", icon: "gauge", route: { name: "stats" } },
   ];
 
   const isActive = (r: Route) => {

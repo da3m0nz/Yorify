@@ -26,6 +26,25 @@ const en = {
   "scan.failed": "Scan failed: {error}",
 
   // counts
+  "count.play.one": "1 play",
+  "count.play.other": "{n} plays",
+  "nav.stats": "Listening stats",
+  "stats.title": "Listening stats",
+  "stats.text": "What you listened to, from your play history on this computer.",
+  "stats.period": "Period",
+  "stats.month": "This month",
+  "stats.year": "Year",
+  "stats.all": "All time",
+  "stats.empty": "Nothing played in this period yet. A song counts once you’ve heard half of it.",
+  "stats.listened": "of listening",
+  "stats.plays": "Plays",
+  "stats.byMonth": "By month",
+  "stats.topSongs": "Top songs",
+  "stats.topArtists": "Top artists",
+  "stats.topAlbums": "Top albums",
+  "stats.topGenres": "Top genres",
+  "stats.hours": "{n} hr",
+  "stats.minutes": "{n} min",
   "count.song.one": "1 song",
   "count.song.other": "{n} songs",
   "count.album.one": "1 album",
@@ -183,6 +202,7 @@ const en = {
   "settings.theme.light": "Light",
   "settings.theme.dark": "Dark",
   "settings.language": "Language",
+  "settings.tintNow": "Color Now Playing with the artwork",
   "settings.playback": "Playback",
   "settings.playbackText": "Gapless playback is always on. The audio output follows each file’s own sample rate when your device supports it.",
   "settings.currentRate": "Current output: {rate} kHz.",
@@ -420,6 +440,25 @@ const fa: Record<Key, string> = {
   "scan.done": "تمام شد",
   "scan.failed": "اسکن انجام نشد: {error}",
 
+  "count.play.one": "۱ بار",
+  "count.play.other": "{n} بار",
+  "nav.stats": "آمار شنیدن",
+  "stats.title": "آمار شنیدن",
+  "stats.text": "آنچه شنیده‌اید، از روی تاریخچهٔ پخش روی همین کامپیوتر.",
+  "stats.period": "بازهٔ زمانی",
+  "stats.month": "این ماه",
+  "stats.year": "سال",
+  "stats.all": "همهٔ زمان‌ها",
+  "stats.empty": "در این بازه هنوز چیزی پخش نشده. هر آهنگ وقتی نصفش شنیده شود حساب می‌شود.",
+  "stats.listened": "زمان شنیدن",
+  "stats.plays": "دفعات پخش",
+  "stats.byMonth": "به تفکیک ماه",
+  "stats.topSongs": "آهنگ‌های برتر",
+  "stats.topArtists": "هنرمندان برتر",
+  "stats.topAlbums": "آلبوم‌های برتر",
+  "stats.topGenres": "ژانرهای برتر",
+  "stats.hours": "{n} ساعت",
+  "stats.minutes": "{n} دقیقه",
   "count.song.one": "۱ آهنگ",
   "count.song.other": "{n} آهنگ",
   "count.album.one": "۱ آلبوم",
@@ -566,6 +605,7 @@ const fa: Record<Key, string> = {
   "settings.theme.light": "روشن",
   "settings.theme.dark": "تیره",
   "settings.language": "زبان",
+  "settings.tintNow": "رنگ صفحهٔ «در حال پخش» از روی کاور",
   "settings.playback": "پخش",
   "settings.playbackText": "پخش بدون فاصله همیشه روشن است. اگر کارت صدای شما پشتیبانی کند، خروجی صدا با نرخ نمونه‌برداری خود هر فایل کار می‌کند.",
   "settings.currentRate": "خروجی فعلی: {rate} کیلوهرتز.",
@@ -811,7 +851,7 @@ export function num(n: number): string {
   return n.toLocaleString(i18n.lang === "fa" ? "fa-IR" : "en-US");
 }
 
-export function count(n: number, word: "song" | "album" | "artist"): string {
+export function count(n: number, word: "song" | "album" | "artist" | "play"): string {
   return t(n === 1 ? (`count.${word}.one` as Key) : (`count.${word}.other` as Key), { n });
 }
 

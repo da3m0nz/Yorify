@@ -47,7 +47,7 @@
 <style>
   .spectrum {
     width: 100%;
-    color: var(--accent);
+    color: inherit;
     opacity: 0.85;
   }
   canvas {

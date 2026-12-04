@@ -20,7 +20,8 @@ export type Route =
   | { name: "folders"; dir: string }
   | { name: "smart"; id: string }
   | { name: "now" }
-  | { name: "tools" };
+  | { name: "tools" }
+  | { name: "stats" };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);

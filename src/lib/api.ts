@@ -198,6 +198,25 @@ export interface SongFilter {
   favorites?: boolean;
 }
 
+export interface Ranked {
+  name: string;
+  plays: number;
+  ms: number;
+  cover_album_id: number | null;
+}
+export interface Listening {
+  plays: number;
+  ms: number;
+  songs: number;
+  artists: number;
+  top_songs: [Track, number][];
+  top_artists: Ranked[];
+  top_albums: [Ranked, number][];
+  top_genres: Ranked[];
+  months: { month: string; plays: number; ms: number }[];
+  years: number[];
+}
+
 export interface Move {
   id: number;
   from: string;
@@ -249,6 +268,8 @@ export const api = {
   play: (ids: number[], start = 0, shuffle = false) => invoke<void>("play", { ids, start, shuffle }),
   toggle: () => invoke<void>("toggle"),
   setSleep: (secs: number | null) => invoke<void>("set_sleep", { secs }),
+  listening: (from: number, to: number, utcOffset: number) =>
+    invoke<Listening>("get_listening", { from, to, utcOffset }),
   setSpectrum: (on: boolean) => invoke<void>("set_spectrum", { on }),
   setStopAfter: (on: boolean) => invoke<void>("set_stop_after", { on }),
   next: () => invoke<void>("next"),

@@ -305,6 +305,17 @@ pub fn toggle(s: State<AppState>) {
     s.player.send(Cmd::Toggle);
 }
 
+/// Listening statistics between two moments (Unix seconds).
+#[tauri::command]
+pub async fn get_listening(
+    s: State<'_, AppState>,
+    from: i64,
+    to: i64,
+    utc_offset: i64,
+) -> R<crate::listening::Listening> {
+    crate::listening::listening(&s.db, from, to, utc_offset).map_err(e)
+}
+
 /// Turns the spectrum on while Now Playing shows it.
 #[tauri::command]
 pub fn set_spectrum(s: State<AppState>, on: bool) {
