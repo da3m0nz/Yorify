@@ -185,6 +185,25 @@ p {
   overflow-y: auto;
   overflow-x: hidden;
 }
+/* Album and playlist pages take the colour of their artwork, fading into the page. */
+.page.tinted {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--c) 30%, var(--bg)) 0,
+    color-mix(in srgb, var(--c) 12%, var(--bg)) 360px,
+    var(--bg) 720px
+  );
+  background-attachment: local;
+}
+:root[data-theme="dark"] .page.tinted {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--c) 42%, var(--bg)) 0,
+    color-mix(in srgb, var(--c) 16%, var(--bg)) 360px,
+    var(--bg) 720px
+  );
+  background-attachment: local;
+}
 .page-head {
   display: flex;
   align-items: flex-end;

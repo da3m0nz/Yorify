@@ -4,9 +4,10 @@
   import { num, t, type Key } from "../lib/i18n.svelte";
   import { ask, confirmAction, conversion, drag, library, modal, nav, openMenu, toast, type Route } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
+  import { compact } from "../lib/layout.svelte";
 
   let q = $state("");
-  let input: HTMLInputElement;
+  let input = $state<HTMLInputElement>();
 
   const items: { key: Key; icon: string; route: Route }[] = [
     { key: "nav.home", icon: "home", route: { name: "home" } },
@@ -34,6 +35,11 @@
   }
 
   export function focusSearch() {
+    if (!input) {
+      nav.go({ name: "search", q: nav.current.name === "search" ? nav.current.q : "" });
+      setTimeout(() => document.getElementById("page-search")?.focus(), 50);
+      return;
+    }
     input?.focus();
     input?.select();
   }
@@ -63,7 +69,7 @@
   }
 </script>
 
-<aside class="material">
+<aside class="material" class:compact={compact()}>
   <div class="drag" data-tauri-drag-region>
     <div class="arrows">
       <button class="icon-btn sm" aria-label={t("nav.back")} disabled={!nav.canBack} onclick={() => nav.back()}>
@@ -75,25 +81,31 @@
     </div>
   </div>
 
+  {#if compact()}
+    <button class="item" class:active={nav.current.name === "search"} aria-label={t("nav.search")} title={t("nav.search")} onclick={() => nav.go({ name: "search", q: "" })}>
+      <Icon name="search" size={18} />
+    </button>
+  {:else}
   <label class="search">
     <Icon name="search" size={16} />
     <input
       bind:this={input}
       bind:value={q}
       oninput={onSearch}
-      onkeydown={(e) => e.key === "Escape" && ((q = ""), onSearch(), input.blur())}
+      onkeydown={(e) => e.key === "Escape" && ((q = ""), onSearch(), input?.blur())}
       placeholder={t("nav.search")}
       aria-label={t("nav.search")}
       spellcheck="false"
       dir="auto"
     />
   </label>
+  {/if}
 
   <nav>
     {#each items as it}
-      <button class="item" class:active={isActive(it.route)} aria-current={isActive(it.route) ? "page" : undefined} onclick={() => nav.go(it.route)}>
+      <button class="item" class:active={isActive(it.route)} aria-current={isActive(it.route) ? "page" : undefined} title={compact() ? t(it.key) : undefined} onclick={() => nav.go(it.route)}>
         <Icon name={it.icon} size={18} />
-        {t(it.key)}
+        <span class="label">{t(it.key)}</span>
       </button>
     {/each}
   </nav>
@@ -120,6 +132,7 @@
         class:active={nav.current.name === "playlist" && nav.current.id === p.id}
         class:drop-over={drag.active && drag.over === `playlist:${p.id}`}
         data-drop="playlist:{p.id}"
+        title={compact() ? p.name : undefined}
         onclick={() => nav.go({ name: "playlist", id: p.id })}
         oncontextmenu={(e) =>
           openMenu(e, [
@@ -168,7 +181,7 @@
       <span class="chev" class:open={smartOpen}><Icon name="chev-right" size={12} flip /></span>
     </button>
   </div>
-  {#if smartOpen}
+  {#if smartOpen && !compact()}
     {#each SMART as id}
       <button class="item pl" class:active={nav.current.name === "smart" && nav.current.id === id} onclick={() => nav.go({ name: "smart", id })}>
         <Icon name="sliders" size={16} />
@@ -219,14 +232,35 @@
         <button class="link-btn" onclick={() => (conversion.result = null)}>{t("action.close")}</button>
       </div>
     {/if}
-    <button class="item" class:active={nav.current.name === "settings"} onclick={() => nav.go({ name: "settings" })}>
+    <button class="item" class:active={nav.current.name === "settings"} title={compact() ? t("nav.settings") : undefined} onclick={() => nav.go({ name: "settings" })}>
       <Icon name="settings" size={18} />
-      {t("nav.settings")}
+      <span class="label">{t("nav.settings")}</span>
     </button>
   </div>
 </aside>
 
 <style>
+  /* Icons only: a narrow rail; names show as tooltips. */
+  aside.compact {
+    width: 72px;
+    padding-inline: 12px;
+  }
+  aside.compact .item {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  aside.compact .label,
+  aside.compact .item.pl .ellipsis,
+  aside.compact .group,
+  aside.compact .hint,
+  aside.compact .scan-label,
+  aside.compact .link-btn {
+    display: none;
+  }
+  aside.compact .arrows {
+    flex-direction: column;
+    gap: 0;
+  }
   aside {
     position: relative;
     z-index: var(--z-chrome);

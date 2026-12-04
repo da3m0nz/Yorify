@@ -25,6 +25,7 @@
   import { digits, i18n, num, setLang, t } from "../lib/i18n.svelte";
   import { checkForUpdate, confirmAction, nav, player, RELEASES_URL, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
+  import { layout, setFloating, setSidebar } from "../lib/layout.svelte";
   import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
   import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
   import Icon from "../components/Icon.svelte";
@@ -211,6 +212,24 @@
         }}
       />
     </label>
+  </section>
+
+  <section>
+    <h2>{t("layout.title")}</h2>
+    <label class="setting">
+      <span>{t("layout.floating")}</span>
+      <input type="checkbox" class="toggle" checked={layout.floating} onchange={(e) => setFloating((e.target as HTMLInputElement).checked)} />
+    </label>
+    <p class="hint">{t("layout.floatingText")}</p>
+    <div class="setting">
+      <span id="sb-label">{t("layout.sidebar")}</span>
+      <div class="segmented" role="group" aria-labelledby="sb-label">
+        {#each ["full", "icons", "auto"] as const as m}
+          <button aria-pressed={layout.sidebar === m} onclick={() => setSidebar(m)}>{t(`layout.${m}`)}</button>
+        {/each}
+      </div>
+    </div>
+    <p class="hint">{t("layout.sidebarText")}</p>
   </section>
 
   <section>

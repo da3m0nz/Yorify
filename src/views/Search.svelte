@@ -2,6 +2,8 @@
   import { api, type Album, type Artist, type Track } from "../lib/api";
   import { name, t } from "../lib/i18n.svelte";
   import { nav } from "../lib/state.svelte";
+  import { compact } from "../lib/layout.svelte";
+  import Icon from "../components/Icon.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import Cover from "../components/Cover.svelte";
   import TrackList from "../components/TrackList.svelte";
@@ -24,6 +26,23 @@
 </script>
 
 <div class="page">
+  {#if compact()}
+    <!-- The sidebar has no search box when it shows icons only. -->
+    <label class="search">
+      <Icon name="search" size={16} />
+      <!-- svelte-ignore a11y_autofocus -->
+      <input
+        id="page-search"
+        value={q}
+        autofocus
+        oninput={(e) => nav.replace({ name: "search", q: (e.target as HTMLInputElement).value })}
+        placeholder={t("nav.search")}
+        aria-label={t("nav.search")}
+        spellcheck="false"
+        dir="auto"
+      />
+    </label>
+  {/if}
   <div class="page-head">
     <div>
       <h1 dir="auto">“{q}”</h1>
@@ -60,6 +79,30 @@
 </div>
 
 <style>
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 48px 32px 0;
+    max-width: 480px;
+    height: 40px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-active);
+    color: var(--text-2);
+  }
+  .search:focus-within {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+  .search input {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: none;
+    outline: none;
+    color: var(--text);
+    font: inherit;
+  }
   .artists {
     display: flex;
     flex-wrap: wrap;

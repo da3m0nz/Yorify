@@ -16,6 +16,15 @@
 
   const load = () => api.playlistTracks(id).then((t) => (tracks = t));
 
+  // The page takes the colour of the first album with artwork.
+  const tint = localStorage.getItem("tintNow") !== "0";
+  let color = $state<string | null>(null);
+  $effect(() => {
+    const first = mosaic[0]?.album_id;
+    if (!tint || first == null) return void (color = null);
+    api.album(first).then((d) => (color = d?.album.color ?? null));
+  });
+
   // Tabs: the playlists opened lately, as in AIMP, to switch between them quickly.
   let tabs = $state<number[]>(JSON.parse(localStorage.getItem("playlistTabs") || "[]"));
   $effect(() => {
@@ -88,7 +97,7 @@
   }
 </script>
 
-<div class="page">
+<div class="page" class:tinted={!!color} style={color ? `--c:${color}` : undefined}>
   {#if tabs.length > 1}
     <div class="tabs" role="tablist" aria-label={t("nav.playlists")}>
       {#each tabs as x (x)}
@@ -206,6 +215,10 @@
     margin-bottom: 16px;
     background: var(--bg-hover);
     border-bottom: 1px solid var(--border);
+  }
+  .tinted .hero {
+    background: none;
+    border-bottom: 0;
   }
   .mosaic {
     display: grid;

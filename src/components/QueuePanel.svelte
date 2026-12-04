@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from "../lib/api";
-  import { time } from "../lib/format";
-  import { name, t } from "../lib/i18n.svelte";
+  import { longDuration, time } from "../lib/format";
+  import { i18n, name, t } from "../lib/i18n.svelte";
   import { drag, onDrop, player, startDrag } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -11,6 +11,13 @@
   const idx = $derived(player.s.index);
   // Keep the DOM small for huge queues ("play all 60,000 songs").
   const upcoming = $derived(player.queue.slice(idx + 1, idx + 201));
+
+  // Time left in the queue and the clock time it ends (speed included).
+  const restMs = $derived(player.queue.slice(idx + 1).reduce((n, tr) => n + tr.duration_ms, 0));
+  const leftMs = $derived((Math.max(0, (player.s.duration_ms || 0) - player.position) + restMs) / (player.s.speed || 1));
+  const endsAt = $derived(
+    new Date(Date.now() + leftMs).toLocaleTimeString(i18n.lang === "fa" ? "fa-IR" : undefined, { hour: "numeric", minute: "2-digit" }),
+  );
 
   // Drag songs within "Up next" to change the order.
   $effect(() =>
@@ -73,9 +80,24 @@
       <p class="more">{t("queue.empty")}</p>
     {/if}
   </div>
+  {#if player.queue[idx] && leftMs > 0}
+    <footer class="ends" role="status">
+      <Icon name="clock" size={14} />
+      <span>{t("queue.endsAt", { left: longDuration(leftMs), time: endsAt })}</span>
+    </footer>
+  {/if}
 </SidePanel>
 
 <style>
+  .ends {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 12px 24px;
+    border-top: 1px solid var(--border);
+    font-size: 12px;
+    color: var(--text-2);
+  }
   .clear {
     font-size: 13px;
     color: var(--text-2);

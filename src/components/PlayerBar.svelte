@@ -7,6 +7,7 @@
   import Icon from "./Icon.svelte";
   import Slider from "./Slider.svelte";
 
+  let { floating = false }: { floating?: boolean } = $props();
   const tr = $derived(player.track);
   const s = $derived(player.s);
   let lastVolume = 0.8;
@@ -27,7 +28,7 @@
   }
 </script>
 
-<footer class="material">
+<footer class="material" class:floating>
   <div class="now">
     {#if tr}
       <button class="art" onclick={() => (nav.current.name === "now" ? nav.back() : nav.go({ name: "now" }))} aria-label={t("now.open")}>
@@ -155,6 +156,26 @@
     height: var(--player-h);
     padding: 0 16px;
     border-top: 1px solid var(--border);
+  }
+  /* Floating: a rounded bar over the page, like a capsule. */
+  footer.floating {
+    position: absolute;
+    inset-inline: 24px;
+    bottom: 16px;
+    height: 72px;
+    padding-inline: 8px 16px;
+    gap: 16px;
+    grid-template-columns: minmax(140px, 1fr) minmax(220px, 1.3fr) auto;
+    border: 1px solid var(--border);
+    border-radius: 36px;
+    box-shadow: var(--shadow);
+  }
+  @container main (max-width: 760px) {
+    footer.floating .volume,
+    footer.floating .badge,
+    footer.floating .pill {
+      display: none;
+    }
   }
   .now {
     display: flex;

@@ -24,13 +24,14 @@
   });
 
   // Artists that differ from the album artist are shown per track (compilations).
+  const tint = localStorage.getItem("tintNow") !== "0";
   const mixed = $derived(new Set(tracks.map((tr) => tr.artist.toLowerCase())).size > 1);
   const hires = $derived(tracks.some((tr) => (tr.bit_depth ?? 0) > 16 || (tr.sample_rate ?? 0) > 48000));
 </script>
 
-<div class="page">
+<div class="page" class:tinted={tint && !!album?.color} style={album?.color ? `--c:${album.color}` : undefined}>
   {#if album}
-    <div class="hero fade-in" style="--c:{album.color ?? 'var(--text-3)'}">
+    <div class="hero fade-in" class:flat={!(tint && album.color)} style="--c:{album.color ?? 'var(--text-3)'}">
       <Cover id={album.id} has={album.has_cover} size="232px" radius="var(--radius)" shadow />
       <div class="info">
         <div class="kind">{t("kind.album")}</div>
@@ -87,7 +88,8 @@
     gap: 32px;
     padding: 64px 32px 32px;
     margin-bottom: 16px;
-    /* A flat tint of the album colour (no gradients). */
+  }
+  .hero.flat {
     background: color-mix(in srgb, var(--c) 22%, var(--bg));
     border-bottom: 1px solid var(--border);
   }

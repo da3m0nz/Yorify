@@ -17,6 +17,7 @@
   import ContextMenu from "./components/ContextMenu.svelte";
   import Dialog from "./components/Dialog.svelte";
   import PlayerBar from "./components/PlayerBar.svelte";
+  import { compact, layout } from "./lib/layout.svelte";
   import QueuePanel from "./components/QueuePanel.svelte";
   import LyricsPanel from "./components/LyricsPanel.svelte";
   import EqPanel from "./components/EqPanel.svelte";
@@ -100,7 +101,8 @@
   });
 
   // Rebuilt per route so each page starts scrolled to the top.
-  const routeKey = $derived(JSON.stringify(nav.current));
+  // Typing a search changes the route; keep the same page so the search box keeps focus.
+  const routeKey = $derived(nav.current.name === "search" ? "search" : JSON.stringify(nav.current));
 
   function onKey(e: KeyboardEvent) {
     if (mini) {
@@ -146,7 +148,7 @@
   <MiniPlayer />
 {:else}
 
-<div class="app">
+<div class="app" class:floating={layout.floating} class:compact={compact()}>
   <div class="body">
     <Sidebar bind:this={sidebar} />
     <main>
@@ -172,13 +174,14 @@
         {/if}
       {/key}
       <div class="drag-strip" data-tauri-drag-region></div>
+      {#if layout.floating}<PlayerBar floating />{/if}
     </main>
     {#if panel.open === "queue"}<QueuePanel />
     {:else if panel.open === "lyrics"}<LyricsPanel />
     {:else if panel.open === "eq"}<EqPanel />
     {/if}
   </div>
-  <PlayerBar />
+  {#if !layout.floating}<PlayerBar />{/if}
 </div>
 
 <ContextMenu />
@@ -228,6 +231,14 @@
     flex: 1;
     min-width: 0;
     height: 100%;
+    container: main / inline-size;
+  }
+  /* Room under the last rows, so the floating bar never hides them. */
+  .app.floating {
+    --player-h: 104px;
+  }
+  .app.floating main :global(.page) {
+    padding-bottom: 104px;
   }
   .drag-strip {
     position: absolute;
