@@ -17,6 +17,9 @@ use crate::db::Db;
 use crate::decoder::AudioFile;
 use crate::eq::{EqSource, Equalizer};
 use crate::output::Output;
+use crate::spectrum::{Analyzer, Tap};
+use crate::stereo::{Crossfeed, Stereo, StereoCtl};
+use crate::tempo::{Clock, Speed, Tempo};
 use parking_lot::Mutex;
 use rodio::source::SeekError;
 use rodio::{Sink, Source};
@@ -65,6 +68,14 @@ pub struct AudioSettings {
     pub rg_preamp: f32,
     /// Crossfade length in seconds; 0 turns it off.
     pub crossfade: f32,
+    /// Playback speed, 0.5 to 2 (the pitch stays the same).
+    pub speed: f32,
+    /// -1 (left) to 1 (right).
+    pub balance: f32,
+    pub mono: bool,
+    pub crossfeed: Crossfeed,
+    /// Continue long files (20 minutes or more) where they were left.
+    pub remember_long: bool,
 }
 
 impl Default for AudioSettings {
@@ -75,6 +86,11 @@ impl Default for AudioSettings {
             replaygain: RgMode::Off,
             rg_preamp: 0.0,
             crossfade: 0.0,
+            speed: 1.0,
+            balance: 0.0,
+            mono: false,
+            crossfeed: Crossfeed::Off,
+            remember_long: true,
         }
     }
 }
@@ -121,6 +137,10 @@ pub enum Cmd {
     },
     ClearUpcoming,
     SetAudio(AudioSettings),
+    /// Pauses after this many seconds (fading out over the last ten); `None` cancels.
+    Sleep(Option<u64>),
+    /// Pauses when the current song ends.
+    StopAfter(bool),
     /// Saves the resume state now (the app is closing).
     Save,
 }
@@ -143,6 +163,10 @@ pub struct PlayerState {
     pub gain_db: Option<f32>,
     /// Bumped whenever the queue contents change, so the UI knows to refetch it.
     pub queue_version: u64,
+    pub speed: f32,
+    /// Time left on the sleep timer.
+    pub sleep_ms: Option<u64>,
+    pub stop_after: bool,
     pub error: Option<String>,
 }
 
@@ -155,6 +179,8 @@ pub struct Shared {
 pub struct Player {
     tx: Sender<Cmd>,
     pub shared: Arc<Mutex<Shared>>,
+    /// What is playing, for the spectrum in Now Playing.
+    pub analyzer: Arc<Analyzer>,
 }
 
 impl Player {
@@ -171,10 +197,12 @@ impl Player {
         initial.state.volume = volume.clamp(0.0, 1.0);
         let shared = Arc::new(Mutex::new(initial));
         let sh = shared.clone();
+        let analyzer = Analyzer::new();
+        let an = analyzer.clone();
         std::thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
-                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume, audio);
+                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume, audio, an);
                 if let Some(r) = resume {
                     e.restore(r);
                 }
@@ -191,7 +219,11 @@ impl Player {
                 }
             })
             .expect("spawn audio thread");
-        Player { tx, shared }
+        Player {
+            tx,
+            shared,
+            analyzer,
+        }
     }
 
     pub fn send(&self, cmd: Cmd) {
@@ -210,6 +242,8 @@ impl Player {
 #[derive(Default)]
 pub struct FadeCtl {
     fade_out_ms: AtomicU64,
+    /// The song's position, in its own time (playback speed can differ from 1).
+    clock: Arc<Clock>,
 }
 
 /// Applies ReplayGain and equal-power fades, sample-accurately.
@@ -224,8 +258,16 @@ struct Shaped<S> {
     out_len: u64,
 }
 
-fn shaped<S: Source<Item = f32>>(inner: S, gain: f32, fade_in: u64) -> (Shaped<S>, Arc<FadeCtl>) {
-    let ctl = Arc::new(FadeCtl::default());
+fn shaped<S: Source<Item = f32>>(
+    inner: S,
+    gain: f32,
+    fade_in: u64,
+    clock: Arc<Clock>,
+) -> (Shaped<S>, Arc<FadeCtl>) {
+    let ctl = Arc::new(FadeCtl {
+        fade_out_ms: AtomicU64::new(0),
+        clock,
+    });
     (
         Shaped {
             inner,
@@ -334,7 +376,17 @@ struct Engine {
     last_pos: Duration,
     last_move: Instant,
     recoveries: u32,
+    speed: Arc<Speed>,
+    stereo: Arc<StereoCtl>,
+    analyzer: Arc<Analyzer>,
+    sleep_at: Option<Instant>,
+    stop_after: bool,
 }
+
+/// Files this long are continued where they were left (audiobooks, podcasts, DJ mixes).
+const LONG_FILE: Duration = Duration::from_secs(20 * 60);
+/// The sleep timer fades out over this long before pausing.
+const SLEEP_FADE: Duration = Duration::from_secs(10);
 
 fn open_decoder(src: &crate::db::TrackSource) -> Result<AudioFile, String> {
     // Never let a malformed file take down the audio thread.
@@ -343,7 +395,7 @@ fn open_decoder(src: &crate::db::TrackSource) -> Result<AudioFile, String> {
         .map_err(|e| format!("{}: {e}", src.file))
 }
 
-type Chain = Shaped<EqSource<AudioFile>>;
+type Chain = Tap<Shaped<Stereo<EqSource<Tempo<AudioFile>>>>>;
 
 impl Engine {
     fn new(
@@ -353,7 +405,12 @@ impl Engine {
         emit: Box<dyn Fn(&PlayerState) + Send>,
         volume: f32,
         audio: AudioSettings,
+        analyzer: Arc<Analyzer>,
     ) -> Self {
+        let speed = Arc::new(Speed::default());
+        speed.set(audio.speed);
+        let stereo = Arc::new(StereoCtl::default());
+        stereo.set(audio.balance, audio.mono, audio.crossfeed);
         Engine {
             db,
             eq,
@@ -382,6 +439,11 @@ impl Engine {
             last_pos: Duration::ZERO,
             last_move: Instant::now(),
             recoveries: 0,
+            speed,
+            stereo,
+            analyzer,
+            sleep_at: None,
+            stop_after: false,
         }
     }
 
@@ -390,9 +452,20 @@ impl Engine {
         self.volume * self.volume
     }
 
+    /// Sets the output volume, scaled by `factor` (the sleep timer's fade).
+    fn apply_volume(&self, factor: f32) {
+        let g = self.gain() * factor;
+        if let Some(c) = &self.cur {
+            c.sink.set_volume(g);
+        }
+        for s in &self.fading {
+            s.set_volume(g);
+        }
+    }
+
     fn position(&self) -> Duration {
         match &self.cur {
-            Some(c) if !c.sink.empty() => c.sink.get_pos(),
+            Some(c) if !c.sink.empty() => c.ctl.clock.position(),
             _ => self.pending_pos.unwrap_or_default(),
         }
     }
@@ -413,6 +486,11 @@ impl Engine {
             exclusive: self.out.as_ref().map(|o| o.exclusive).unwrap_or(false),
             gain_db: self.gain_db,
             queue_version: self.queue_version,
+            speed: self.speed.get(),
+            sleep_ms: self
+                .sleep_at
+                .map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
+            stop_after: self.stop_after,
             error: self.error.clone(),
         }
     }
@@ -462,6 +540,17 @@ impl Engine {
         };
         if let Ok(json) = serde_json::to_string(&r) {
             let _ = self.db.set_setting("resume", &json);
+        }
+        // Remember the place in a long file; forget it near the start or the end.
+        if self.audio.remember_long && self.duration >= LONG_FILE {
+            if let Some(&id) = self.queue.get(self.index) {
+                let pos = self.position();
+                let keep =
+                    pos > Duration::from_secs(30) && pos + Duration::from_secs(60) < self.duration;
+                let _ = self
+                    .db
+                    .set_bookmark(id, keep.then_some(pos.as_millis() as i64));
+            }
         }
         self.last_save = Instant::now();
     }
@@ -540,14 +629,17 @@ impl Engine {
             .ok_or("Track not found")?;
         let dec = open_decoder(&src)?;
         let rate = dec.sample_rate();
+        let clock = Arc::new(Clock::default());
+        let dec = Tempo::new(dec, self.speed.clone(), clock.clone());
         let eqd = if new_chain {
             self.eq.wrap_new_chain(dec)
         } else {
             self.eq.wrap(dec)
         };
+        let st = Stereo::new(eqd, self.stereo.clone());
         let (gain, gain_db) = self.replaygain(index);
-        let (s, ctl) = shaped(eqd, gain, (fade_in_secs * rate as f32) as u64);
-        Ok((s, ctl, gain_db))
+        let (s, ctl) = shaped(st, gain, (fade_in_secs * rate as f32) as u64, clock);
+        Ok((Tap::new(s, self.analyzer.clone()), ctl, gain_db))
     }
 
     fn ensure_output(&mut self, rate: u32) -> Result<(), String> {
@@ -576,6 +668,20 @@ impl Engine {
 
     /// Starts playing `queue[index]`, from `at` or the beginning.
     fn start_at(&mut self, index: usize, at: Option<Duration>) {
+        // A long file continues where it was left.
+        let at = at.or_else(|| {
+            let id = *self.queue.get(index)?;
+            self.audio
+                .remember_long
+                .then(|| {
+                    self.db
+                        .bookmark(id, LONG_FILE.as_millis() as i64)
+                        .ok()
+                        .flatten()
+                })
+                .flatten()
+                .map(|ms| Duration::from_millis(ms as u64))
+        });
         // Skip unreadable files, but never loop forever.
         let mut i = index;
         for _ in 0..self.queue.len().min(50) {
@@ -882,6 +988,8 @@ impl Engine {
             }
             Cmd::SetAudio(a) => {
                 let reopen = a.device != self.audio.device || a.exclusive != self.audio.exclusive;
+                self.speed.set(a.speed);
+                self.stereo.set(a.balance, a.mono, a.crossfeed);
                 self.audio = a;
                 if reopen {
                     self.reopen_here();
@@ -889,6 +997,22 @@ impl Engine {
                 self.publish();
             }
             Cmd::Save => self.save(),
+            Cmd::Sleep(secs) => {
+                self.sleep_at = secs.map(|s| Instant::now() + Duration::from_secs(s));
+                if secs.is_none() {
+                    self.apply_volume(1.0);
+                }
+                self.publish();
+            }
+            Cmd::StopAfter(on) => {
+                self.stop_after = on;
+                // The next song may already be queued up for a gapless start: take it back.
+                if on && self.preloaded.is_some() && self.playing {
+                    let pos = self.position();
+                    self.start_at(self.index, Some(pos));
+                }
+                self.publish();
+            }
         }
     }
 
@@ -935,6 +1059,24 @@ impl Engine {
         // Drop songs that finished fading out.
         self.fading.retain(|s| !s.empty());
 
+        // Sleep timer: fade out over the last seconds, then pause.
+        if let Some(at) = self.sleep_at {
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                self.sleep_at = None;
+                if self.playing {
+                    self.set_playing(false);
+                }
+                self.apply_volume(1.0);
+                self.save();
+                self.publish();
+                return;
+            }
+            if left < SLEEP_FADE && self.playing {
+                self.apply_volume(left.as_secs_f32() / SLEEP_FADE.as_secs_f32());
+            }
+        }
+
         if self.cur.is_none() || !self.playing {
             return;
         }
@@ -967,7 +1109,11 @@ impl Engine {
         let pos = self.position();
 
         // Near the end: crossfade to an unrelated song, or preload for gapless.
-        if self.preloaded.is_none() && self.sink_len() > 0 && self.duration > Duration::ZERO {
+        if self.preloaded.is_none()
+            && !self.stop_after
+            && self.sink_len() > 0
+            && self.duration > Duration::ZERO
+        {
             if let Some(next) = self.next_index(false) {
                 let cf = self
                     .audio
@@ -987,6 +1133,21 @@ impl Engine {
 
         // Track ended without a preloaded successor.
         if self.preloaded.is_none() && self.sink_len() == 0 {
+            if self.stop_after {
+                // Stop after this song: wait, paused, at the start of the next one.
+                self.count_play_if_due();
+                self.stop_after = false;
+                self.drop_sinks();
+                self.playing = false;
+                if let Some(next) = self.next_index(false) {
+                    self.index = next;
+                    self.duration = self.db_duration(self.queue[next]);
+                }
+                self.pending_pos = Some(Duration::ZERO);
+                self.save();
+                self.publish();
+                return;
+            }
             match self.next_index(false) {
                 Some(i) => self.start(i),
                 None => {

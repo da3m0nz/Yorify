@@ -1,8 +1,8 @@
 <script lang="ts">
   import { api } from "../lib/api";
   import { isHiRes, quality, time } from "../lib/format";
-  import { name, t } from "../lib/i18n.svelte";
-  import { nav, panel, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
+  import { name, num, t } from "../lib/i18n.svelte";
+  import { nav, openMenu, panel, playbackMenu, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import Slider from "./Slider.svelte";
@@ -101,11 +101,28 @@
           .join(" · ")}>{quality(tr)}{s.exclusive ? " · EX" : ""}</span
       >
     {/if}
+    {#if s.speed !== 1}
+      <button class="pill" onclick={(e) => openMenu(e, playbackMenu())} aria-label={t("speed.label")}>{num(s.speed)}×</button>
+    {/if}
+    {#if s.sleep_ms || s.stop_after}
+      <button
+        class="pill"
+        onclick={(e) => openMenu(e, playbackMenu())}
+        aria-label={s.stop_after ? t("sleep.endOfSong") : t("sleep.left", { n: Math.ceil((s.sleep_ms ?? 0) / 60000) })}
+        title={s.stop_after ? t("sleep.endOfSong") : t("sleep.left", { n: Math.ceil((s.sleep_ms ?? 0) / 60000) })}
+      >
+        <Icon name="moon" size={14} />
+        {#if !s.stop_after}<span class="tabular">{num(Math.ceil((s.sleep_ms ?? 0) / 60000))}</span>{/if}
+      </button>
+    {/if}
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>
       <Icon name="lyrics" size={18} />
     </button>
     <button class="icon-btn" class:on={panel.open === "eq"} aria-label={t("player.equalizer")} aria-pressed={panel.open === "eq"} onclick={() => togglePanel("eq")}>
       <Icon name="sliders" size={18} />
+    </button>
+    <button class="icon-btn" aria-label={t("player.more")} title={t("player.more")} onclick={(e) => openMenu(e, playbackMenu())}>
+      <Icon name="more" size={18} />
     </button>
     <button class="icon-btn" aria-label={t("player.mini")} title={t("player.mini")} onclick={() => api.toggleMini()}>
       <Icon name="mini" size={18} />
@@ -228,6 +245,18 @@
   }
   .badge {
     margin-inline-end: 4px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 12px;
+    background: var(--bg-active);
+    color: var(--accent-text);
+    font-size: 12px;
+    font-weight: 600;
   }
   .volume {
     display: flex;

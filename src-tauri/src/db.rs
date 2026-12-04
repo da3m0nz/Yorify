@@ -662,6 +662,29 @@ impl Db {
             .optional()
     }
 
+    /// Where to continue a long file (at least `min_ms` long), if it was left part-way.
+    pub fn bookmark(&self, id: i64, min_ms: i64) -> rusqlite::Result<Option<i64>> {
+        self.conn
+            .lock()
+            .query_row(
+                "SELECT bookmark_ms FROM tracks WHERE id = ? AND duration_ms >= ?",
+                params![id, min_ms],
+                |r| r.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+    }
+
+    pub fn set_bookmark(&self, id: i64, ms: Option<i64>) -> rusqlite::Result<()> {
+        self.conn
+            .lock()
+            .execute(
+                "UPDATE tracks SET bookmark_ms = ? WHERE id = ?",
+                params![ms, id],
+            )
+            .map(|_| ())
+    }
+
     /// What to decode for a song: its file, and the range for a CUE track.
     pub fn track_source(&self, id: i64) -> rusqlite::Result<Option<TrackSource>> {
         self.conn

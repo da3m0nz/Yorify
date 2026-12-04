@@ -1,6 +1,7 @@
 //! Audio engine tests against a real output device, recording what comes out.
 //! Needs PulseAudio with a null sink named `virt` (as default) and `parec`:
-//!   YORIFY_ENGINE_LIB=/path cargo test --test engine -- --ignored --nocapture --test-threads 1
+//!   YORIFY_ENGINE_LIB=/path cargo test --release --test engine -- --ignored --nocapture --test-threads 1
+//! (Optimized, as the app runs: a debug build can't keep up with real time.)
 //! The library folder holds A/Alpha/01.flac (440 Hz, 5 s), B/Beta/01.flac (1 kHz, 5 s,
 //! ReplayGain -6.02 dB) and G/Gap/01-02.flac (one 440 Hz tone split in two).
 
@@ -59,6 +60,7 @@ fn spawn(
 }
 
 fn record(path: &str) -> Child {
+    let _ = std::fs::remove_file(path);
     Command::new("parec")
         .args([
             "-d",
@@ -420,16 +422,184 @@ fn position_advances_while_playing() {
         start: 0,
         shuffle: false,
     });
-    std::thread::sleep(Duration::from_millis(3000));
-    let pos: Vec<u64> = states
-        .lock()
-        .unwrap()
-        .iter()
-        .map(|s| s.position_ms)
-        .collect();
-    let last = *pos.last().unwrap();
+    // An idle sound server can take a moment to start: measure once it plays.
+    assert!(wait_until(&states, 5, |s| s.position_ms > 200));
+    let p0 = states.lock().unwrap().last().unwrap().position_ms;
+    std::thread::sleep(Duration::from_millis(2000));
+    let p1 = states.lock().unwrap().last().unwrap().position_ms;
     assert!(
-        (2000..=3500).contains(&last),
-        "position after 3 s: {last} ms ({pos:?})"
+        (1700..=2300).contains(&(p1 - p0)),
+        "moved {} ms in 2 s",
+        p1 - p0
     );
+}
+
+fn crossings_hz(s: &[f64]) -> f64 {
+    let n = s
+        .windows(2)
+        .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
+        .count();
+    n as f64 / 2.0 / (s.len() as f64 / RATE)
+}
+
+#[test]
+#[ignore]
+fn speed_keeps_pitch_and_moves_faster() {
+    let (db, names, _tmp) = setup();
+    let audio = AudioSettings {
+        speed: 2.0,
+        ..Default::default()
+    };
+    let (p, states) = spawn(&db, audio, None);
+    let wav = "/tmp/claude-0/speed.wav";
+    let rec = record(wav);
+    std::thread::sleep(Duration::from_millis(300));
+    p.send(Cmd::PlayQueue {
+        ids: vec![id(&names, "A440")],
+        start: 0,
+        shuffle: false,
+    });
+    assert!(wait_until(&states, 5, |s| s.playing && s.position_ms > 200));
+    let p0 = states.lock().unwrap().last().unwrap().position_ms;
+    let t0 = Instant::now();
+    std::thread::sleep(Duration::from_millis(1200));
+    let pos = states.lock().unwrap().last().unwrap().position_ms - p0;
+    let wall = t0.elapsed().as_millis() as u64;
+    println!("in {wall} ms at 2×: moved {pos} ms");
+    assert!(pos > wall * 12 / 10, "position runs faster than real time");
+    // The 5 s song is over in about 2.5 s.
+    assert!(wait_until(&states, 3, |s| !s.playing), "finished early");
+    stop_recording(rec);
+    let s = read_wav(wav);
+    let start = s.iter().position(|v| v.abs() > 0.01).unwrap();
+    let end = s.iter().rposition(|v| v.abs() > 0.01).unwrap();
+    let secs = (end - start) as f64 / RATE;
+    println!("a 5 s song sounded for {secs:.2} s");
+    assert!((2.3..2.8).contains(&secs), "about 2.5 s at 2×");
+    let hz = crossings_hz(&s[start + 2000..start + 20000]);
+    println!("pitch at 2×: {hz:.1} Hz");
+    assert!((hz - 440.0).abs() < 10.0, "pitch stays 440 Hz");
+}
+
+#[test]
+#[ignore]
+fn stop_after_current_waits_at_the_next_song() {
+    let (db, names, _tmp) = setup();
+    let (p, states) = spawn(&db, AudioSettings::default(), None);
+    p.send(Cmd::PlayQueue {
+        ids: vec![id(&names, "A440"), id(&names, "B1000")],
+        start: 0,
+        shuffle: false,
+    });
+    assert!(wait_until(&states, 5, |s| s.playing));
+    p.send(Cmd::StopAfter(true));
+    assert!(wait_until(&states, 2, |s| s.stop_after));
+    assert!(
+        wait_until(&states, 8, |s| !s.playing),
+        "paused after the song"
+    );
+    let s = states.lock().unwrap().last().unwrap().clone();
+    assert_eq!(s.index, 1, "waits at the next song");
+    assert_eq!(s.position_ms, 0);
+    assert!(!s.stop_after, "only once");
+    // Play continues with the next song.
+    p.send(Cmd::Toggle);
+    assert!(wait_until(&states, 3, |s| s.playing
+        && s.index == 1
+        && s.position_ms > 200));
+}
+
+#[test]
+#[ignore]
+fn sleep_timer_fades_and_pauses() {
+    let (db, names, _tmp) = setup();
+    let (p, states) = spawn(&db, AudioSettings::default(), None);
+    let wav = "/tmp/claude-0/sleep.wav";
+    let rec = record(wav);
+    std::thread::sleep(Duration::from_millis(300));
+    p.send(Cmd::PlayQueue {
+        ids: vec![id(&names, "A440"), id(&names, "B1000")],
+        start: 0,
+        shuffle: false,
+    });
+    assert!(wait_until(&states, 5, |s| s.playing));
+    p.send(Cmd::Sleep(Some(4)));
+    assert!(wait_until(&states, 2, |s| s.sleep_ms.is_some()));
+    assert!(
+        wait_until(&states, 5, |s| !s.playing),
+        "paused by the timer"
+    );
+    assert!(states.lock().unwrap().last().unwrap().sleep_ms.is_none());
+    stop_recording(rec);
+    // Already fading: the last second before the pause is quieter than the first.
+    let s = read_wav(wav);
+    // A timer shorter than the fade starts quiet and keeps getting quieter.
+    let start = s.iter().position(|v| v.abs() > 0.001).unwrap();
+    let end = s.iter().rposition(|v| v.abs() > 0.001).unwrap();
+    let w = RATE as usize / 4;
+    assert!(end > start + 2 * w, "sound until the pause");
+    let rms =
+        |a: usize, b: usize| (s[a..b].iter().map(|v| v * v).sum::<f64>() / (b - a) as f64).sqrt();
+    let first = rms(start, start + w);
+    let last = rms(end - w, end);
+    println!("level at start {first:.3}, before the pause {last:.3}");
+    assert!(last < first * 0.9);
+}
+
+#[test]
+#[ignore]
+fn long_files_continue_where_they_were_left() {
+    // A 21-minute file of near silence.
+    let dir = std::env::temp_dir().join(format!("yorify-long-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("Book")).unwrap();
+    let file = dir.join("Book/chapter.flac");
+    let ok = std::process::Command::new("ffmpeg")
+        .args([
+            "-v",
+            "error",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=200:duration=1260:sample_rate=8000",
+            "-af",
+            "volume=0.01",
+        ])
+        .arg(&file)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok, "ffmpeg");
+    let db = Arc::new(Db::open(&dir.join("t.db")).unwrap());
+    scanner::scan(
+        &db,
+        &[dir.to_string_lossy().to_string()],
+        &dir.join("covers"),
+        &|_| {},
+    )
+    .unwrap();
+    let ids = db.track_ids("title", &Default::default()).unwrap();
+    let (p, states) = spawn(&db, AudioSettings::default(), None);
+    p.send(Cmd::PlayQueue {
+        ids: ids.clone(),
+        start: 0,
+        shuffle: false,
+    });
+    assert!(wait_until(&states, 5, |s| s.playing));
+    p.send(Cmd::Seek(600_000));
+    assert!(wait_until(&states, 5, |s| s.position_ms >= 600_000));
+    p.send(Cmd::Save);
+    std::thread::sleep(Duration::from_millis(300));
+    let saved = db.bookmark(ids[0], 20 * 60 * 1000).unwrap().unwrap();
+    assert!((600_000..602_000).contains(&saved), "bookmark {saved}");
+    // Playing the file again starts there.
+    p.send(Cmd::PlayQueue {
+        ids: ids.clone(),
+        start: 0,
+        shuffle: false,
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let pos = states.lock().unwrap().last().unwrap().position_ms;
+    assert!((600_000..603_000).contains(&pos), "continued at {pos}");
+    let _ = std::fs::remove_dir_all(&dir);
 }

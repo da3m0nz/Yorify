@@ -22,6 +22,7 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 lofty = "0.22"
 walkdir = "2"
 rayon = "1"
+rustfft = "6"
 rodio = { version = "0.20", default-features = false }
 symphonia = { version = "0.6", features = ["all"] }
 symphonia-codec-wavpack = "0.1.1"
@@ -57,6 +58,11 @@ strip = true
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# The audio chain (speed, EQ, stereo) runs per sample: even development builds
+# need some optimization to keep up with real time.
+[profile.dev]
+opt-level = 1
 
 # WASAPI exclusive mode (bit-perfect output) on Windows.
 [target.'cfg(target_os = "windows")'.dependencies]

@@ -6706,6 +6706,7 @@ dependencies = [
  "reqwest",
  "rodio",
  "rusqlite",
+ "rustfft",
  "rustls",
  "serde",
  "serde_json",

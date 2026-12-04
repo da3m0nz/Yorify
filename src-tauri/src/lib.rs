@@ -13,7 +13,10 @@ pub mod organize;
 pub mod output;
 pub mod player;
 pub mod scanner;
+pub mod spectrum;
+pub mod stereo;
 pub mod tags;
+pub mod tempo;
 mod tray;
 mod watcher;
 
@@ -121,6 +124,11 @@ pub fn run() {
                     scrobbler.on_state(state);
                 },
             );
+            // The spectrum in Now Playing.
+            let spectrum_handle = app.handle().clone();
+            player.analyzer.clone().run(move |bands| {
+                let _ = spectrum_handle.emit("spectrum", bands);
+            });
             let _ = session.set(media::MediaSession::start(
                 app.handle(),
                 db.clone(),
@@ -236,6 +244,9 @@ pub fn run() {
             commands::platform,
             commands::move_in_playlist,
             commands::get_formats,
+            commands::set_sleep,
+            commands::set_spectrum,
+            commands::set_stop_after,
             commands::set_rating,
             commands::find_duplicates,
             commands::find_missing,

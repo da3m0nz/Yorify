@@ -275,6 +275,63 @@
         </div>
       </div>
     </section>
+    <section>
+      <h2>{t("settings.sound")}</h2>
+      <div class="setting">
+        <span>{t("settings.speed")}</span>
+        <div class="slider-row" dir="ltr">
+          <Slider
+            label={t("settings.speed")}
+            value={audio.speed - 0.5}
+            max={1.5}
+            step={0.05}
+            valueText="{audio.speed.toFixed(2)}×"
+            oninput={(v) => (audio!.speed = Math.round((v + 0.5) * 20) / 20)}
+            onchange={saveAudio}
+          />
+          <span class="val tabular">{digits(audio.speed.toFixed(2))}×</span>
+        </div>
+      </div>
+      <p class="hint">{t("settings.speedText")}</p>
+      <div class="setting">
+        <span>{t("settings.balance")}</span>
+        <div class="slider-row" dir="ltr">
+          <span class="lr">{t("settings.left")}</span>
+          <Slider
+            label={t("settings.balance")}
+            value={audio.balance + 1}
+            max={2}
+            step={0.05}
+            valueText={audio.balance === 0 ? "0" : `${audio.balance < 0 ? t("settings.left") : t("settings.right")} ${Math.round(Math.abs(audio.balance) * 100)}%`}
+            oninput={(v) => {
+              const b = Math.round((v - 1) * 20) / 20;
+              audio!.balance = Math.abs(b) < 0.05 ? 0 : b;
+            }}
+            onchange={saveAudio}
+          />
+          <span class="lr">{t("settings.right")}</span>
+        </div>
+      </div>
+      <label class="setting">
+        <span>{t("settings.mono")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.mono} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.monoText")}</p>
+      <div class="setting">
+        <span id="cf-label">{t("settings.crossfeed")}</span>
+        <div class="segmented" role="group" aria-labelledby="cf-label">
+          {#each ["off", "light", "strong"] as const as c}
+            <button aria-pressed={audio.crossfeed === c} onclick={() => { audio!.crossfeed = c; saveAudio(); }}>{t(`crossfeed.${c}`)}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="hint">{t("settings.crossfeedText")}</p>
+      <label class="setting">
+        <span>{t("settings.rememberLong")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.remember_long} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.rememberLongText")}</p>
+    </section>
   {/if}
 
   {#if app}
@@ -446,6 +503,10 @@
     font-size: 13px;
     color: var(--text-2);
     text-align: end;
+  }
+  .lr {
+    font-size: 12px;
+    color: var(--text-3);
   }
   .error-text {
     color: var(--danger);

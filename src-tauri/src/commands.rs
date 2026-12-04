@@ -305,6 +305,23 @@ pub fn toggle(s: State<AppState>) {
     s.player.send(Cmd::Toggle);
 }
 
+/// Turns the spectrum on while Now Playing shows it.
+#[tauri::command]
+pub fn set_spectrum(s: State<AppState>, on: bool) {
+    s.player.analyzer.set_on(on);
+}
+
+/// Sleep timer in seconds; `None` turns it off.
+#[tauri::command]
+pub fn set_sleep(s: State<AppState>, secs: Option<u64>) {
+    s.player.send(Cmd::Sleep(secs));
+}
+
+#[tauri::command]
+pub fn set_stop_after(s: State<AppState>, on: bool) {
+    s.player.send(Cmd::StopAfter(on));
+}
+
 #[tauri::command]
 pub fn next(s: State<AppState>) {
     s.player.send(Cmd::Next);
@@ -427,6 +444,16 @@ pub fn set_audio(s: State<AppState>, settings: crate::player::AudioSettings) -> 
     let mut a = settings;
     a.rg_preamp = a.rg_preamp.clamp(-12.0, 12.0);
     a.crossfade = a.crossfade.clamp(0.0, 12.0);
+    a.speed = if a.speed.is_finite() {
+        a.speed.clamp(0.5, 2.0)
+    } else {
+        1.0
+    };
+    a.balance = if a.balance.is_finite() {
+        a.balance.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
     *s.audio.lock() = a.clone();
     s.db.set_setting("audio", &serde_json::to_string(&a).map_err(e)?)
         .map_err(e)?;

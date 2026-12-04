@@ -4,11 +4,17 @@
   import { name, t } from "../lib/i18n.svelte";
   import { nav, player, setRating } from "../lib/state.svelte";
   import Stars from "../components/Stars.svelte";
+  import Spectrum from "../components/Spectrum.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
   import LyricsView from "../components/LyricsView.svelte";
 
   const tr = $derived(player.track);
+  let showSpectrum = $state(localStorage.getItem("spectrum") !== "0");
+  function toggleSpectrum() {
+    showSpectrum = !showSpectrum;
+    localStorage.setItem("spectrum", showSpectrum ? "1" : "0");
+  }
 </script>
 
 <div class="now">
@@ -36,7 +42,18 @@
           {#if tr.codec}
             <span class="badge" class:hires={isHiRes(tr)}>{quality(tr)}</span>
           {/if}
+          <button
+            class="icon-btn sm"
+            class:on={showSpectrum}
+            aria-pressed={showSpectrum}
+            aria-label={t("now.spectrum")}
+            title={t("now.spectrum")}
+            onclick={toggleSpectrum}><Icon name="gauge" size={16} /></button
+          >
         </div>
+        {#if showSpectrum && player.s.playing}
+          <div class="spectrum"><Spectrum /></div>
+        {/if}
       </div>
       <div class="right">
         <LyricsView big />
@@ -48,6 +65,17 @@
 </div>
 
 <style>
+  .spectrum {
+    width: min(42vh, 420px);
+    margin-top: 16px;
+  }
+  .icon-btn.sm {
+    width: 28px;
+    height: 28px;
+  }
+  .icon-btn.on {
+    color: var(--accent-text);
+  }
   .facts {
     display: flex;
     align-items: center;

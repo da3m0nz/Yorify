@@ -75,6 +75,9 @@ export interface PlayerState {
   gain_db: number | null;
   queue_version: number;
   error: string | null;
+  speed: number;
+  sleep_ms: number | null;
+  stop_after: boolean;
 }
 
 export interface ScanProgress {
@@ -108,6 +111,11 @@ export interface AudioSettings {
   replaygain: RgMode;
   rg_preamp: number;
   crossfade: number;
+  speed: number;
+  balance: number;
+  mono: boolean;
+  crossfeed: "off" | "light" | "strong";
+  remember_long: boolean;
 }
 export interface Devices {
   devices: string[];
@@ -240,6 +248,9 @@ export const api = {
 
   play: (ids: number[], start = 0, shuffle = false) => invoke<void>("play", { ids, start, shuffle }),
   toggle: () => invoke<void>("toggle"),
+  setSleep: (secs: number | null) => invoke<void>("set_sleep", { secs }),
+  setSpectrum: (on: boolean) => invoke<void>("set_spectrum", { on }),
+  setStopAfter: (on: boolean) => invoke<void>("set_stop_after", { on }),
   next: () => invoke<void>("next"),
   prev: () => invoke<void>("prev"),
   seek: (ms: number) => invoke<void>("seek", { ms: Math.max(0, Math.round(ms)) }),

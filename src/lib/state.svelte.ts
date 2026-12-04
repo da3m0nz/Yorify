@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { api, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
-import { t } from "./i18n.svelte";
+import { api, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
+import { num, t } from "./i18n.svelte";
 
 // ---------------- navigation ----------------
 
@@ -70,6 +70,9 @@ const emptyState: PlayerState = {
   exclusive: false,
   gain_db: null,
   queue_version: 0,
+  speed: 1,
+  sleep_ms: null,
+  stop_after: false,
   error: null,
 };
 
@@ -89,7 +92,7 @@ class Player {
     await listen<PlayerState>("player", (e) => this.apply(e.payload));
     const tick = () => {
       if (this.s.playing && !this.scrubbing) {
-        const p = this.base + (performance.now() - this.baseAt);
+        const p = this.base + (performance.now() - this.baseAt) * (this.s.speed || 1);
         this.position = Math.min(p, this.s.duration_ms || p);
       }
       requestAnimationFrame(tick);
@@ -219,8 +222,10 @@ export function openMenu(e: MouseEvent, items: MenuItem[]) {
   e.preventDefault();
   e.stopPropagation();
   menu.items = items;
-  menu.x = e.clientX;
-  menu.y = e.clientY;
+  // Opened from the keyboard: place it at the button instead of the corner.
+  const r = e.clientX === 0 && e.clientY === 0 ? (e.currentTarget as HTMLElement | null)?.getBoundingClientRect() : null;
+  menu.x = r ? r.left : e.clientX;
+  menu.y = r ? r.top : e.clientY;
   menu.open = true;
 }
 
@@ -288,6 +293,43 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   if (!one) items.push({ label: "", separator: true }, rating, editInfo, rename);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
+}
+
+/** Changes one audio setting (speed, balance…) and keeps the rest. */
+export async function patchAudio(patch: Partial<AudioSettings>) {
+  const a = await api.audio();
+  await api.setAudio({ ...a, ...patch });
+}
+
+export const SPEEDS = [0.5, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
+export const SLEEP_MINUTES = [15, 30, 45, 60, 90, 120];
+
+/** The playback menu: sleep timer, stop after this song, speed. */
+export function playbackMenu(): MenuItem[] {
+  const s = player.s;
+  return [
+    {
+      label: t("sleep.label"),
+      submenu: [
+        { label: t("sleep.off"), checked: !s.sleep_ms && !s.stop_after, action: () => (api.setSleep(null), api.setStopAfter(false)) },
+        { label: "", separator: true },
+        ...SLEEP_MINUTES.map((m) => ({
+          label: t("sleep.minutes", { n: m }),
+          action: () => api.setSleep(m * 60).then(() => toast(t("sleep.set", { n: m }))),
+        })),
+        { label: "", separator: true },
+        { label: t("sleep.endOfSong"), checked: s.stop_after, action: () => api.setStopAfter(!s.stop_after) },
+      ],
+    },
+    {
+      label: t("speed.label"),
+      submenu: SPEEDS.map((v) => ({
+        label: v === 1 ? t("speed.normal") : `${num(v)}×`,
+        checked: Math.abs(s.speed - v) < 0.001,
+        action: () => patchAudio({ speed: v }),
+      })),
+    },
+  ];
 }
 
 export async function setRating(tracks: Track[], rating: number) {
