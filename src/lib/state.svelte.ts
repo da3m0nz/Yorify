@@ -72,6 +72,7 @@ const emptyState: PlayerState = {
   gain_db: null,
   queue_version: 0,
   speed: 1,
+  dop: false,
   sleep_ms: null,
   stop_after: false,
   error: null,

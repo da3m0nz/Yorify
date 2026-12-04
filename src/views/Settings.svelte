@@ -233,6 +233,11 @@
           {#each devices.devices as d}<option value={d}>{d}</option>{/each}
         </select>
       </label>
+      <label class="setting">
+        <span>{t("settings.dop")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.dop} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.dopText")}</p>
       {#if devices.exclusive_supported}
         <label class="setting">
           <span>{t("settings.exclusive")}</span>

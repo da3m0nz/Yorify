@@ -106,7 +106,7 @@
           s.gain_db != null ? t("player.gain", { db: (s.gain_db > 0 ? "+" : "") + s.gain_db.toFixed(1) }) : "",
         ]
           .filter(Boolean)
-          .join(" · ")}>{quality(tr)}{s.exclusive ? " · EX" : ""}</span
+          .join(" · ")}>{quality(tr)}{s.dop ? " · DoP" : ""}{s.exclusive ? " · EX" : ""}</span
       >
     {/if}
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>

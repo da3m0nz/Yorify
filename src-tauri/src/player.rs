@@ -15,7 +15,7 @@
 
 use crate::db::Db;
 use crate::decoder::AudioFile;
-use crate::eq::{EqSource, Equalizer};
+use crate::eq::Equalizer;
 use crate::output::Output;
 use crate::spectrum::{Analyzer, Tap};
 use crate::stereo::{Crossfeed, Stereo, StereoCtl};
@@ -76,6 +76,8 @@ pub struct AudioSettings {
     pub crossfeed: Crossfeed,
     /// Continue long files (20 minutes or more) where they were left.
     pub remember_long: bool,
+    /// Send DSD to the DAC as DoP instead of converting it to PCM.
+    pub dop: bool,
 }
 
 impl Default for AudioSettings {
@@ -91,6 +93,7 @@ impl Default for AudioSettings {
             mono: false,
             crossfeed: Crossfeed::Off,
             remember_long: true,
+            dop: false,
         }
     }
 }
@@ -164,6 +167,8 @@ pub struct PlayerState {
     /// Bumped whenever the queue contents change, so the UI knows to refetch it.
     pub queue_version: u64,
     pub speed: f32,
+    /// The current song goes to the DAC as DoP.
+    pub dop: bool,
     /// Time left on the sleep timer.
     pub sleep_ms: Option<u64>,
     pub stop_after: bool,
@@ -381,6 +386,8 @@ struct Engine {
     analyzer: Arc<Analyzer>,
     sleep_at: Option<Instant>,
     stop_after: bool,
+    /// The current song plays as DoP: nothing may change its samples.
+    dop_now: bool,
 }
 
 /// Files this long are continued where they were left (audiobooks, podcasts, DJ mixes).
@@ -395,7 +402,8 @@ fn open_decoder(src: &crate::db::TrackSource) -> Result<AudioFile, String> {
         .map_err(|e| format!("{}: {e}", src.file))
 }
 
-type Chain = Tap<Shaped<Stereo<EqSource<Tempo<AudioFile>>>>>;
+/// What a sink plays: the normal chain, or the bit-exact DoP path.
+type Chain = Box<dyn Source<Item = f32> + Send>;
 
 impl Engine {
     fn new(
@@ -444,6 +452,7 @@ impl Engine {
             analyzer,
             sleep_at: None,
             stop_after: false,
+            dop_now: false,
         }
     }
 
@@ -454,7 +463,11 @@ impl Engine {
 
     /// Sets the output volume, scaled by `factor` (the sleep timer's fade).
     fn apply_volume(&self, factor: f32) {
-        let g = self.gain() * factor;
+        let g = if self.dop_now {
+            1.0
+        } else {
+            self.gain() * factor
+        };
         if let Some(c) = &self.cur {
             c.sink.set_volume(g);
         }
@@ -487,6 +500,7 @@ impl Engine {
             gain_db: self.gain_db,
             queue_version: self.queue_version,
             speed: self.speed.get(),
+            dop: self.dop_now,
             sleep_ms: self
                 .sleep_at
                 .map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
@@ -620,13 +634,25 @@ impl Engine {
         index: usize,
         new_chain: bool,
         fade_in_secs: f32,
-    ) -> Result<(Chain, Arc<FadeCtl>, Option<f32>), String> {
+    ) -> Result<(Chain, Arc<FadeCtl>, Option<f32>, bool), String> {
         let id = *self.queue.get(index).ok_or("no such track")?;
         let src = self
             .db
             .track_source(id)
             .map_err(|e| e.to_string())?
             .ok_or("Track not found")?;
+        if self.wants_dop(&src) {
+            // Bit-exact: the clock counts frames (speed fixed at 1), the gain is 1,
+            // and no EQ, stereo stage, fade or spectrum touches the samples.
+            let dec =
+                std::panic::catch_unwind(|| AudioFile::open_dop(std::path::Path::new(&src.file)))
+                    .unwrap_or_else(|_| Err("decoder crashed".into()))
+                    .map_err(|e| format!("{}: {e}", src.file))?;
+            let clock = Arc::new(Clock::default());
+            let dec = Tempo::new(dec, Arc::new(Speed::default()), clock.clone());
+            let (s, ctl) = shaped(dec, 1.0, 0, clock);
+            return Ok((Box::new(s), ctl, None, true));
+        }
         let dec = open_decoder(&src)?;
         let rate = dec.sample_rate();
         let clock = Arc::new(Clock::default());
@@ -639,7 +665,45 @@ impl Engine {
         let st = Stereo::new(eqd, self.stereo.clone());
         let (gain, gain_db) = self.replaygain(index);
         let (s, ctl) = shaped(st, gain, (fade_in_secs * rate as f32) as u64, clock);
-        Ok((Tap::new(s, self.analyzer.clone()), ctl, gain_db))
+        Ok((
+            Box::new(Tap::new(s, self.analyzer.clone())),
+            ctl,
+            gain_db,
+            false,
+        ))
+    }
+
+    fn playing_dsd(&self) -> bool {
+        self.queue
+            .get(self.index)
+            .and_then(|id| self.db.track_source(*id).ok().flatten())
+            .map(|src| crate::decoder::is_dsd(std::path::Path::new(&src.file)))
+            .unwrap_or(false)
+    }
+
+    fn wants_dop(&self, src: &crate::db::TrackSource) -> bool {
+        self.audio.dop
+            && src.range.is_none()
+            && crate::decoder::is_dsd(std::path::Path::new(&src.file))
+    }
+
+    fn is_dop(&self, index: usize) -> bool {
+        self.audio.dop
+            && self
+                .queue
+                .get(index)
+                .and_then(|id| self.db.track_source(*id).ok().flatten())
+                .map(|src| self.wants_dop(&src))
+                .unwrap_or(false)
+    }
+
+    /// The sink volume: the volume slider, except for DoP, which must reach the DAC unchanged.
+    fn sink_gain(&self) -> f32 {
+        if self.dop_now {
+            1.0
+        } else {
+            self.gain()
+        }
     }
 
     fn ensure_output(&mut self, rate: u32) -> Result<(), String> {
@@ -714,14 +778,15 @@ impl Engine {
     }
 
     fn load(&mut self, index: usize, at: Option<Duration>) -> Result<(), String> {
-        let (src, ctl, gain_db) = self.make_source(index, true, 0.0)?;
+        let (src, ctl, gain_db, dop) = self.make_source(index, true, 0.0)?;
+        self.dop_now = dop;
         self.duration = src
             .total_duration()
             .unwrap_or_else(|| self.db_duration(self.queue[index]));
         self.ensure_output(src.sample_rate())?;
         self.drop_sinks();
         let sink = self.out.as_ref().ok_or("no output")?.new_sink()?;
-        sink.set_volume(self.gain());
+        sink.set_volume(self.sink_gain());
         sink.append(src);
         if let Some(at) = at.filter(|t| !t.is_zero()) {
             // Seek through the sink so its position reports the new place.
@@ -896,7 +961,7 @@ impl Engine {
             }
             Cmd::Volume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
-                let g = self.gain();
+                let g = self.sink_gain();
                 if let Some(c) = &self.cur {
                     c.sink.set_volume(g);
                 }
@@ -987,7 +1052,9 @@ impl Engine {
                 self.publish();
             }
             Cmd::SetAudio(a) => {
-                let reopen = a.device != self.audio.device || a.exclusive != self.audio.exclusive;
+                let reopen = a.device != self.audio.device
+                    || a.exclusive != self.audio.exclusive
+                    || (a.dop != self.audio.dop && self.playing_dsd());
                 self.speed.set(a.speed);
                 self.stereo.set(a.balance, a.mono, a.crossfeed);
                 self.audio = a;
@@ -1120,7 +1187,8 @@ impl Engine {
                     .crossfade
                     .clamp(0.0, 12.0)
                     .min(self.duration.as_secs_f32() / 3.0);
-                if cf > 0.5 && !self.continues_album(next) {
+                // DoP can't be faded: those songs change over without crossfade.
+                if cf > 0.5 && !self.continues_album(next) && !self.dop_now && !self.is_dop(next) {
                     if pos + Duration::from_secs_f32(cf) >= self.duration {
                         self.crossfade_to(next, cf);
                         return;
@@ -1183,9 +1251,13 @@ impl Engine {
     }
 
     fn preload(&mut self, next: usize) {
-        let Ok((src, ctl, _)) = self.make_source(next, false, 0.0) else {
+        let Ok((src, ctl, _, dop)) = self.make_source(next, false, 0.0) else {
             return;
         };
+        // DoP and PCM never share a sink: their volumes differ.
+        if dop != self.dop_now {
+            return;
+        }
         let (Some(out), Some(cur)) = (&self.out, &self.cur) else {
             return;
         };
@@ -1198,7 +1270,7 @@ impl Engine {
     }
 
     fn crossfade_to(&mut self, next: usize, secs: f32) {
-        let Ok((src, ctl, gain_db)) = self.make_source(next, true, secs) else {
+        let Ok((src, ctl, gain_db, _)) = self.make_source(next, true, secs) else {
             // Unreadable: let the normal end-of-track path skip it.
             self.preload(next);
             return;
@@ -1223,5 +1295,38 @@ impl Engine {
         self.last_move = Instant::now();
         self.save();
         self.publish();
+    }
+}
+
+#[cfg(test)]
+mod dop_tests {
+    use super::*;
+    use rodio::buffer::SamplesBuffer;
+
+    /// The DoP path (clock at speed 1, gain 1, no fades) must not change a single bit.
+    #[test]
+    fn dop_path_is_bit_exact() {
+        // Words with DoP markers, as the decoder makes them (24-bit integers ÷ 2²³).
+        let words: Vec<f32> = (0..20_000u32)
+            .map(|i| {
+                let marker: i32 = if (i / 2) % 2 == 0 { 0x05 } else { 0xFA };
+                let raw = marker << 16 | (i.wrapping_mul(2_654_435_761) & 0xFFFF) as i32;
+                let v = if raw & 0x80_0000 != 0 {
+                    raw - 0x100_0000
+                } else {
+                    raw
+                };
+                v as f32 / 8_388_608.0
+            })
+            .collect();
+        let clock = Arc::new(Clock::default());
+        let tempo = Tempo::new(
+            SamplesBuffer::new(2, 176_400, words.clone()),
+            Arc::new(Speed::default()),
+            clock.clone(),
+        );
+        let (s, _) = shaped(tempo, 1.0, 0, clock);
+        let out: Vec<f32> = s.collect();
+        assert!(out == words);
     }
 }

@@ -644,6 +644,248 @@ impl Pcm for DffPcm {
     }
 }
 
+// ---------------------------------------------------------------- DoP
+
+/// DSD over PCM (DoP 1.1): the 1-bit stream itself, unchanged, packed for a DAC.
+/// Each 24-bit PCM sample carries 16 DSD bits of one channel (oldest bits in the
+/// middle byte, most significant bit first) under a marker byte that alternates
+/// 0x05 / 0xFA every frame. The PCM rate is the DSD rate ÷ 16 (DSD64 → 176.4 kHz).
+/// Samples are exact as `f32` (24-bit integers ÷ 2²³), so a 24- or 32-bit output
+/// that changes nothing (no volume, EQ or resampling) hands the DAC the original bits.
+enum DsdBytes {
+    Dsf {
+        file: BufReader<File>,
+        block: usize,
+        bytes_per_channel: u64,
+        next_block: u64,
+        lsb_first: bool,
+    },
+    Dff {
+        path: std::path::PathBuf,
+        reader: dsd_file::DsdReader<BufReader<File>>,
+        bytes_per_channel: u64,
+    },
+}
+
+pub(crate) struct DopPcm {
+    src: DsdBytes,
+    channels: usize,
+    dsd_rate: u32,
+    /// Bytes not yet packed, per channel, in time order with the oldest bit first.
+    pending: Vec<std::collections::VecDeque<u8>>,
+    /// True when the next frame's marker is 0x05.
+    marker_05: bool,
+    finished: bool,
+}
+
+pub const DOP_MARKERS: [u8; 2] = [0x05, 0xFA];
+
+impl DopPcm {
+    pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        let f = BufReader::with_capacity(256 * 1024, File::open(path).map_err(|e| e.to_string())?);
+        let (src, channels, dsd_rate) = if ext(path) == "dsf" {
+            let mut f = f;
+            let h = dsd_file::dsf::read_header(&mut f).map_err(|e| e.to_string())?;
+            f.seek(SeekFrom::Start(DSF_DATA_OFFSET))
+                .map_err(|e| e.to_string())?;
+            (
+                DsdBytes::Dsf {
+                    file: f,
+                    block: h.block_size as usize,
+                    bytes_per_channel: h.payload_bytes_per_channel(),
+                    next_block: 0,
+                    lsb_first: h.bits_per_sample == 1,
+                },
+                h.channels as usize,
+                h.sample_rate,
+            )
+        } else {
+            let reader = dsd_file::DsdReader::new(f).map_err(|e| e.to_string())?;
+            if reader.is_dst() {
+                return Err("DST-compressed DSDIFF files are not supported".into());
+            }
+            let (ch, rate) = (reader.channels(), reader.sample_rate());
+            let bytes = reader.sample_count() / 8;
+            (
+                DsdBytes::Dff {
+                    path: path.to_path_buf(),
+                    reader,
+                    bytes_per_channel: bytes,
+                },
+                ch,
+                rate,
+            )
+        };
+        if dsd_rate % 16 != 0 || channels == 0 {
+            return Err("this DSD file can't be sent as DoP".into());
+        }
+        Ok(DopPcm {
+            src,
+            channels,
+            dsd_rate,
+            pending: vec![std::collections::VecDeque::new(); channels],
+            marker_05: true,
+            finished: false,
+        })
+    }
+
+    fn bytes_per_channel(&self) -> u64 {
+        match &self.src {
+            DsdBytes::Dsf {
+                bytes_per_channel, ..
+            }
+            | DsdBytes::Dff {
+                bytes_per_channel, ..
+            } => *bytes_per_channel,
+        }
+    }
+
+    /// Reads more raw DSD; false at the end of the file.
+    fn fill(&mut self) -> bool {
+        let channels = self.channels;
+        match &mut self.src {
+            DsdBytes::Dsf {
+                file,
+                block,
+                bytes_per_channel,
+                next_block,
+                lsb_first,
+            } => {
+                let consumed = *next_block * *block as u64;
+                if consumed >= *bytes_per_channel {
+                    return false;
+                }
+                let useful = (*bytes_per_channel - consumed).min(*block as u64) as usize;
+                let mut buf = vec![0u8; *block];
+                for ch in 0..channels {
+                    if file.read_exact(&mut buf).is_err() {
+                        return false;
+                    }
+                    let q = &mut self.pending[ch];
+                    // DSF usually stores the oldest bit in the lowest place: DoP wants it highest.
+                    q.extend(buf[..useful].iter().map(|b| {
+                        if *lsb_first {
+                            b.reverse_bits()
+                        } else {
+                            *b
+                        }
+                    }));
+                }
+                *next_block += 1;
+                true
+            }
+            DsdBytes::Dff { reader, .. } => match reader.next_sound() {
+                // DSDIFF interleaves one byte per channel, most significant bit first.
+                Ok(Some(dsd_file::Sound::Dsd(bytes))) => {
+                    for (i, b) in bytes.iter().enumerate() {
+                        self.pending[i % channels].push_back(*b);
+                    }
+                    true
+                }
+                _ => false,
+            },
+        }
+    }
+}
+
+impl Pcm for DopPcm {
+    fn channels(&self) -> u16 {
+        self.channels as u16
+    }
+    fn rate(&self) -> u32 {
+        self.dsd_rate / 16
+    }
+    fn total_frames(&self) -> Option<u64> {
+        Some(self.bytes_per_channel() / 2)
+    }
+
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        while !self.finished && self.pending[0].len() < 4096 {
+            if !self.fill() {
+                self.finished = true;
+            }
+        }
+        let frames = self.pending.iter().map(|q| q.len()).min().unwrap_or(0) / 2;
+        if frames == 0 {
+            return false;
+        }
+        out.reserve(frames * self.channels);
+        for _ in 0..frames {
+            let marker = if self.marker_05 {
+                DOP_MARKERS[0]
+            } else {
+                DOP_MARKERS[1]
+            };
+            self.marker_05 = !self.marker_05;
+            for q in &mut self.pending {
+                let (b0, b1) = (q.pop_front().unwrap(), q.pop_front().unwrap());
+                let raw = (marker as i32) << 16 | (b0 as i32) << 8 | b1 as i32;
+                // As a signed 24-bit sample, scaled like every other decoder.
+                let v = if raw & 0x80_0000 != 0 {
+                    raw - 0x100_0000
+                } else {
+                    raw
+                };
+                out.push(v as f32 / 8_388_608.0);
+            }
+        }
+        true
+    }
+
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        for q in &mut self.pending {
+            q.clear();
+        }
+        self.finished = false;
+        match &mut self.src {
+            DsdBytes::Dsf {
+                file,
+                block,
+                next_block,
+                ..
+            } => {
+                let byte = frame * 2;
+                let b = byte / *block as u64;
+                file.seek(SeekFrom::Start(
+                    DSF_DATA_OFFSET + b * *block as u64 * self.channels as u64,
+                ))
+                .map_err(|e| e.to_string())?;
+                *next_block = b;
+                Ok(frame - b * *block as u64 / 2)
+            }
+            DsdBytes::Dff { path, .. } => {
+                let p = path.clone();
+                *self = DopPcm::open(&p)?;
+                Ok(frame)
+            }
+        }
+    }
+}
+
+/// True for DSD files (DSF, DFF).
+pub fn is_dsd(path: &Path) -> bool {
+    matches!(ext(path).as_str(), "dsf" | "dff")
+}
+
+impl AudioFile {
+    /// Opens a DSD file as DoP instead of converting it to PCM.
+    pub fn open_dop(path: &Path) -> Result<Self, String> {
+        let mut f = AudioFile {
+            pcm: Box::new(DopPcm::open(path)?),
+            buf: Vec::with_capacity(16384),
+            pos: 0,
+            skip: 0,
+            start: 0,
+            len: None,
+            left: None,
+        };
+        if !f.refill() {
+            return Err("file contains no DSD audio".into());
+        }
+        Ok(f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -699,6 +941,58 @@ mod tests {
         f.extend((12 + data.len() as u64).to_le_bytes());
         f.extend(data);
         std::fs::write(path, f).unwrap();
+    }
+
+    #[test]
+    fn dop_carries_the_dsd_bits_unchanged() {
+        let rate = 2_822_400;
+        let l = dsd_sine(rate, 0.5, 1000.0, 0.5);
+        let r: Vec<u8> = l.iter().map(|b| !b).collect();
+        let dir = std::env::temp_dir().join(format!("yorify-dop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("tone.dsf");
+        write_dsf(&p, rate, &[l.clone(), r.clone()]);
+
+        let mut f = AudioFile::open_dop(&p).unwrap();
+        assert_eq!((f.channels(), f.sample_rate()), (2, 176_400));
+        let s: Vec<f32> = (&mut f).collect();
+        assert_eq!(s.len(), l.len(), "two bytes per channel per frame");
+        let mut markers = vec![];
+        for (i, frame) in s.chunks_exact(2).enumerate() {
+            for (c, v) in frame.iter().enumerate() {
+                // The f32 sample holds the 24-bit word exactly.
+                let word = (*v * 8_388_608.0) as i32 & 0xFF_FFFF;
+                assert_eq!((*v * 8_388_608.0).fract(), 0.0);
+                let marker = (word >> 16) as u8;
+                if c == 0 {
+                    markers.push(marker);
+                } else {
+                    assert_eq!(marker, markers[i], "both channels share the marker");
+                }
+                let src = if c == 0 { &l } else { &r };
+                let want = [src[i * 2].reverse_bits(), src[i * 2 + 1].reverse_bits()];
+                assert_eq!(
+                    [(word >> 8) as u8, word as u8],
+                    want,
+                    "frame {i} channel {c}"
+                );
+            }
+        }
+        assert!(markers
+            .iter()
+            .enumerate()
+            .all(|(i, m)| *m == DOP_MARKERS[i % 2]));
+
+        // Seeking lands on the right frame, and markers still alternate.
+        f.try_seek(std::time::Duration::from_millis(250)).unwrap();
+        let rest: Vec<f32> = (&mut f).collect();
+        assert_eq!(rest.len() / 2, l.len() / 2 - 44_100);
+        let first = ((rest[0] * 8_388_608.0) as i32 & 0xFF_FFFF) as u32;
+        assert_eq!(
+            [(first >> 8) as u8, first as u8],
+            [l[88_200].reverse_bits(), l[88_201].reverse_bits()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

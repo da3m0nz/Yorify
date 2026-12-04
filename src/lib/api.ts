@@ -76,6 +76,7 @@ export interface PlayerState {
   queue_version: number;
   error: string | null;
   speed: number;
+  dop: boolean;
   sleep_ms: number | null;
   stop_after: boolean;
 }
@@ -116,6 +117,7 @@ export interface AudioSettings {
   mono: boolean;
   crossfeed: "off" | "light" | "strong";
   remember_long: boolean;
+  dop: boolean;
 }
 export interface Devices {
   devices: string[];

@@ -2,6 +2,7 @@
 //! Needs PulseAudio with a null sink named `virt` (as default) and `parec`:
 //!   YORIFY_ENGINE_LIB=/path cargo test --release --test engine -- --ignored --nocapture --test-threads 1
 //! (Optimized, as the app runs: a debug build can't keep up with real time.)
+//! The DoP test also needs YORIFY_TEST_LIB (it plays the test library's DSF file).
 //! The library folder holds A/Alpha/01.flac (440 Hz, 5 s), B/Beta/01.flac (1 kHz, 5 s,
 //! ReplayGain -6.02 dB) and G/Gap/01-02.flac (one 440 Hz tone split in two).
 
@@ -601,5 +602,50 @@ fn long_files_continue_where_they_were_left() {
     std::thread::sleep(Duration::from_millis(500));
     let pos = states.lock().unwrap().last().unwrap().position_ms;
     assert!((600_000..603_000).contains(&pos), "continued at {pos}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+#[ignore]
+fn dsd_plays_as_dop_when_asked() {
+    // The DSD file of the test library (YORIFY_TEST_LIB).
+    let lib = PathBuf::from(std::env::var("YORIFY_TEST_LIB").expect("YORIFY_TEST_LIB"));
+    let dir = std::env::temp_dir().join(format!("yorify-dop-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("D")).unwrap();
+    std::fs::copy(lib.join("Format Test/Formats/03.dsf"), dir.join("D/03.dsf")).unwrap();
+    let db = Arc::new(Db::open(&dir.join("t.db")).unwrap());
+    scanner::scan(
+        &db,
+        &[dir.join("D").to_string_lossy().to_string()],
+        &dir.join("covers"),
+        &|_| {},
+    )
+    .unwrap();
+    let ids = db.track_ids("title", &Default::default()).unwrap();
+    for dop in [false, true] {
+        let (p, states) = spawn(
+            &db,
+            AudioSettings {
+                dop,
+                ..Default::default()
+            },
+            None,
+        );
+        p.send(Cmd::PlayQueue {
+            ids: ids.clone(),
+            start: 0,
+            shuffle: false,
+        });
+        assert!(
+            wait_until(&states, 5, |s| s.playing && s.position_ms > 200),
+            "plays (dop {dop})"
+        );
+        let s = states.lock().unwrap().last().unwrap().clone();
+        println!("dop {dop}: output {:?} Hz, dop {}", s.output_rate, s.dop);
+        assert_eq!(s.dop, dop);
+        assert_eq!(s.output_rate, Some(if dop { 176_400 } else { 88_200 }));
+        drop(p);
+        std::thread::sleep(Duration::from_millis(300));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
