@@ -1,0 +1,246 @@
+name: Build
+
+# YoRHa Software release layout (shared with YoRHa FM and RoozPod):
+#   Yorify-Windows-Setup.exe       installs to C:\Program Files\YoRHa Software\Yorify (asks for administrator rights)
+#   Yorify-macOS.pkg               installs to /Applications/YoRHa Software/Yorify.app
+#   Yorify-Linux-amd64.deb         installs to /opt/yorha-software/yorify
+#   Yorify-Linux-x86_64.AppImage   runs without installing
+#   SHA256SUMS.txt                 checksums of all of the above
+# plus the signed update packages and latest.json used by in-app updates.
+#
+# Pull requests and pushes to main only build and test. A release is created only
+# from a vX.Y.Z tag (as a draft) or from Actions → Build → Run workflow with "release".
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Create a GitHub Release (tag v<version from tauri.conf.json>)"
+        type: boolean
+        default: false
+      publish:
+        description: "Publish the release right away (otherwise it stays a draft)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP: Yorify
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Persian text reads right to left on GitHub
+        run: python3 scripts/rtl.py --check README.md docs/releases/*.md
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Linux build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libasound2-dev ffmpeg
+
+      - run: npm ci
+
+      - name: Type-check the interface
+        run: npm run check
+
+      - name: Build the interface
+        run: npm run build
+
+      - name: Rust tests (scanner, decoder, equalizer, lyrics, library)
+        run: |
+          scripts/make-test-library.sh /tmp/yorify-lib
+          YORIFY_TEST_LIB=/tmp/yorify-lib cargo test --manifest-path src-tauri/Cargo.toml
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos
+            runner: macos-latest
+            args: --target universal-apple-darwin --bundles app
+          - os: windows
+            runner: windows-latest
+            args: --bundles nsis
+          - os: linux
+            # The oldest supported Ubuntu keeps the build working on older distributions.
+            runner: ubuntu-22.04
+            args: --bundles appimage
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.os }}
+
+      - name: Linux build dependencies
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libwebkit2gtk-4.1-dev librsvg2-dev libssl-dev libasound2-dev patchelf file libayatana-appindicator3-dev
+
+      - run: npm ci
+
+      - name: Build app
+        env:
+          # Signs in-app updates (README → Builds and releases). Without it the build
+          # still works, but produces no update packages.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+          # Last.fm API account (README → Builds and releases). Without it, scrobbling is turned off.
+          LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+          LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          UPDATER: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && matrix.os != 'linux' && '--config src-tauri/tauri.updater.conf.json' || '' }}
+        run: npm run tauri build -- ${{ matrix.args }} $UPDATER
+
+      - name: Package
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          mkdir -p release-files
+          case "${{ matrix.os }}" in
+            macos)
+              bundle=src-tauri/target/universal-apple-darwin/release/bundle/macos
+              scripts/macos-pkg.sh "$bundle/Yorify.app" "$version" src-tauri/macos/installer-background.png "release-files/$APP-macOS.pkg"
+              if [ -f "$bundle/Yorify.app.tar.gz.sig" ]; then
+                cp "$bundle/Yorify.app.tar.gz" "release-files/$APP-macOS-update.app.tar.gz"
+                cp "$bundle/Yorify.app.tar.gz.sig" "release-files/$APP-macOS-update.app.tar.gz.sig"
+              fi ;;
+            windows)
+              setup=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe)
+              cp "$setup" "release-files/$APP-Windows-Setup.exe"
+              [ -f "$setup.sig" ] && cp "$setup.sig" "release-files/$APP-Windows-Setup.exe.sig" || true ;;
+            linux)
+              cp src-tauri/target/release/bundle/appimage/*.AppImage "release-files/$APP-Linux-x86_64.AppImage"
+              scripts/linux-deb.sh "$version" "release-files/$APP-Linux-amd64.deb" ;;
+          esac
+          ls -la release-files
+
+      - name: Install and uninstall (macOS)
+        if: matrix.os == 'macos'
+        run: |
+          sudo installer -pkg "release-files/$APP-macOS.pkg" -target /
+          test -d "/Applications/YoRHa Software/Yorify.app/Contents/MacOS"
+          codesign --verify --deep "/Applications/YoRHa Software/Yorify.app"
+          # One universal binary: runs on Apple Silicon and Intel Macs.
+          bin=$(ls -d "/Applications/YoRHa Software/Yorify.app/Contents/MacOS/"* | head -1)
+          lipo -archs "$bin" | grep -q arm64
+          lipo -archs "$bin" | grep -q x86_64
+          sudo rm -rf "/Applications/YoRHa Software/Yorify.app"
+
+      - name: Install and uninstall (Windows)
+        if: matrix.os == 'windows'
+        shell: pwsh
+        run: |
+          Start-Process "release-files/$env:APP-Windows-Setup.exe" -ArgumentList '/S' -Wait
+          $dir = "$env:ProgramFiles\YoRHa Software\Yorify"
+          $exe = Get-ChildItem $dir -Filter *.exe | Where-Object Name -ne 'uninstall.exe' | Select-Object -First 1
+          if (-not $exe) { throw "The installer did not install the app in $dir" }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\YoRHa Software\Yorify.lnk")) { throw "No Start menu shortcut in the YoRHa Software folder" }
+          $entry = Get-ItemProperty 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Yorify'
+          if ($entry.Publisher -ne "YoRHa Software") { throw "Unexpected publisher: $($entry.Publisher)" }
+          Start-Process "$dir\uninstall.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 3
+          if (Test-Path $exe.FullName) { throw "The uninstaller left $($exe.Name) behind" }
+          if (Test-Path "$env:ProgramFiles\YoRHa Software") { throw "The uninstaller left the empty YoRHa Software folder behind" }
+
+      - name: Install and uninstall (Linux)
+        if: matrix.os == 'linux'
+        run: |
+          sudo apt-get install -y -qq "./release-files/$APP-Linux-amd64.deb"
+          test -x /opt/yorha-software/yorify/yorify
+          test -L /usr/bin/yorify
+          test -f /usr/share/applications/yorify.desktop
+          sudo apt-get remove -y -qq yorify
+          test ! -e /opt/yorha-software
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yorify-${{ matrix.os }}
+          path: release-files/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Checksums and update manifest
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          tag="v$version"
+          [ -f "docs/releases/$tag.md" ] || { echo "::error::Write the notes for $tag in docs/releases/$tag.md"; exit 1; }
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          cd release-files
+          sha256sum "$APP"-* | grep -v '\.sig$' > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          # In-app updates for Windows and macOS (Linux users get a link to this page).
+          if [ -f "$APP-Windows-Setup.exe.sig" ] && [ -f "$APP-macOS-update.app.tar.gz.sig" ]; then
+            base="https://github.com/${{ github.repository }}/releases/download/$tag"
+            win=$(cat "$APP-Windows-Setup.exe.sig")
+            mac=$(cat "$APP-macOS-update.app.tar.gz.sig")
+            jq -n --arg v "$version" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+              --arg win "$win" --arg winurl "$base/$APP-Windows-Setup.exe" \
+              --arg mac "$mac" --arg macurl "$base/$APP-macOS-update.app.tar.gz" \
+              --arg notes "See the release page for what's new. Yorify updates itself from Settings → Updates." \
+              '{version:$v, notes:$notes, pub_date:$date, platforms:{
+                 "windows-x86_64":{signature:$win,url:$winurl}, "windows-x86_64-nsis":{signature:$win,url:$winurl},
+                 "darwin-aarch64":{signature:$mac,url:$macurl}, "darwin-aarch64-app":{signature:$mac,url:$macurl},
+                 "darwin-x86_64":{signature:$mac,url:$macurl}, "darwin-x86_64-app":{signature:$mac,url:$macurl}}}' > latest.json
+            rm ./*.sig
+          fi
+          ls -la
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          scripts/release_notes.sh "$TAG" > notes.md
+          draft=--draft
+          if [ "${{ inputs.publish }}" = "true" ]; then draft=; fi
+          gh release create "$TAG" release-files/* --repo "${{ github.repository }}" --target "${{ github.sha }}" \
+            --title "Yorify ${TAG#v}" --notes-file notes.md $draft

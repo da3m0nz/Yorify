@@ -1,0 +1,689 @@
+<script lang="ts" module>
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { api } from "../lib/api";
+  import { library } from "../lib/state.svelte";
+
+  export async function addFolder() {
+    const picked = await open({ directory: true, multiple: true });
+    const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
+    for (const p of paths) await api.addFolder(p);
+    if (paths.length) {
+      library.hasFolders = true;
+      library.scan = { phase: "discover", done: 0, total: 0 };
+      folderVersion.v++;
+    }
+  }
+  export const folderVersion = $state({ v: 0 });
+</script>
+
+<script lang="ts">
+  import { getVersion } from "@tauri-apps/api/app";
+  import { listen } from "@tauri-apps/api/event";
+  import { openUrl } from "../lib/open";
+  import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
+  import { bytes, longDuration } from "../lib/format";
+  import { digits, i18n, num, setLang, t } from "../lib/i18n.svelte";
+  import { checkForUpdate, confirmAction, nav, player, RELEASES_URL, updates } from "../lib/state.svelte";
+  import Slider from "../components/Slider.svelte";
+  import { layout, setFloating, setSidebar } from "../lib/layout.svelte";
+  import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
+  import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
+  import Icon from "../components/Icon.svelte";
+
+  let folders = $state<string[]>([]);
+  let stats = $state<Stats | null>(null);
+  let version = $state("");
+  getVersion().then((v) => (version = v));
+
+  $effect(() => {
+    folderVersion.v;
+    library.version;
+    api.folders().then((f) => (folders = f));
+    api.stats().then((s) => (stats = s));
+  });
+
+  async function remove(path: string) {
+    if (!(await confirmAction(t("settings.removeFolderTitle"), t("settings.removeFolderText", { path }), t("action.remove")))) return;
+    await api.removeFolder(path);
+    folders = folders.filter((f) => f !== path);
+    library.hasFolders = folders.length > 0;
+  }
+
+  const themes: ThemePref[] = ["system", "light", "dark"];
+  loadSkins();
+  let tintNow = $state(localStorage.getItem("tintNow") !== "0");
+
+  // ---- audio
+  let audio = $state<AudioSettings | null>(null);
+  let devices = $state<Devices | null>(null);
+  let pending = $state(0);
+  let measuring = $state<{ done: number; total: number } | null>(null);
+  api.audio().then((a) => (audio = a));
+  api.devices().then((d) => (devices = d));
+  api.loudnessPending().then((n) => (pending = n));
+  const saveAudio = () => audio && api.setAudio($state.snapshot(audio));
+  const rgModes: RgMode[] = ["off", "track", "album", "auto", "peak"];
+  const RATES = [44100, 48000, 88200, 96000, 176400, 192000];
+
+  $effect(() => {
+    const a = listen<{ done: number; total: number }>("loudness-progress", (e) => (measuring = e.payload));
+    const b = listen<number>("loudness-done", () => {
+      measuring = null;
+      api.loudnessPending().then((n) => (pending = n));
+    });
+    return () => {
+      a.then((f) => f());
+      b.then((f) => f());
+    };
+  });
+
+  // ---- app behavior
+  let app = $state<AppSettings | null>(null);
+  api.appSettings().then((a) => (app = a));
+  const saveApp = () => app && api.setAppSettings($state.snapshot(app));
+  let platform = $state("");
+  api.platform().then((p) => (platform = p));
+  const mods = $derived(platform === "macos" ? ["⌘", "⌥"] : ["Ctrl", "Alt"]);
+
+  // ---- Last.fm
+  let lastfm = $state<{ available: boolean; user: string | null } | null>(null);
+  let lastfmWaiting = $state(false);
+  let lastfmError = $state("");
+  api.lastfm().then((l) => (lastfm = l));
+  async function lastfmConnect() {
+    lastfmError = "";
+    try {
+      await openUrl(await api.lastfmBegin());
+      lastfmWaiting = true;
+    } catch (e) {
+      lastfmError = String(e);
+    }
+  }
+  async function lastfmConfirm() {
+    lastfmError = "";
+    try {
+      const user = await api.lastfmComplete();
+      lastfm = { available: true, user };
+      lastfmWaiting = false;
+    } catch (e) {
+      lastfmError = String(e);
+    }
+  }
+</script>
+
+<div class="page">
+  <div class="page-head"><div><h1>{t("settings.title")}</h1></div></div>
+
+  <section>
+    <h2>{t("settings.folders")}</h2>
+    <p class="hint">{t("settings.foldersHint")}</p>
+    <div class="folders">
+      {#each folders as f (f)}
+        <div class="folder">
+          <Icon name="folder" size={18} />
+          <span class="ellipsis" dir="ltr" title={f}>{f}</span>
+          <button class="icon-btn" aria-label="{t('action.remove')}: {f}" onclick={() => remove(f)}><Icon name="trash" size={16} /></button>
+        </div>
+      {:else}
+        <p class="hint">{t("settings.noFolders")}</p>
+      {/each}
+    </div>
+    <div class="row">
+      <button class="btn primary" onclick={addFolder}><Icon name="plus" size={16} /> {t("settings.addFolder")}</button>
+      <button
+        class="btn"
+        disabled={!!library.scan || !folders.length}
+        onclick={() => {
+          library.scan = { phase: "discover", done: 0, total: 0 };
+          api.scan();
+        }}
+      >
+        <Icon name="refresh" size={16} />
+        {library.scan ? t("settings.scanning") : t("settings.rescan")}
+      </button>
+    </div>
+    {#if library.lastScan}
+      {@const s = library.lastScan}
+      <p class="hint">
+        {t("settings.lastScan", { found: s.found, read: s.updated, removed: s.removed, secs: digits((s.millis / 1000).toFixed(1)) })}
+        {#if s.errors}{t("settings.unreadable", { n: s.errors })}{/if}
+      </p>
+    {/if}
+  </section>
+
+  {#if stats}
+    <section>
+      <h2>{t("settings.library")}</h2>
+      <div class="stats">
+        <div><b class="tabular">{num(stats.tracks)}</b><span>{t("nav.songs")}</span></div>
+        <div><b class="tabular">{num(stats.albums)}</b><span>{t("nav.albums")}</span></div>
+        <div><b class="tabular">{num(stats.artists)}</b><span>{t("nav.artists")}</span></div>
+        <div><b>{longDuration(stats.duration_ms)}</b><span>{t("settings.ofMusic")}</span></div>
+        <div><b>{bytes(stats.size_bytes)}</b><span>{t("settings.onDisk")}</span></div>
+      </div>
+      <div class="setting">
+        <span class="hint">{t("tools.text")}</span>
+        <button class="btn" onclick={() => nav.go({ name: "tools" })}>{t("tools.open")}</button>
+      </div>
+    </section>
+  {/if}
+
+  <section>
+    <h2>{t("settings.appearance")}</h2>
+    <div class="setting">
+      <span id="theme-label">{t("settings.theme")}</span>
+      <div class="segmented" role="group" aria-labelledby="theme-label">
+        {#each themes as th}
+          <button aria-pressed={theme.pref === th} onclick={() => setTheme(th)}>{t(`settings.theme.${th}`)}</button>
+        {/each}
+      </div>
+    </div>
+    <div class="setting">
+      <span id="lang-label">{t("settings.language")}</span>
+      <div class="segmented" role="group" aria-labelledby="lang-label">
+        <button aria-pressed={i18n.lang === "en"} onclick={() => setLang("en")} lang="en">English</button>
+        <button aria-pressed={i18n.lang === "fa"} onclick={() => setLang("fa")} lang="fa">فارسی</button>
+      </div>
+    </div>
+    <div class="setting">
+      <span>{t("settings.skin")}</span>
+      <div class="row">
+        <select class="select" value={skins.current} onchange={(e) => setSkin((e.target as HTMLSelectElement).value)} aria-label={t("settings.skin")}>
+          <option value="">{t("settings.skinDefault")}</option>
+          {#each skins.list as s}<option value={s.id}>{s.name}{s.author ? ` — ${s.author}` : ""}</option>{/each}
+        </select>
+        <button class="btn" onclick={() => api.openSkinsFolder()}>{t("settings.skinFolder")}</button>
+        <button class="icon-btn" aria-label={t("settings.skinReload")} title={t("settings.skinReload")} onclick={loadSkins}><Icon name="refresh" size={16} /></button>
+      </div>
+    </div>
+    <p class="hint">{t("settings.skinText")}</p>
+    {#each skins.problems as [file, why]}
+      <p class="hint error-text"><bdi>{file}</bdi>: <bdi>{why}</bdi></p>
+    {/each}
+    <label class="setting">
+      <span>{t("settings.tintNow")}</span>
+      <input
+        type="checkbox"
+        class="toggle"
+        checked={tintNow}
+        onchange={(e) => {
+          tintNow = (e.target as HTMLInputElement).checked;
+          localStorage.setItem("tintNow", tintNow ? "1" : "0");
+        }}
+      />
+    </label>
+  </section>
+
+  <section>
+    <h2>{t("layout.title")}</h2>
+    <label class="setting">
+      <span>{t("layout.floating")}</span>
+      <input type="checkbox" class="toggle" checked={layout.floating} onchange={(e) => setFloating((e.target as HTMLInputElement).checked)} />
+    </label>
+    <p class="hint">{t("layout.floatingText")}</p>
+    <div class="setting">
+      <span id="sb-label">{t("layout.sidebar")}</span>
+      <div class="segmented" role="group" aria-labelledby="sb-label">
+        {#each ["full", "icons", "auto"] as const as m}
+          <button aria-pressed={layout.sidebar === m} onclick={() => setSidebar(m)}>{t(`layout.${m}`)}</button>
+        {/each}
+      </div>
+    </div>
+    <p class="hint">{t("layout.sidebarText")}</p>
+  </section>
+
+  <section>
+    <h2>{t("settings.output")}</h2>
+    <p class="hint">
+      {t("settings.playbackText")}
+      {#if player.s.output_rate}{t("settings.currentRate", { rate: player.s.output_rate / 1000 })}{/if}
+    </p>
+    {#if audio && devices}
+      <label class="setting">
+        <span>{t("settings.device")}</span>
+        <select
+          class="select wide"
+          value={audio.device ?? ""}
+          onchange={(e) => {
+            audio!.device = (e.target as HTMLSelectElement).value || null;
+            saveAudio();
+          }}
+        >
+          <option value="">{t("settings.systemDefault")}{devices.default && devices.default !== "default" ? ` (${devices.default})` : ""}</option>
+          {#each devices.devices as d}<option value={d}>{d}</option>{/each}
+        </select>
+      </label>
+      <label class="setting">
+        <span>{t("settings.dop")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.dop} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.dopText")}</p>
+      {#if devices.exclusive_supported}
+        <label class="setting">
+          <span>{t("settings.exclusive")}</span>
+          <input type="checkbox" class="toggle" bind:checked={audio.exclusive} onchange={saveAudio} />
+        </label>
+        <p class="hint">{t("settings.exclusiveText")}</p>
+      {/if}
+    {/if}
+    <p class="hint">{t("settings.mediaKeys")}</p>
+  </section>
+
+  {#if audio}
+    <section>
+      <h2>{t("settings.replaygain")}</h2>
+      <p class="hint">{t("settings.rgText")}</p>
+      <div class="setting">
+        <span id="rg-label">{t("settings.replaygain")}</span>
+        <div class="segmented" role="group" aria-labelledby="rg-label">
+          {#each rgModes as m}
+            <button aria-pressed={audio.replaygain === m} onclick={() => { audio!.replaygain = m; saveAudio(); }}>{t(`rg.${m}`)}</button>
+          {/each}
+        </div>
+      </div>
+      {#if audio.replaygain !== "off"}
+        <div class="setting">
+          <span>{t("settings.rgPreamp")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.rgPreamp")}
+              value={audio.rg_preamp + 12}
+              max={24}
+              step={0.5}
+              valueText="{audio.rg_preamp} dB"
+              oninput={(v) => (audio!.rg_preamp = Math.round((v - 12) * 2) / 2)}
+              onchange={saveAudio}
+            />
+            <span class="val tabular">{digits((audio.rg_preamp > 0 ? "+" : "") + audio.rg_preamp.toFixed(1))} dB</span>
+          </div>
+        </div>
+      {/if}
+      {#if measuring}
+        <div class="setting">
+          <span role="status">{t("settings.analyzing", { done: measuring.done, total: measuring.total })}</span>
+          <button class="btn" onclick={() => api.cancelLoudness()}>{t("action.stop")}</button>
+        </div>
+      {:else if pending > 0}
+        <p class="hint">{t("settings.analyzeText", { n: pending })}</p>
+        <button class="btn" onclick={() => { measuring = { done: 0, total: pending }; api.analyzeLoudness(); }}>{t("settings.analyze")}</button>
+      {:else}
+        <p class="hint">{t("settings.analyzeDone")}</p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>{t("settings.crossfade")}</h2>
+      <p class="hint">{t("settings.crossfadeText")}</p>
+      <div class="setting">
+        <span>{t("settings.crossfade")}</span>
+        <div class="slider-row" dir="ltr">
+          <Slider
+            label={t("settings.crossfade")}
+            value={audio.crossfade}
+            max={12}
+            step={1}
+            valueText={audio.crossfade ? t("settings.seconds", { n: audio.crossfade }) : t("settings.off")}
+            oninput={(v) => (audio!.crossfade = Math.round(v))}
+            onchange={saveAudio}
+          />
+          <span class="val tabular">{audio.crossfade ? t("settings.seconds", { n: audio.crossfade }) : t("settings.off")}</span>
+        </div>
+      </div>
+    </section>
+    <section>
+      <h2>{t("settings.sound")}</h2>
+      <div class="setting">
+        <span>{t("settings.speed")}</span>
+        <div class="slider-row" dir="ltr">
+          <Slider
+            label={t("settings.speed")}
+            value={audio.speed - 0.5}
+            max={1.5}
+            step={0.05}
+            valueText="{audio.speed.toFixed(2)}×"
+            oninput={(v) => (audio!.speed = Math.round((v + 0.5) * 20) / 20)}
+            onchange={saveAudio}
+          />
+          <span class="val tabular">{num(audio.speed)}×</span>
+        </div>
+      </div>
+      <p class="hint">{t("settings.speedText")}</p>
+      <div class="setting">
+        <span>{t("settings.balance")}</span>
+        <div class="slider-row" dir="ltr">
+          <span class="lr">{t("settings.left")}</span>
+          <Slider
+            label={t("settings.balance")}
+            value={audio.balance + 1}
+            max={2}
+            step={0.05}
+            valueText={audio.balance === 0 ? "0" : `${audio.balance < 0 ? t("settings.left") : t("settings.right")} ${Math.round(Math.abs(audio.balance) * 100)}%`}
+            oninput={(v) => {
+              const b = Math.round((v - 1) * 20) / 20;
+              audio!.balance = Math.abs(b) < 0.05 ? 0 : b;
+            }}
+            onchange={saveAudio}
+          />
+          <span class="lr">{t("settings.right")}</span>
+        </div>
+      </div>
+      <label class="setting">
+        <span>{t("settings.mono")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.mono} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.monoText")}</p>
+      <div class="setting">
+        <span id="cf-label">{t("settings.crossfeed")}</span>
+        <div class="segmented" role="group" aria-labelledby="cf-label">
+          {#each ["off", "light", "strong"] as const as c}
+            <button aria-pressed={audio.crossfeed === c} onclick={() => { audio!.crossfeed = c; saveAudio(); }}>{t(`crossfeed.${c}`)}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="hint">{t("settings.crossfeedText")}</p>
+      <label class="setting">
+        <span>{t("settings.rememberLong")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.remember_long} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.rememberLongText")}</p>
+    </section>
+
+    <section>
+      <h2>{t("settings.transitions")}</h2>
+      <label class="setting">
+        <span>{t("settings.fadeTransport")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.fade_transport} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.fadeTransportText")}</p>
+      <div class="setting">
+        <span>{t("settings.gap")}</span>
+        <div class="slider-row" dir="ltr">
+          <Slider
+            label={t("settings.gap")}
+            value={audio.gap_ms / 100}
+            max={50}
+            step={1}
+            valueText={audio.gap_ms ? t("settings.seconds", { n: audio.gap_ms / 1000 }) : t("settings.off")}
+            oninput={(v) => (audio!.gap_ms = Math.round(v) * 100)}
+            onchange={saveAudio}
+          />
+          <span class="val tabular">{audio.gap_ms ? t("settings.seconds", { n: num(audio.gap_ms / 1000) }) : t("settings.off")}</span>
+        </div>
+      </div>
+      <p class="hint">{t("settings.gapText")}</p>
+      <label class="setting">
+        <span>{t("settings.trimSilence")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.trim_silence} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.trimSilenceText")}</p>
+    </section>
+
+    <section>
+      <h2>{t("settings.processing")}</h2>
+      <label class="setting">
+        <span>{t("settings.downmix")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.downmix} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.downmixText")}</p>
+      <label class="setting">
+        <span>{t("settings.outputRate")}</span>
+        <select
+          class="select"
+          value={audio.output_rate ?? ""}
+          onchange={(e) => {
+            const v = (e.target as HTMLSelectElement).value;
+            audio!.output_rate = v ? +v : null;
+            saveAudio();
+          }}
+        >
+          <option value="">{t("settings.outputRateOriginal")}</option>
+          {#each RATES as r}<option value={r}>{digits(num(r / 1000))} kHz</option>{/each}
+        </select>
+      </label>
+      <p class="hint">{t("settings.outputRateText")}</p>
+    </section>
+  {/if}
+
+  {#if app}
+    <section>
+      <h2>{t("settings.behavior")}</h2>
+      <label class="setting">
+        <span>{t("settings.closeToTray")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.close_to_tray} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.closeToTrayText")}</p>
+      <label class="setting">
+        <span>{t("settings.globalShortcuts")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.global_shortcuts} onchange={saveApp} />
+      </label>
+      {#if app.global_shortcuts}
+        <p class="hint">{t("settings.globalShortcutsText")}</p>
+        <dl class="keys">
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>P</kbd></dt><dd>{t("key.playPause")}</dd>
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.nextPrev")}</dd>
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>Y</kbd></dt><dd>{t("key.showApp")}</dd>
+          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>M</kbd></dt><dd>{t("key.mini")}</dd>
+        </dl>
+      {/if}
+    </section>
+  {/if}
+
+  <section>
+    <h2>{t("settings.shortcuts")}</h2>
+    <dl class="keys">
+      <dt><kbd>Space</kbd></dt><dd>{t("key.playPause")}</dd>
+      <dt><kbd>⌘/Ctrl</kbd> <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.nextPrev")}</dd>
+      <dt><kbd>⇧</kbd> <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.seek")}</dd>
+      <dt><kbd>⌘/Ctrl</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>{t("key.volume")}</dd>
+      <dt><kbd>⌘/Ctrl</kbd> <kbd>F</kbd></dt><dd>{t("key.search")}</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>{t("settings.updates")}</h2>
+    <div class="setting">
+      <span role="status">
+        {#if updates.s.kind === "checking"}{t("update.checking")}
+        {:else if updates.s.kind === "none"}{t("update.none")}
+        {:else if updates.s.kind === "available"}{t("update.available", { version: digits(updates.s.version) })}
+        {:else if updates.s.kind === "installing"}{t("update.installing")}
+        {:else if updates.s.kind === "error"}{t("update.error")}
+        {:else}{t("settings.aboutText", { version: digits(version) })}{/if}
+      </span>
+      {#if updates.s.kind === "available"}
+        {#if updates.s.install}
+          <button class="btn primary" onclick={() => updates.s.kind === "available" && updates.s.install?.()}>{t("update.install")}</button>
+        {:else}
+          <button class="btn primary" onclick={() => openUrl(RELEASES_URL)}>{t("update.download")}</button>
+        {/if}
+      {:else}
+        <button class="btn" disabled={updates.s.kind === "checking" || updates.s.kind === "installing"} onclick={() => checkForUpdate()}>{t("update.check")}</button>
+      {/if}
+    </div>
+  </section>
+
+  {#if lastfm}
+    <section>
+      <h2>{t("settings.lastfm")}</h2>
+      {#if !lastfm.available}
+        <p class="hint">{t("lastfm.unavailable")}</p>
+      {:else if lastfm.user}
+        <div class="setting">
+          <span>{t("lastfm.connected", { user: lastfm.user })}</span>
+          <button class="btn" onclick={async () => { await api.lastfmLogout(); lastfm = { available: true, user: null }; }}>{t("lastfm.disconnect")}</button>
+        </div>
+      {:else}
+        <p class="hint">{lastfmWaiting ? t("lastfm.waiting") : t("lastfm.text")}</p>
+        <div class="row">
+          <button class="btn" class:primary={!lastfmWaiting} onclick={lastfmConnect}>{t("lastfm.connect")}</button>
+          {#if lastfmWaiting}<button class="btn primary" onclick={lastfmConfirm}>{t("lastfm.confirm")}</button>{/if}
+        </div>
+      {/if}
+      {#if lastfmError}<p class="hint error-text" role="alert">{lastfmError}</p>{/if}
+    </section>
+  {/if}
+
+  <section>
+    <h2>{t("settings.about")}</h2>
+    <p class="hint">{t("settings.aboutText", { version: digits(version) })}</p>
+  </section>
+  <div style="height:48px"></div>
+</div>
+
+<style>
+  section {
+    padding: 8px 32px 24px;
+    max-width: 840px;
+  }
+  h2 {
+    margin: 8px 0 8px;
+    font-size: 17px;
+  }
+  .hint {
+    color: var(--text-2);
+    font-size: 13px;
+    margin: 4px 0 16px;
+    white-space: pre-line;
+  }
+  .folders {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 16px;
+  }
+  .folder {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-block: 4px;
+    padding-inline: 16px 4px;
+    border-radius: var(--radius);
+    background: var(--bg-hover);
+    color: var(--text-2);
+  }
+  .folder span {
+    flex: 1;
+    color: var(--text);
+  }
+  .row {
+    display: flex;
+    gap: 8px;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+  }
+  .stats div {
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    border-radius: var(--radius);
+    background: var(--bg-hover);
+  }
+  .stats b {
+    font-size: 20px;
+  }
+  .stats span {
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .setting {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    max-width: 520px;
+    padding: 8px 0;
+    font-weight: 500;
+  }
+  .wide {
+    max-width: 300px;
+  }
+  .slider-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 280px;
+  }
+  .slider-row :global(.slider) {
+    flex: 1;
+  }
+  .val {
+    min-width: 64px;
+    font-size: 13px;
+    color: var(--text-2);
+    text-align: end;
+  }
+  .setting :global(.btn) {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .lr {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .error-text {
+    color: var(--danger);
+  }
+  /* On/off switch on a native checkbox (keyboard and screen readers work as usual). */
+  .toggle {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    width: 40px;
+    height: 24px;
+    border-radius: 12px;
+    background: var(--bg-active);
+    cursor: pointer;
+    transition: background-color 0.15s ease-out;
+    flex-shrink: 0;
+  }
+  .toggle::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    inset-inline-start: 2px;
+    width: 20px;
+    height: 20px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+    transition: transform 0.15s ease-out;
+  }
+  .toggle:checked {
+    background: var(--accent);
+  }
+  .toggle:checked::after {
+    transform: translateX(16px);
+  }
+  :global(:root[dir="rtl"]) .toggle:checked::after {
+    transform: translateX(-16px);
+  }
+  .keys {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 8px 24px;
+    margin: 8px 0 0;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .keys dt {
+    direction: ltr;
+    text-align: start;
+  }
+  .keys dd {
+    margin: 0;
+  }
+  kbd {
+    display: inline-block;
+    min-width: 24px;
+    padding: 1px 6px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    font-family: inherit;
+    font-size: 12px;
+    text-align: center;
+    color: var(--text);
+  }
+</style>

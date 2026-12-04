@@ -1,0 +1,362 @@
+/* Yorify: YoRHa Software palette, Inter + Vazirmatn, light and dark themes. */
+
+@font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url("./assets/fonts/Inter-400.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url("./assets/fonts/Inter-500.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 600; font-display: swap; src: url("./assets/fonts/Inter-600.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 700; font-display: swap; src: url("./assets/fonts/Inter-700.woff2") format("woff2"); }
+@font-face { font-family: "Inter"; font-weight: 800; font-display: swap; src: url("./assets/fonts/Inter-800.woff2") format("woff2"); }
+@font-face { font-family: "Vazirmatn"; font-weight: 400 500; font-display: swap; src: url("./assets/fonts/Vazirmatn-400.woff2") format("woff2"); }
+@font-face { font-family: "Vazirmatn"; font-weight: 600 800; font-display: swap; src: url("./assets/fonts/Vazirmatn-700.woff2") format("woff2"); }
+
+:root {
+  /* Brand palette */
+  --paper: #f2f1ec;
+  --paper-mid: #e8e5dc;
+  --hairline-paper: #d9d6cc;
+  --ink: #1f1e1c;
+  --ink-deep: #14140f;
+  --night-raised: #2a2925;
+  --mute: #6e6d66;
+  --gold: #e0a23b;
+  --gold-deep: #886000;
+  --coral: #e2664c;
+  --coral-deep: #b04028;
+  --moss: #4f8a5b;
+
+  /* Light theme (default) */
+  --bg: var(--paper);
+  --bg-elev: #fbfaf7;
+  --bg-hover: rgba(31, 30, 28, 0.05);
+  --bg-active: rgba(31, 30, 28, 0.09);
+  --material: rgba(232, 229, 220, 0.78);
+  --material-solid: var(--paper-mid);
+  --border: var(--hairline-paper);
+  --text: var(--ink);
+  --text-2: #505050;
+  --text-3: var(--mute);
+  --accent: var(--gold); /* fills: buttons, bars, focus */
+  --accent-text: var(--gold-deep); /* gold used as text on paper */
+  --on-accent: var(--ink);
+  --danger: var(--coral-deep);
+  --shadow: 0 8px 24px rgba(31, 30, 28, 0.14), 0 1px 3px rgba(31, 30, 28, 0.1);
+  --scrim: rgba(20, 20, 15, 0.32);
+
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --player-h: 88px;
+  --sidebar-w: 240px;
+
+  /* z-index scale */
+  --z-chrome: 10;
+  --z-menu: 100;
+  --z-dialog: 200;
+  --z-toast: 300;
+
+  font-family: "Inter", "Vazirmatn", system-ui, sans-serif;
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+  background: var(--bg);
+  color-scheme: light;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  font-feature-settings: "cv11", "ss01";
+}
+
+:root[data-theme="dark"] {
+  --bg: var(--ink-deep);
+  --bg-elev: var(--ink);
+  --bg-hover: rgba(242, 241, 236, 0.06);
+  --bg-active: rgba(242, 241, 236, 0.11);
+  --material: rgba(31, 30, 28, 0.78);
+  --material-solid: var(--ink);
+  --border: #34332e;
+  --text: var(--paper);
+  --text-2: #c9c7bf;
+  --text-3: #a0a098;
+  --accent-text: var(--gold);
+  --danger: var(--coral);
+  --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
+  --scrim: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#app {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+input,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+p {
+  text-wrap: pretty;
+}
+
+.link {
+  cursor: pointer;
+}
+.link:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Persian/Arabic titles keep their own direction but line up with the rest of the interface. */
+[dir="auto"] {
+  text-align: start;
+}
+:root[dir="rtl"] [dir="auto"] {
+  text-align: right;
+}
+
+.ellipsis {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Icons that point somewhere (back, forward, chevrons) mirror in right-to-left. */
+:root[dir="rtl"] .flip-rtl {
+  transform: scaleX(-1);
+}
+
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--bg-active);
+  border-radius: 8px;
+  border: 3px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Translucent material for sidebar, player bar and panels (static: never animated). */
+.material {
+  background: var(--material);
+  backdrop-filter: saturate(180%) blur(24px);
+  -webkit-backdrop-filter: saturate(180%) blur(24px);
+}
+
+/* Page scaffolding shared by views (8-point grid). */
+.page {
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+/* Album and playlist pages take the colour of their artwork, fading into the page. */
+.page.tinted {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--c) 30%, var(--bg)) 0,
+    color-mix(in srgb, var(--c) 12%, var(--bg)) 360px,
+    var(--bg) 720px
+  );
+  background-attachment: local;
+}
+:root[data-theme="dark"] .page.tinted {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--c) 42%, var(--bg)) 0,
+    color-mix(in srgb, var(--c) 16%, var(--bg)) 360px,
+    var(--bg) 720px
+  );
+  background-attachment: local;
+}
+.page-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 48px 32px 24px;
+}
+.page-head h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 700;
+}
+.page-head .sub {
+  color: var(--text-2);
+  margin-top: 4px;
+}
+.section-title {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 32px 32px 16px;
+}
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 999px;
+  font-weight: 600;
+  background: var(--bg-active);
+  transition: transform 0.12s ease-out, background-color 0.15s ease-out;
+}
+.btn:hover {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn.primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.btn.primary:hover {
+  box-shadow: none;
+  filter: brightness(1.06);
+}
+.btn:disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  color: var(--text-2);
+  transition: color 0.15s ease-out, background-color 0.15s ease-out, transform 0.12s ease-out;
+}
+.icon-btn:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+.icon-btn:active {
+  transform: scale(0.92);
+}
+.icon-btn.on {
+  color: var(--accent-text);
+}
+
+.select {
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  outline: none;
+}
+
+.segmented {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--bg-active);
+}
+.segmented button {
+  height: 28px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-weight: 500;
+  color: var(--text-2);
+}
+.segmented button[aria-pressed="true"] {
+  background: var(--bg-elev);
+  color: var(--text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-2);
+  border: 1px solid var(--border);
+  white-space: nowrap;
+  direction: ltr;
+}
+.badge.hires {
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+
+.empty {
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 80px 32px;
+  color: var(--text-2);
+}
+.empty h2 {
+  color: var(--text);
+  margin: 16px 0 8px;
+  font-size: 22px;
+}
+.empty p {
+  max-width: 440px;
+  margin: 0 auto;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.fade-in {
+  animation: fade-in 0.2s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

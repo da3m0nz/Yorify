@@ -1,0 +1,115 @@
+<script lang="ts">
+  import { api, type Group, type Track } from "../lib/api";
+  import { count, t } from "../lib/i18n.svelte";
+  import { library, nav, player } from "../lib/state.svelte";
+  import Icon from "../components/Icon.svelte";
+  import TrackList from "../components/TrackList.svelte";
+
+  let { dir }: { dir: string } = $props();
+  let folders = $state<Group[]>([]);
+  let tracks = $state<Track[]>([]);
+  let roots = $state<string[]>([]);
+
+  $effect(() => {
+    library.version;
+    api.folder(dir).then((f) => {
+      folders = f.folders;
+      tracks = f.tracks;
+    });
+    api.folders().then((r) => (roots = r));
+  });
+
+  const sep = $derived(dir.includes("\\") && !dir.includes("/") ? "\\" : "/");
+  const child = (name: string) => (dir.endsWith(sep) ? dir + name : dir + sep + name);
+  // Breadcrumbs start at the library folder that holds this one.
+  const crumbs = $derived.by(() => {
+    if (!dir) return [];
+    const root = roots.filter((r) => dir === r || dir.startsWith(r + sep)).sort((a, b) => b.length - a.length)[0] ?? dir;
+    const out = [{ label: root.split(/[\\/]/).filter(Boolean).pop() ?? root, path: root }];
+    let path = root;
+    for (const part of dir.slice(root.length).split(/[\\/]/).filter(Boolean)) {
+      path = path + sep + part;
+      out.push({ label: part, path });
+    }
+    return out;
+  });
+</script>
+
+<div class="page">
+  <div class="page-head">
+    <div>
+      <h1>{t("nav.folders")}</h1>
+      {#if crumbs.length}
+        <nav class="crumbs" aria-label={t("nav.folders")}>
+          <button class="link" onclick={() => nav.go({ name: "folders", dir: "" })}>{t("nav.folders")}</button>
+          {#each crumbs as c}
+            <Icon name="chev-right" size={14} flip />
+            <button class="link" dir="auto" onclick={() => nav.go({ name: "folders", dir: c.path })}>{c.label}</button>
+          {/each}
+        </nav>
+      {/if}
+    </div>
+    {#if tracks.length}
+      <button class="btn primary" onclick={() => player.playTracks(tracks)}><Icon name="play" size={16} /> {t("action.play")}</button>
+    {/if}
+  </div>
+  {#if folders.length}
+    <div class="folders">
+      {#each folders as f (f.key)}
+        <button class="folder" title={dir ? undefined : f.key} onclick={() => nav.go({ name: "folders", dir: dir ? child(f.key) : f.key })}>
+          <Icon name="folder" size={18} />
+          <span class="ellipsis"><bdi>{dir ? f.key : (f.key.split(/[\\/]/).filter(Boolean).pop() ?? f.key)}</bdi></span>
+          {#if f.track_count}<span class="n">{count(f.track_count, "song")}</span>{/if}
+        </button>
+      {/each}
+    </div>
+  {/if}
+  {#if tracks.length}
+    <TrackList {tracks} showCover />
+  {:else if dir && !folders.length}
+    <div class="empty"><p>{t("folders.empty")}</p></div>
+  {/if}
+  <div style="height:48px"></div>
+</div>
+
+<style>
+  .crumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    margin-top: 8px;
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .folders {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 8px;
+    padding: 0 32px 16px;
+  }
+  .folder {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    height: 44px;
+    padding: 0 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-hover);
+    color: var(--text-2);
+    text-align: start;
+    min-width: 0;
+  }
+  .folder:hover {
+    background: var(--bg-active);
+  }
+  .folder span:not(.n) {
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
+  }
+  .n {
+    font-size: 12px;
+    color: var(--text-3);
+  }
+</style>

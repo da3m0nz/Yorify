@@ -1,0 +1,323 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { loadSkins } from "./lib/skins.svelte";
+  import { getCurrentWebview } from "@tauri-apps/api/webview";
+  import { api } from "./lib/api";
+  import { applyLang, i18n, name, t } from "./lib/i18n.svelte";
+  import { checkForUpdate, drag, library, modal, nav, panel, player, toast, toasts } from "./lib/state.svelte";
+  import ArtworkPicker from "./components/ArtworkPicker.svelte";
+  import TagEditor from "./components/TagEditor.svelte";
+  import Folders from "./views/Folders.svelte";
+  import Genres from "./views/Genres.svelte";
+  import GroupView from "./views/GroupView.svelte";
+  import MiniPlayer from "./views/MiniPlayer.svelte";
+  import NowPlaying from "./views/NowPlaying.svelte";
+  import SmartView from "./views/SmartView.svelte";
+  import "./lib/theme.svelte";
+  import ContextMenu from "./components/ContextMenu.svelte";
+  import Dialog from "./components/Dialog.svelte";
+  import PlayerBar from "./components/PlayerBar.svelte";
+  import { compact, layout } from "./lib/layout.svelte";
+  import QueuePanel from "./components/QueuePanel.svelte";
+  import LyricsPanel from "./components/LyricsPanel.svelte";
+  import EqPanel from "./components/EqPanel.svelte";
+  import Sidebar from "./components/Sidebar.svelte";
+  import Albums from "./views/Albums.svelte";
+  import AlbumView from "./views/AlbumView.svelte";
+  import Artists from "./views/Artists.svelte";
+  import ArtistView from "./views/ArtistView.svelte";
+  import Favorites from "./views/Favorites.svelte";
+  import Home from "./views/Home.svelte";
+  import PlaylistView from "./views/PlaylistView.svelte";
+  import Search from "./views/Search.svelte";
+  import Settings from "./views/Settings.svelte";
+  import Tools from "./views/Tools.svelte";
+  import Stats from "./views/Stats.svelte";
+  import Organize from "./components/Organize.svelte";
+  import LyricsEditor from "./components/LyricsEditor.svelte";
+  import Convert from "./components/Convert.svelte";
+  import SmartEditor from "./components/SmartEditor.svelte";
+  import Bookmarks from "./components/Bookmarks.svelte";
+  import ChapterEditor from "./components/ChapterEditor.svelte";
+  import Scheduler from "./components/Scheduler.svelte";
+  import Songs from "./views/Songs.svelte";
+
+  let sidebar = $state<ReturnType<typeof Sidebar>>();
+
+  // The mini player is the same app in a small always-on-top window.
+  const mini = location.hash === "#mini";
+
+  applyLang();
+  let dropping = $state(false);
+  onMount(() => {
+    // The chosen skin, in the main window and the mini player.
+    loadSkins();
+    player.init();
+    if (mini) return;
+    library.init();
+    // Look for a new version quietly, a little after start.
+    const timer = setTimeout(() => checkForUpdate(true), 8000);
+    // Music and folders dropped onto the window from the system.
+    const unlisten = getCurrentWebview().onDragDropEvent(async (e) => {
+      if (e.payload.type === "over" || e.payload.type === "enter") dropping = true;
+      else if (e.payload.type === "leave") dropping = false;
+      else if (e.payload.type === "drop") {
+        dropping = false;
+        const r = await api.addPaths(e.payload.paths);
+        if (r.folders) {
+          library.hasFolders = true;
+          toast(t("toast.addedFolders", { n: r.folders }));
+        }
+        if (r.track_ids.length) {
+          player.playIds(r.track_ids);
+          toast(t("toast.playingDropped"));
+        }
+        library.version++;
+      }
+    });
+    return () => {
+      clearTimeout(timer);
+      unlisten.then((f) => f());
+    };
+  });
+
+  // Keep the tray / menu bar menu and tooltip in step with the song and language.
+  $effect(() => {
+    if (mini) return;
+    const tr = player.track;
+    const text = tr ? `${tr.title} — ${name(tr.artist)}` : "";
+    i18n.lang;
+    api
+      .updateTray(text, player.s.playing, {
+        show: t("tray.show"),
+        play: t("action.play"),
+        pause: t("action.pause"),
+        next: t("player.next"),
+        prev: t("player.previous"),
+        mini: t("tray.mini"),
+        quit: t("tray.quit"),
+      })
+      .catch(() => {});
+  });
+
+  // Rebuilt per route so each page starts scrolled to the top.
+  // Typing a search changes the route; keep the same page so the search box keeps focus.
+  const routeKey = $derived(nav.current.name === "search" ? "search" : JSON.stringify(nav.current));
+
+  function onKey(e: KeyboardEvent) {
+    if (mini) {
+      if (e.code === "Space") {
+        e.preventDefault();
+        player.toggle();
+      }
+      return;
+    }
+    const typing = (e.target as HTMLElement)?.closest("input, textarea, select");
+    const mod = e.metaKey || e.ctrlKey;
+    if (mod && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      sidebar?.focusSearch();
+    } else if (typing) {
+      return;
+    } else if (e.code === "Space") {
+      e.preventDefault();
+      player.toggle();
+    } else if (mod && e.key === "ArrowRight") player.next();
+    else if (mod && e.key === "ArrowLeft") player.prev();
+    else if (mod && e.key === "ArrowUp") {
+      e.preventDefault();
+      player.setVolume(Math.min(1, player.s.volume + 0.05));
+    } else if (mod && e.key === "ArrowDown") {
+      e.preventDefault();
+      player.setVolume(Math.max(0, player.s.volume - 0.05));
+    } else if (e.shiftKey && e.key === "ArrowRight") player.seek(Math.min(player.s.duration_ms, player.position + 10000));
+    else if (e.shiftKey && e.key === "ArrowLeft") player.seek(Math.max(0, player.position - 10000));
+    else if (e.altKey && e.key === "ArrowLeft") nav.back();
+    else if (e.key === "Backspace" && nav.canBack) nav.back();
+  }
+</script>
+
+<svelte:window onkeydown={onKey} oncontextmenu={(e) => e.preventDefault()} onmouseup={(e) => {
+  // Mouse back/forward buttons.
+  if (mini) return;
+  if (e.button === 3) nav.back();
+  if (e.button === 4) nav.forward();
+}} />
+
+{#if mini}
+  <MiniPlayer />
+{:else}
+
+<div class="app" class:floating={layout.floating} class:compact={compact()}>
+  <div class="body">
+    <Sidebar bind:this={sidebar} />
+    <main>
+      {#key routeKey}
+        {@const r = nav.current}
+        {#if r.name === "home"}<Home />
+        {:else if r.name === "albums"}<Albums />
+        {:else if r.name === "album"}<AlbumView id={r.id} />
+        {:else if r.name === "artists"}<Artists />
+        {:else if r.name === "artist"}<ArtistView artist={r.artist} />
+        {:else if r.name === "songs"}<Songs />
+        {:else if r.name === "search"}<Search q={r.q} />
+        {:else if r.name === "playlist"}<PlaylistView id={r.id} />
+        {:else if r.name === "favorites"}<Favorites />
+        {:else if r.name === "settings"}<Settings />
+        {:else if r.name === "tools"}<Tools />
+        {:else if r.name === "stats"}<Stats />
+        {:else if r.name === "genres"}<Genres />
+        {:else if r.name === "group"}<GroupView kind={r.kind} key={r.key} />
+        {:else if r.name === "folders"}<Folders dir={r.dir} />
+        {:else if r.name === "smart"}<SmartView id={r.id} />
+        {:else if r.name === "now"}<NowPlaying />
+        {/if}
+      {/key}
+      <div class="drag-strip" data-tauri-drag-region></div>
+      {#if layout.floating}<PlayerBar floating />{/if}
+    </main>
+    {#if panel.open === "queue"}<QueuePanel />
+    {:else if panel.open === "lyrics"}<LyricsPanel />
+    {:else if panel.open === "eq"}<EqPanel />
+    {/if}
+  </div>
+  {#if !layout.floating}<PlayerBar />{/if}
+</div>
+
+<ContextMenu />
+<Dialog />
+
+<div class="toasts" role="status" aria-live="polite">
+  {#each toasts.list as t (t.id)}
+    <div class="toast">{t.text}</div>
+  {/each}
+</div>
+
+{#if player.s.error && !player.s.playing}
+  <div class="error" role="alert" title={player.s.error}>{t("player.error", { error: player.s.error })}</div>
+{/if}
+
+{#if modal.tags}{#key modal.tags}<TagEditor ids={modal.tags} />{/key}{/if}
+{#if modal.lyrics != null}{#key modal.lyrics}<LyricsEditor id={modal.lyrics} />{/key}{/if}
+{#if modal.convert}{#key modal.convert}<Convert ids={modal.convert} />{/key}{/if}
+{#if modal.smart != null}{#key modal.smart}<SmartEditor id={modal.smart} />{/key}{/if}
+{#if modal.bookmarks}<Bookmarks />{/if}
+{#if modal.schedule}<Scheduler />{/if}
+{#if modal.chapters != null}{#key modal.chapters}<ChapterEditor id={modal.chapters} />{/key}{/if}
+{#if modal.organize}{#key modal.organize}<Organize ids={modal.organize} />{/key}{/if}
+{#if modal.artwork}{#key modal.artwork}<ArtworkPicker albumId={modal.artwork.albumId} title={modal.artwork.title} />{/key}{/if}
+
+{#if drag.active}
+  <div class="ghost" style="transform:translate({drag.x + 12}px,{drag.y + 12}px)" dir="auto">{drag.label}</div>
+{/if}
+{#if dropping}
+  <div class="dropzone" aria-hidden="true"><div class="drop-msg">{t("drop.hint")}</div></div>
+{/if}
+{/if}
+
+<style>
+  .app {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+  }
+  .body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  main {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    container: main / inline-size;
+  }
+  /* Room under the last rows, so the floating bar never hides them. */
+  .app.floating {
+    --player-h: 104px;
+  }
+  .app.floating main :global(.page) {
+    padding-bottom: 104px;
+  }
+  .drag-strip {
+    position: absolute;
+    top: 0;
+    left: 0;
+    inset-inline-end: 16px;
+    height: 32px;
+  }
+  .toasts {
+    position: fixed;
+    bottom: calc(var(--player-h) + 16px);
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    z-index: var(--z-toast);
+    pointer-events: none;
+  }
+  .toast {
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: var(--text);
+    color: var(--bg);
+    box-shadow: var(--shadow);
+    font-size: 13px;
+    font-weight: 500;
+    animation: fade-in 0.2s ease-out;
+  }
+  .ghost {
+    position: fixed;
+    top: 0;
+    left: 0;
+    z-index: var(--z-toast);
+    max-width: 280px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background: var(--accent);
+    color: var(--on-accent);
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    pointer-events: none;
+    box-shadow: var(--shadow);
+  }
+  .dropzone {
+    position: fixed;
+    inset: 8px;
+    z-index: var(--z-dialog);
+    display: grid;
+    place-items: center;
+    border: 2px dashed var(--accent);
+    border-radius: var(--radius-lg);
+    background: color-mix(in srgb, var(--bg) 70%, transparent);
+    pointer-events: none;
+  }
+  .drop-msg {
+    padding: 12px 20px;
+    border-radius: var(--radius);
+    background: var(--bg-elev);
+    font-weight: 600;
+    box-shadow: var(--shadow);
+  }
+  .error {
+    position: fixed;
+    top: 16px;
+    inset-inline-end: 16px;
+    max-width: 440px;
+    padding: 8px 16px;
+    border-radius: var(--radius-sm);
+    background: var(--coral-deep);
+    color: #fff;
+    font-size: 13px;
+    z-index: var(--z-toast);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+</style>

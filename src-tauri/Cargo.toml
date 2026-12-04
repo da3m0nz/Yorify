@@ -1,0 +1,76 @@
+[package]
+name = "yorify"
+version = "1.0.0"
+description = "A fast, beautiful player for your own music library"
+authors = ["YoRHa Software"]
+license = "GPL-3.0-or-later"
+edition = "2021"
+
+[lib]
+name = "yorify_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.32", features = ["bundled"] }
+lofty = "0.22"
+walkdir = "2"
+rayon = "1"
+rustfft = "6"
+mp3lame-encoder = "0.3"
+flacenc = "0.5"
+rubato = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+rodio = { version = "0.20", default-features = false }
+symphonia = { version = "0.6", features = ["all"] }
+symphonia-codec-wavpack = "0.1.1"
+symphonia-opus = "0.1.3"
+ape-decoder = "0.3.2"
+dsd-file = "0.1.0"
+dsd-pcm = "0.1.0"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "gif"] }
+fastrand = "2"
+parking_lot = "0.12"
+log = "0.4"
+fast_image_resize = { version = "5", features = ["image"] }
+jpeg-encoder = { version = "0.7.1", features = ["simd"] }
+jpeg-decoder = "0.3.2"
+souvlaki = { version = "0.9.3", default-features = false, features = ["use_zbus"] }
+encoding_rs = "0.8.44"
+ebur128 = "0.1.11"
+notify-debouncer-mini = "0.8.0"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+tauri-plugin-opener = "2"
+reqwest = { version = "0.13", default-features = false, features = ["json", "query", "form"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
+md-5 = "0.10"
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+vorbis_rs = "0.5"
+ogg = "0.9"
+opus = "0.4"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+# The audio chain (speed, EQ, stereo) runs per sample: even development builds
+# need some optimization to keep up with real time.
+[profile.dev]
+opt-level = 1
+
+# WASAPI exclusive mode (bit-perfect output) on Windows.
+[target.'cfg(target_os = "windows")'.dependencies]
+wasapi = "0.28"

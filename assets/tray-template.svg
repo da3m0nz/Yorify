@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
+  <!-- macOS menu bar template: black on transparent; the system tints it. Sleeve + record. -->
+  <circle cx="27" cy="22" r="12.5" fill="none" stroke="#000" stroke-width="3"/>
+  <circle cx="27" cy="22" r="3" fill="#000"/>
+  <rect x="4" y="11" width="22" height="22" rx="3" fill="#000"/>
+</svg>
