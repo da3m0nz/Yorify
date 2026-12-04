@@ -41,7 +41,8 @@
     if (!rows.length || !playingThis) return;
     rows[cursor].time = Math.round(player.position);
     if (cursor < rows.length - 1) cursor++;
-    list?.querySelector<HTMLElement>(`[data-i="${cursor}"]`)?.scrollIntoView({ block: "center" });
+    const el = list?.querySelector<HTMLElement>(`[data-i="${cursor}"]`);
+    if (list && el) list.scrollTo({ top: el.offsetTop - list.clientHeight / 2 });
   }
 
   function nudge(i: number, ms: number) {
@@ -51,8 +52,11 @@
   }
 
   function key(e: KeyboardEvent) {
-    if (step !== "sync" || (e.target as HTMLElement)?.closest("input, textarea")) return;
+    const target = e.target as HTMLElement | null;
+    if (step !== "sync" || target?.closest("input, textarea, select")) return;
     if (e.key === "Enter") {
+      // A focused button handles Enter itself.
+      if (target?.closest("button")) return;
       e.preventDefault();
       e.stopPropagation();
       tap();
@@ -103,8 +107,9 @@
   }
 </script>
 
-<!-- svelte-ignore a11y_no_static_element_interactions -->
-<div onkeydown={key}>
+<!-- In the capture phase, so the editor's keys win over the app's shortcuts wherever focus is. -->
+<svelte:window onkeydowncapture={key} />
+<div>
   <Modal title={t("lyricsEdit.title")} wide onclose={() => (modal.lyrics = null)}>
     <div class="steps" role="tablist">
       <button role="tab" aria-selected={step === "text"} class:on={step === "text"} onclick={() => (step = "text")}>1. {t("lyricsEdit.words")}</button>
@@ -212,6 +217,7 @@
     opacity: 0.7;
   }
   .rows {
+    position: relative;
     list-style: none;
     margin: 0;
     padding: 4px;

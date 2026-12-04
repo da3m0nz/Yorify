@@ -73,7 +73,10 @@
     const i = active;
     if (i < 0 || !scroller || performance.now() < userScrollUntil) return;
     const el = scroller.querySelector<HTMLElement>(`[data-i="${i}"]`);
-    el?.scrollIntoView({ block: "center", behavior: reduceMotion.matches ? "auto" : "smooth" });
+    if (!el) return;
+    // Scroll only the lyrics, never the page around them.
+    const top = el.offsetTop - scroller.clientHeight / 2 + el.clientHeight / 2;
+    scroller.scrollTo({ top, behavior: reduceMotion.matches ? "auto" : "smooth" });
   });
 
   const sourceLabel = (s: Lyrics["source"]) =>
@@ -140,6 +143,7 @@
 
 <style>
   .scroll {
+    position: relative;
     flex: 1;
     height: 100%;
     overflow-y: auto;
