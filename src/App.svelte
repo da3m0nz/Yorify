@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { loadSkins } from "./lib/skins.svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { api } from "./lib/api";
   import { applyLang, i18n, name, t } from "./lib/i18n.svelte";
@@ -43,6 +44,8 @@
   applyLang();
   let dropping = $state(false);
   onMount(() => {
+    // The chosen skin, in the main window and the mini player.
+    loadSkins();
     player.init();
     if (mini) return;
     library.init();

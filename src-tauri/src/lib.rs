@@ -14,6 +14,7 @@ pub mod organize;
 pub mod output;
 pub mod player;
 pub mod scanner;
+pub mod skins;
 pub mod spectrum;
 pub mod stereo;
 pub mod tags;
@@ -248,6 +249,8 @@ pub fn run() {
             commands::set_sleep,
             commands::get_listening,
             commands::save_lyrics,
+            commands::list_skins,
+            commands::open_skins_folder,
             commands::set_spectrum,
             commands::set_stop_after,
             commands::set_rating,

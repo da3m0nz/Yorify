@@ -26,6 +26,7 @@
   import { checkForUpdate, confirmAction, nav, player, RELEASES_URL, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
   import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
+  import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
   import Icon from "../components/Icon.svelte";
 
   let folders = $state<string[]>([]);
@@ -48,6 +49,7 @@
   }
 
   const themes: ThemePref[] = ["system", "light", "dark"];
+  loadSkins();
   let tintNow = $state(localStorage.getItem("tintNow") !== "0");
 
   // ---- audio
@@ -181,6 +183,21 @@
         <button aria-pressed={i18n.lang === "fa"} onclick={() => setLang("fa")} lang="fa">فارسی</button>
       </div>
     </div>
+    <div class="setting">
+      <span>{t("settings.skin")}</span>
+      <div class="row">
+        <select class="select" value={skins.current} onchange={(e) => setSkin((e.target as HTMLSelectElement).value)} aria-label={t("settings.skin")}>
+          <option value="">{t("settings.skinDefault")}</option>
+          {#each skins.list as s}<option value={s.id}>{s.name}{s.author ? ` — ${s.author}` : ""}</option>{/each}
+        </select>
+        <button class="btn" onclick={() => api.openSkinsFolder()}>{t("settings.skinFolder")}</button>
+        <button class="icon-btn" aria-label={t("settings.skinReload")} title={t("settings.skinReload")} onclick={loadSkins}><Icon name="refresh" size={16} /></button>
+      </div>
+    </div>
+    <p class="hint">{t("settings.skinText")}</p>
+    {#each skins.problems as [file, why]}
+      <p class="hint error-text"><bdi>{file}</bdi>: <bdi>{why}</bdi></p>
+    {/each}
     <label class="setting">
       <span>{t("settings.tintNow")}</span>
       <input

@@ -434,6 +434,23 @@ pub async fn save_lyrics(s: State<'_, AppState>, id: i64, text: String) -> R<Str
     Ok("app".into())
 }
 
+// ---------------- skins ----------------
+
+#[tauri::command]
+pub async fn list_skins(s: State<'_, AppState>) -> R<crate::skins::Skins> {
+    Ok(crate::skins::list(&s.data_dir.join("skins")))
+}
+
+#[tauri::command]
+pub fn open_skins_folder(s: State<AppState>, app: AppHandle) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = s.data_dir.join("skins");
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(e)
+}
+
 // ---------------- equalizer ----------------
 
 #[tauri::command]

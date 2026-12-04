@@ -217,6 +217,14 @@ export interface Listening {
   years: number[];
 }
 
+export interface Skin {
+  id: string;
+  name: string;
+  author: string | null;
+  light: Record<string, string>;
+  dark: Record<string, string>;
+}
+
 export interface Move {
   id: number;
   from: string;
@@ -271,6 +279,8 @@ export const api = {
   listening: (from: number, to: number, utcOffset: number) =>
     invoke<Listening>("get_listening", { from, to, utcOffset }),
   saveLyrics: (id: number, text: string) => invoke<"file" | "app">("save_lyrics", { id, text }),
+  skins: () => invoke<{ folder: string; skins: Skin[]; problems: [string, string][] }>("list_skins"),
+  openSkinsFolder: () => invoke<void>("open_skins_folder"),
   setSpectrum: (on: boolean) => invoke<void>("set_spectrum", { on }),
   setStopAfter: (on: boolean) => invoke<void>("set_stop_after", { on }),
   next: () => invoke<void>("next"),
