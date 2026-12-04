@@ -33,7 +33,7 @@
     <Cover id={cover?.id} has={!!cover} size="180px" round shadow />
     <div>
       <div class="kind">{t("kind.artist")}</div>
-      <h1 dir="auto">{name(artist)}</h1>
+      <h1><bdi>{name(artist)}</bdi></h1>
       <div class="facts"><bdi>{count(albums.length, "album")}</bdi>{sep()}<bdi>{count(songs, "song")}</bdi></div>
       <div class="buttons">
         <button class="btn primary" onclick={() => playAll(false)}><Icon name="play" size={16} /> {t("action.play")}</button>

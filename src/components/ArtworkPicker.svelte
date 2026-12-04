@@ -55,8 +55,8 @@
       {#each choices as c}
         <button class="choice" disabled={busy} onclick={() => use(c.full, null)} aria-label="{c.artist} — {c.title}">
           <img src={c.preview} alt="" loading="lazy" />
-          <span class="t ellipsis" dir="auto">{c.title}</span>
-          <span class="a ellipsis" dir="auto">{c.artist}</span>
+          <span class="t ellipsis"><bdi>{c.title}</bdi></span>
+          <span class="a ellipsis"><bdi>{c.artist}</bdi></span>
         </button>
       {/each}
     </div>

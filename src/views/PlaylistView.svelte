@@ -65,7 +65,7 @@
       </div>
       <div>
         <div class="kind">{t("kind.playlist")}</div>
-        <h1 dir="auto">{pl.name}</h1>
+        <h1><bdi>{pl.name}</bdi></h1>
         <div class="facts">{count(tracks.length, "song")}{sep()}{longDuration(tracks.reduce((n, tr) => n + tr.duration_ms, 0))}</div>
         <div class="buttons">
           <button class="btn primary" disabled={!tracks.length} onclick={() => player.playTracks(tracks)}><Icon name="play" size={16} /> {t("action.play")}</button>

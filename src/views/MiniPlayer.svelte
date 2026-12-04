@@ -15,8 +15,8 @@
 <div class="mini" data-tauri-drag-region>
   <Cover id={tr?.album_id} has={!!tr?.has_cover} size="72px" radius="10px" />
   <div class="info" data-tauri-drag-region>
-    <div class="title ellipsis" dir="auto" data-tauri-drag-region>{tr?.title ?? t("player.nothing")}</div>
-    <div class="artist ellipsis" dir="auto" data-tauri-drag-region>{tr ? name(tr.artist) : ""}</div>
+    <div class="title ellipsis" data-tauri-drag-region><bdi>{tr?.title ?? t("player.nothing")}</bdi></div>
+    <div class="artist ellipsis" data-tauri-drag-region><bdi>{tr ? name(tr.artist) : ""}</bdi></div>
     <div class="controls" dir="ltr">
       <button class="icon-btn" aria-label={t("player.previous")} onclick={player.prev}><Icon name="prev" size={18} /></button>
       <button class="play" aria-label={s.playing ? t("action.pause") : t("action.play")} onclick={player.toggle}>

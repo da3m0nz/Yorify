@@ -50,16 +50,16 @@
     <Cover id={album.id} has={album.has_cover} shadow />
     <button class="play" aria-label="{t('action.play')}: {album.title}" onclick={(e) => play(e)}><Icon name="play" size={20} /></button>
   </div>
-  <div class="title ellipsis" dir="auto" title={album.title}>{name(album.title)}</div>
+  <div class="title ellipsis" title={album.title}><bdi>{name(album.title)}</bdi></div>
   {#if showArtist}
-    <div class="artist ellipsis" dir="auto">
+    <div class="artist ellipsis">
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
       <span
         class="link"
         onclick={(e) => {
           e.stopPropagation();
           nav.go({ name: "artist", artist: album.artist });
-        }}>{name(album.artist)}</span
+        }}><bdi>{name(album.artist)}</bdi></span
       >
     </div>
   {:else if album.year}

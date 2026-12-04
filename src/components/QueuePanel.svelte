@@ -36,8 +36,8 @@
       <div class="item current">
         <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
         <div class="meta">
-          <div class="ti ellipsis" dir="auto">{tr.title}</div>
-          <div class="a ellipsis" dir="auto">{name(tr.artist)}</div>
+          <div class="ti ellipsis"><bdi>{tr.title}</bdi></div>
+          <div class="a ellipsis"><bdi>{name(tr.artist)}</bdi></div>
         </div>
         <NowBars playing={player.s.playing} />
       </div>
@@ -55,8 +55,8 @@
         >
           <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
           <div class="meta">
-            <div class="ti ellipsis" dir="auto">{tr.title}</div>
-            <div class="a ellipsis" dir="auto">{name(tr.artist)}</div>
+            <div class="ti ellipsis"><bdi>{tr.title}</bdi></div>
+            <div class="a ellipsis"><bdi>{name(tr.artist)}</bdi></div>
           </div>
           <span class="d tabular">{time(tr.duration_ms)}</span>
           <button class="rm" aria-label={t("action.remove")} onclick={() => api.removeFromQueue(idx + 1 + i)}>

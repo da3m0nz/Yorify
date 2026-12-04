@@ -139,7 +139,7 @@
           ])}
       >
         <Icon name="list" size={17} />
-        <span class="ellipsis" dir="auto">{p.name}</span>
+        <span class="ellipsis"><bdi>{p.name}</bdi></span>
       </button>
     {:else}
       <p class="hint">{t("nav.playlistHint")}</p>

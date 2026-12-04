@@ -28,7 +28,7 @@
     }}
   >
     <header>
-      <h2 id="modal-title" dir="auto">{title}</h2>
+      <h2 id="modal-title"><bdi>{title}</bdi></h2>
       <button class="icon-btn" aria-label={t("action.close")} onclick={onclose}><Icon name="close" size={16} /></button>
     </header>
     <div class="body">{@render children()}</div>

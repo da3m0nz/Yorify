@@ -24,7 +24,7 @@
   {#snippet item(a)}
     <button class="artist" onclick={() => nav.go({ name: "artist", artist: a.name })}>
       <Cover id={a.cover_album_id} has={a.cover_album_id != null} round shadow />
-      <div class="name ellipsis" dir="auto">{name(a.name)}</div>
+      <div class="name ellipsis"><bdi>{name(a.name)}</bdi></div>
       <div class="count">{count(a.album_count, "album")}</div>
     </button>
   {/snippet}

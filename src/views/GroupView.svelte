@@ -21,7 +21,7 @@
 <div class="page">
   <div class="page-head">
     <div>
-      <h1 dir="auto">{kind === "decade" ? t("genres.decade", { d: digits(key) }) : key}</h1>
+      <h1><bdi>{kind === "decade" ? t("genres.decade", { d: digits(key) }) : key}</bdi></h1>
       <div class="sub">{count(albums.length, "album")}</div>
     </div>
     {#if albums.length}

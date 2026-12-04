@@ -10,6 +10,14 @@
   const tr = $derived(player.track);
   const s = $derived(player.s);
   let lastVolume = 0.8;
+  const pillLabel = $derived(
+    [
+      s.stop_after ? t("sleep.endOfSong") : s.sleep_ms ? t("sleep.left", { n: Math.ceil(s.sleep_ms / 60000) }) : "",
+      s.speed !== 1 ? `${t("speed.label")} ${num(s.speed)}×` : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
+  );
 
   function toggleMute() {
     if (s.volume > 0) {
@@ -26,9 +34,9 @@
         <Cover id={tr.album_id} has={tr.has_cover} size="56px" radius="8px" />
       </button>
       <div class="meta">
-        <div class="title ellipsis" dir="auto">{tr.title}</div>
+        <div class="title ellipsis"><bdi>{tr.title}</bdi></div>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="artist ellipsis" dir="auto">
+        <div class="artist ellipsis">
           <bdi class="link" onclick={() => nav.go({ name: "artist", artist: tr.artist })}>{name(tr.artist)}</bdi>
           <span class="dot" aria-hidden="true">·</span>
           <bdi class="link" onclick={() => nav.go({ name: "album", id: tr.album_id })}>{name(tr.album)}</bdi>
@@ -101,29 +109,26 @@
           .join(" · ")}>{quality(tr)}{s.exclusive ? " · EX" : ""}</span
       >
     {/if}
-    {#if s.speed !== 1}
-      <button class="pill" onclick={(e) => openMenu(e, playbackMenu())} aria-label={t("speed.label")}>{num(s.speed)}×</button>
-    {/if}
-    {#if s.sleep_ms || s.stop_after}
-      <button
-        class="pill"
-        onclick={(e) => openMenu(e, playbackMenu())}
-        aria-label={s.stop_after ? t("sleep.endOfSong") : t("sleep.left", { n: Math.ceil((s.sleep_ms ?? 0) / 60000) })}
-        title={s.stop_after ? t("sleep.endOfSong") : t("sleep.left", { n: Math.ceil((s.sleep_ms ?? 0) / 60000) })}
-      >
-        <Icon name="moon" size={14} />
-        {#if !s.stop_after}<span class="tabular">{num(Math.ceil((s.sleep_ms ?? 0) / 60000))}</span>{/if}
-      </button>
-    {/if}
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>
       <Icon name="lyrics" size={18} />
     </button>
     <button class="icon-btn" class:on={panel.open === "eq"} aria-label={t("player.equalizer")} aria-pressed={panel.open === "eq"} onclick={() => togglePanel("eq")}>
       <Icon name="sliders" size={18} />
     </button>
-    <button class="icon-btn" aria-label={t("player.more")} title={t("player.more")} onclick={(e) => openMenu(e, playbackMenu())}>
-      <Icon name="more" size={18} />
-    </button>
+    {#if s.speed !== 1 || s.sleep_ms || s.stop_after}
+      <!-- Sleep timer and speed, when set, in place of the "more" button. -->
+      <button class="pill" onclick={(e) => openMenu(e, playbackMenu())} aria-label={pillLabel}>
+        {#if s.sleep_ms || s.stop_after}
+          <Icon name="moon" size={14} />
+          {#if s.sleep_ms && !s.stop_after}<span class="tabular">{num(Math.ceil(s.sleep_ms / 60000))}</span>{/if}
+        {/if}
+        {#if s.speed !== 1}<span class="tabular" dir="ltr">{num(s.speed)}×</span>{/if}
+      </button>
+    {:else}
+      <button class="icon-btn" aria-label={t("player.more")} title={t("player.more")} onclick={(e) => openMenu(e, playbackMenu())}>
+        <Icon name="more" size={18} />
+      </button>
+    {/if}
     <button class="icon-btn" aria-label={t("player.mini")} title={t("player.mini")} onclick={() => api.toggleMini()}>
       <Icon name="mini" size={18} />
     </button>
@@ -144,7 +149,7 @@
     position: relative;
     z-index: var(--z-chrome);
     display: grid;
-    grid-template-columns: minmax(200px, 1fr) minmax(320px, 1.3fr) minmax(200px, 1fr);
+    grid-template-columns: minmax(180px, 1fr) minmax(300px, 1.3fr) auto;
     align-items: center;
     gap: 24px;
     height: var(--player-h);
@@ -257,12 +262,14 @@
     color: var(--accent-text);
     font-size: 12px;
     font-weight: 600;
+    white-space: nowrap;
   }
   .volume {
     display: flex;
     align-items: center;
     gap: 4px;
     width: 136px;
+    flex-shrink: 0;
   }
   .volume :global(.slider) {
     flex: 1;

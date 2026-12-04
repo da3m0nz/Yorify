@@ -34,10 +34,10 @@
       <Cover id={album.id} has={album.has_cover} size="232px" radius="var(--radius)" shadow />
       <div class="info">
         <div class="kind">{t("kind.album")}</div>
-        <h1 dir="auto">{name(album.title)}</h1>
+        <h1><bdi>{name(album.title)}</bdi></h1>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-        <div class="artist link" dir="auto" onclick={() => album && nav.go({ name: "artist", artist: album.artist })}>
-          {name(album.artist)}
+        <div class="artist link" onclick={() => album && nav.go({ name: "artist", artist: album.artist })}>
+          <bdi>{name(album.artist)}</bdi>
         </div>
         <div class="facts">
           <!-- Each fact is isolated so Latin and Persian text keep their order. -->

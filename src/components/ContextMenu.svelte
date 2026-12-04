@@ -66,7 +66,7 @@
             role={it.checked != null ? "menuitemradio" : "menuitem"}
             aria-checked={it.checked ?? undefined}
             onclick={() => run(it)}
-            ><span class="check" aria-hidden="true">{it.checked ? "✓" : ""}</span><span class="ellipsis" dir="auto">{it.label}</span></button
+            ><span class="check" aria-hidden="true">{it.checked ? "✓" : ""}</span><span class="ellipsis"><bdi>{it.label}</bdi></span></button
           >
         {/if}
       {/each}
@@ -75,6 +75,10 @@
 {/if}
 
 <style>
+  .check + .ellipsis {
+    flex: 1;
+    text-align: start;
+  }
   .check {
     display: inline-block;
     width: 16px;

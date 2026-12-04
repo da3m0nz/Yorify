@@ -22,7 +22,7 @@
       <button class="tile" onclick={() => nav.go({ name: "group", kind: "genre", key: g.key })}>
         <Cover id={g.cover_album_id} has={g.cover_album_id != null} size="56px" radius="8px" />
         <span class="txt">
-          <span class="name ellipsis" dir="auto">{g.key}</span>
+          <span class="name ellipsis"><bdi>{g.key}</bdi></span>
           <span class="sub">{count(g.album_count, "album")}{sep()}{count(g.track_count, "song")}</span>
         </span>
       </button>

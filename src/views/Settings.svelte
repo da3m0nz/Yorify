@@ -289,7 +289,7 @@
             oninput={(v) => (audio!.speed = Math.round((v + 0.5) * 20) / 20)}
             onchange={saveAudio}
           />
-          <span class="val tabular">{digits(audio.speed.toFixed(2))}×</span>
+          <span class="val tabular">{num(audio.speed)}×</span>
         </div>
       </div>
       <p class="hint">{t("settings.speedText")}</p>
@@ -503,6 +503,10 @@
     font-size: 13px;
     color: var(--text-2);
     text-align: end;
+  }
+  .setting :global(.btn) {
+    white-space: nowrap;
+    flex-shrink: 0;
   }
   .lr {
     font-size: 12px;

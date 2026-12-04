@@ -37,7 +37,7 @@
         {#each res.artists as a (a.name)}
           <button class="artist" onclick={() => nav.go({ name: "artist", artist: a.name })}>
             <Cover id={a.cover_album_id} has={a.cover_album_id != null} size="56px" round />
-            <span class="ellipsis" dir="auto">{name(a.name)}</span>
+            <span class="ellipsis"><bdi>{name(a.name)}</bdi></span>
           </button>
         {/each}
       </div>
