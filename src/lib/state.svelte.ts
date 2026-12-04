@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { api, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
+import { api, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
 
 // ---------------- navigation ----------------
@@ -244,6 +244,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
     })),
   };
   const rename: MenuItem = { label: t("action.renameFiles"), action: () => openOrganize(ids) };
+  const convert: MenuItem = { label: t("action.convert"), action: () => (modal.convert = ids) };
   const one = tracks.length === 1 ? tracks[0] : null;
   const items: MenuItem[] = [
     { label: t("action.playNext"), action: () => api.enqueue(ids, true).then(() => toast(t("toast.playingNext"))) },
@@ -287,11 +288,12 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       rating,
       editInfo,
       rename,
+      convert,
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, rename);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, rename, convert);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
 }
@@ -388,12 +390,50 @@ export const modal = $state<{
   artwork: { albumId: number; title: string } | null;
   organize: number[] | null;
   lyrics: number | null;
+  convert: number[] | null;
 }>({
   tags: null,
   artwork: null,
   organize: null,
   lyrics: null,
+  convert: null,
 });
+
+/** A conversion running in the background, or the result of the last one. */
+export const conversion = $state<{ running: boolean; done: number; total: number; result: ConvertDone | null }>({
+  running: false,
+  done: 0,
+  total: 0,
+  result: null,
+});
+
+let convertListening = false;
+export async function startConvert(ids: number[], format: Parameters<typeof api.convert>[1], dest: string, pattern: string) {
+  if (!convertListening) {
+    convertListening = true;
+    await listen<{ done: number; total: number }>("convert-progress", (e) => {
+      conversion.done = e.payload.done;
+      conversion.total = e.payload.total;
+    });
+    await listen<{ Ok?: ConvertDone; Err?: string }>("convert-done", (e) => {
+      conversion.running = false;
+      const r = e.payload.Ok;
+      if (!r) return toast(e.payload.Err ?? "");
+      conversion.result = r;
+      if (r.failed.length) toast(t("convert.failed", { n: r.failed.length, why: r.failed[0][1] }));
+    });
+  }
+  conversion.result = null;
+  conversion.done = 0;
+  conversion.total = ids.length;
+  conversion.running = true;
+  try {
+    await api.convert(ids, format, dest, pattern);
+  } catch (e) {
+    conversion.running = false;
+    toast(String(e));
+  }
+}
 
 /** Bumped when lyrics are saved, so the lyrics view reloads them. */
 export const lyricsState = $state({ version: 0 });

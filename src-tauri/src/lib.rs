@@ -1,4 +1,5 @@
 mod commands;
+pub mod convert;
 pub mod cue;
 pub mod db;
 pub mod decoder;
@@ -40,6 +41,8 @@ pub struct AppState {
     pub watcher: watcher::LibraryWatcher,
     pub loudness_running: Arc<AtomicBool>,
     pub loudness_cancel: Arc<AtomicBool>,
+    pub converting: Arc<AtomicBool>,
+    pub convert_cancel: Arc<AtomicBool>,
     pub eq: Arc<eq::Equalizer>,
     pub audio: parking_lot::Mutex<player::AudioSettings>,
     pub lastfm: Arc<lastfm::Lastfm>,
@@ -148,6 +151,8 @@ pub fn run() {
                 watcher: watcher::LibraryWatcher::default(),
                 loudness_running: Arc::new(AtomicBool::new(false)),
                 loudness_cancel: Arc::new(AtomicBool::new(false)),
+                converting: Arc::new(AtomicBool::new(false)),
+                convert_cancel: Arc::new(AtomicBool::new(false)),
                 eq: equalizer,
                 audio: parking_lot::Mutex::new(audio),
                 lastfm,
@@ -249,6 +254,9 @@ pub fn run() {
             commands::set_sleep,
             commands::get_listening,
             commands::save_lyrics,
+            commands::convert_songs,
+            commands::cancel_convert,
+            commands::open_folder,
             commands::list_skins,
             commands::open_skins_folder,
             commands::set_spectrum,

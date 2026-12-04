@@ -111,6 +111,14 @@ fn rows(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<Row>> {
     Ok(out)
 }
 
+/// Each song's name from its tags by `pattern` (relative, without extension).
+pub fn named(db: &Db, ids: &[i64], pattern: &str) -> rusqlite::Result<Vec<(i64, PathBuf)>> {
+    Ok(rows(db, ids)?
+        .into_iter()
+        .map(|r| (r.id, fill(pattern, &r)))
+        .collect())
+}
+
 /// The library folder a file is in (the deepest one), or the file's own folder.
 fn root_of<'a>(path: &Path, roots: &'a [PathBuf]) -> Option<&'a Path> {
     roots

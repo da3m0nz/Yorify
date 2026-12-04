@@ -570,6 +570,58 @@ pub fn cancel_loudness(s: State<AppState>) {
     s.loudness_cancel.store(true, Ordering::SeqCst);
 }
 
+// ---------------- converting ----------------
+
+/// Converts songs in the background; reports with "convert-progress" and "convert-done".
+#[tauri::command]
+pub fn convert_songs(
+    s: State<AppState>,
+    app: AppHandle,
+    ids: Vec<i64>,
+    format: crate::convert::Format,
+    dest: String,
+    pattern: String,
+) -> R<()> {
+    if s.converting.swap(true, Ordering::SeqCst) {
+        return Err("A conversion is already running.".into());
+    }
+    s.convert_cancel.store(false, Ordering::SeqCst);
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let running = s.converting.clone();
+    let cancel = s.convert_cancel.clone();
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+        let progress = move |p: crate::convert::Progress| {
+            let _ = app2.emit("convert-progress", p);
+        };
+        let r = crate::convert::convert(
+            &db,
+            &covers,
+            &ids,
+            format,
+            std::path::Path::new(&dest),
+            &pattern,
+            &cancel,
+            &progress,
+        );
+        running.store(false, Ordering::SeqCst);
+        let _ = app.emit("convert-done", r.map_err(|e| e.to_string()));
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_convert(s: State<AppState>) {
+    s.convert_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn open_folder(app: AppHandle, path: String) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_path(path, None::<&str>).map_err(e)
+}
+
 // ---------------- browsing ----------------
 
 #[derive(Serialize)]

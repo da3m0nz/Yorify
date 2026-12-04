@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Album } from "../lib/api";
   import { digits, name, t } from "../lib/i18n.svelte";
-  import { nav, openArtwork, openMenu, openTagEditor, player, toast } from "../lib/state.svelte";
+  import { nav, openArtwork, openMenu, openTagEditor, player, toast, modal } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
 
@@ -35,6 +35,13 @@
       },
     },
     { label: t("action.findArtwork"), action: () => openArtwork(album.id, album.title) },
+    {
+      label: t("action.convert"),
+      action: async () => {
+        const d = await api.album(album.id);
+        if (d) modal.convert = d.tracks.map((x) => x.id);
+      },
+    },
   ];
 </script>
 

@@ -2,7 +2,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, SMART } from "../lib/api";
   import { num, t, type Key } from "../lib/i18n.svelte";
-  import { ask, confirmAction, drag, library, nav, openMenu, toast, type Route } from "../lib/state.svelte";
+  import { ask, confirmAction, conversion, drag, library, nav, openMenu, toast, type Route } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   let q = $state("");
@@ -191,6 +191,26 @@
         </div>
       </div>
     {/if}
+    {#if conversion.running}
+      <div class="scan" role="status">
+        <div class="scan-label">
+          <span>{t("convert.running")}</span>
+          <span class="count tabular">{num(conversion.done)} / {num(conversion.total)}</span>
+        </div>
+        <div class="bar">
+          <div class="fill" style="transform:scaleX({conversion.total ? conversion.done / conversion.total : 0})"></div>
+        </div>
+        <button class="link-btn" onclick={() => api.cancelConvert()}>{t("action.stop")}</button>
+      </div>
+    {:else if conversion.result}
+      <div class="scan" role="status">
+        <div class="scan-label">
+          <span>{t("convert.done", { n: conversion.result.converted })}{conversion.result.skipped ? " " + t("convert.skipped", { n: conversion.result.skipped }) : ""}</span>
+        </div>
+        <button class="link-btn" onclick={() => conversion.result && api.openFolder(conversion.result.folder)}>{t("convert.show")}</button>
+        <button class="link-btn" onclick={() => (conversion.result = null)}>{t("action.close")}</button>
+      </div>
+    {/if}
     <button class="item" class:active={nav.current.name === "settings"} onclick={() => nav.go({ name: "settings" })}>
       <Icon name="settings" size={18} />
       {t("nav.settings")}
@@ -341,6 +361,13 @@
     display: flex;
     justify-content: space-between;
     margin-bottom: 8px;
+  }
+  .link-btn {
+    margin-top: 8px;
+    margin-inline-end: 12px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--accent-text);
   }
   .count {
     color: var(--text-3);
