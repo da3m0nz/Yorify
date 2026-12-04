@@ -2,7 +2,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, SMART } from "../lib/api";
   import { num, t, type Key } from "../lib/i18n.svelte";
-  import { ask, confirmAction, conversion, drag, library, nav, openMenu, toast, type Route } from "../lib/state.svelte";
+  import { ask, confirmAction, conversion, drag, library, modal, nav, openMenu, toast, type Route } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   let q = $state("");
@@ -43,7 +43,7 @@
   });
 
   async function importPlaylist() {
-    const p = await open({ multiple: false, filters: [{ name: "M3U", extensions: ["m3u", "m3u8"] }] });
+    const p = await open({ multiple: false, filters: [{ name: t("playlists.files"), extensions: ["m3u", "m3u8", "pls", "xspf"] }] });
     if (typeof p !== "string") return;
     const r = await api.importPlaylist(p);
     await library.loadPlaylists();
@@ -103,7 +103,14 @@
     <h2>{t("nav.playlists")}</h2>
     <div class="group-actions">
       <button class="icon-btn sm" aria-label={t("playlists.import")} title={t("playlists.import")} onclick={importPlaylist}><Icon name="queue" size={15} /></button>
-      <button class="icon-btn sm" aria-label={t("nav.newPlaylist")} onclick={newPlaylist}><Icon name="plus" size={16} /></button>
+      <button
+        class="icon-btn sm"
+        aria-label={t("nav.newPlaylist")}
+        onclick={(e) =>
+          openMenu(e, [
+            { label: t("nav.newPlaylist"), action: newPlaylist },
+            { label: t("smart.new"), action: () => (modal.smart = 0) },
+          ])}><Icon name="plus" size={16} /></button>
     </div>
   </div>
   <div class="playlists">
@@ -116,6 +123,7 @@
         onclick={() => nav.go({ name: "playlist", id: p.id })}
         oncontextmenu={(e) =>
           openMenu(e, [
+            ...(p.smart ? [{ label: t("smart.edit"), action: () => (modal.smart = p.id) }] : []),
             {
               label: t("action.rename"),
               action: async () => {
@@ -139,7 +147,7 @@
             },
           ])}
       >
-        <Icon name="list" size={17} />
+        <Icon name={p.smart ? "sliders" : "list"} size={p.smart ? 16 : 17} />
         <span class="ellipsis"><bdi>{p.name}</bdi></span>
       </button>
     {:else}

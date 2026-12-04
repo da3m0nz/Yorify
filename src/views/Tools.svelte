@@ -95,6 +95,16 @@
   <section>
     <div class="head">
       <div>
+        <h2>{t("tools.autoRate")}</h2>
+        <p class="hint">{t("tools.autoRateText")}</p>
+      </div>
+      <button class="btn" onclick={async () => { const n = await api.autoRate(); library.version++; toast(t("tools.autoRated", { n })); }}>{t("tools.autoRateRun")}</button>
+    </div>
+  </section>
+
+  <section>
+    <div class="head">
+      <div>
         <h2>{t("tools.rename")}</h2>
         <p class="hint">{t("tools.renameText")}</p>
       </div>

@@ -31,6 +31,7 @@
     mini: "M3 5h18v14H3zM12 12h7v5h-7z",
     moon: "M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z",
     gauge: "M12 21a9 9 0 1 1 9-9M12 12l4-4",
+    bookmark: "M6 3.5h12v17l-6-4.5-6 4.5Z",
   };
   const filled: Record<string, string> = {
     play: "M7 4.5v15a1 1 0 0 0 1.5.86l12.5-7.5a1 1 0 0 0 0-1.72L8.5 3.64A1 1 0 0 0 7 4.5Z",

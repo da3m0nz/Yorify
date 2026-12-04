@@ -289,6 +289,47 @@ pub fn get_playlist_tracks(s: State<AppState>, id: i64) -> R<Vec<Track>> {
     s.db.playlist_tracks(id).map_err(e)
 }
 
+#[tauri::command]
+pub fn create_smart_playlist(s: State<AppState>, name: String, rules: crate::rules::Rules) -> R<i64> {
+    s.db.create_smart_playlist(&name, &rules).map_err(e)
+}
+
+#[tauri::command]
+pub fn get_playlist_rules(s: State<AppState>, id: i64) -> R<Option<crate::rules::Rules>> {
+    s.db.playlist_rules(id).map_err(e)
+}
+
+#[tauri::command]
+pub fn set_playlist_rules(s: State<AppState>, id: i64, rules: crate::rules::Rules) -> R<()> {
+    s.db.set_playlist_rules(id, &rules).map_err(e)
+}
+
+/// Songs the rules would pick, to preview while editing them.
+#[tauri::command]
+pub fn preview_rules(s: State<AppState>, rules: crate::rules::Rules) -> R<Vec<Track>> {
+    s.db.rule_tracks(&rules).map_err(e)
+}
+
+#[tauri::command]
+pub fn get_bookmarks(s: State<AppState>, track_id: Option<i64>) -> R<Vec<crate::db::Bookmark>> {
+    s.db.bookmarks(track_id).map_err(e)
+}
+
+#[tauri::command]
+pub fn add_bookmark(s: State<AppState>, track_id: i64, position_ms: i64, note: String) -> R<i64> {
+    s.db.add_bookmark(track_id, position_ms, &note).map_err(e)
+}
+
+#[tauri::command]
+pub fn delete_bookmark(s: State<AppState>, id: i64) -> R<()> {
+    s.db.delete_bookmark(id).map_err(e)
+}
+
+#[tauri::command]
+pub fn auto_rate(s: State<AppState>) -> R<usize> {
+    s.db.auto_rate().map_err(e)
+}
+
 // ---------------- player ----------------
 
 #[tauri::command]
@@ -877,7 +918,13 @@ pub fn export_playlist(s: State<AppState>, id: i64, path: String) -> R<()> {
     let tracks = s.db.playlist_tracks(id).map_err(e)?;
     let rows: Vec<_> = tracks
         .into_iter()
-        .map(|t| (t.path, t.artist, t.title, t.duration_ms))
+        .map(|t| crate::m3u::Entry {
+            path: t.path,
+            artist: t.artist,
+            title: t.title,
+            album: t.album,
+            duration_ms: t.duration_ms,
+        })
         .collect();
     crate::m3u::write(std::path::Path::new(&path), &rows).map_err(e)
 }

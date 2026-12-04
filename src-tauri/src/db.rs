@@ -157,6 +157,21 @@ pub struct Playlist {
     pub name: String,
     pub track_count: i64,
     pub duration_ms: i64,
+    /// Filled from rules, not by hand.
+    pub smart: bool,
+}
+
+#[derive(Serialize, Clone, Debug)]
+pub struct Bookmark {
+    pub id: i64,
+    pub track_id: i64,
+    pub position_ms: i64,
+    pub note: String,
+    pub created_at: i64,
+    pub title: String,
+    pub artist: String,
+    pub album_id: i64,
+    pub has_cover: bool,
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -291,6 +306,16 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE tracks ADD COLUMN cue_end INTEGER;
      ALTER TABLE tracks ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE tracks ADD COLUMN bookmark_ms INTEGER;",
+    // 3: smart playlists you make yourself (rules as JSON) and bookmarks you set.
+    "ALTER TABLE playlists ADD COLUMN rules TEXT;
+     CREATE TABLE IF NOT EXISTS bookmarks (
+         id          INTEGER PRIMARY KEY,
+         track_id    INTEGER NOT NULL REFERENCES tracks(id) ON DELETE CASCADE,
+         position_ms INTEGER NOT NULL,
+         note        TEXT NOT NULL DEFAULT '',
+         created_at  INTEGER NOT NULL
+     );
+     CREATE INDEX IF NOT EXISTS idx_bookmarks_track ON bookmarks(track_id);",
 ];
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -824,23 +849,144 @@ impl Db {
     // ---------- playlists ----------
 
     pub fn playlists(&self) -> rusqlite::Result<Vec<Playlist>> {
+        let mut out: Vec<(Playlist, Option<String>)> = {
+            let c = self.conn.lock();
+            let mut st = c.prepare_cached(
+                "SELECT p.id, p.name, COUNT(pt.track_id), COALESCE(SUM(t.duration_ms), 0), p.rules
+                 FROM playlists p
+                 LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
+                 LEFT JOIN tracks t ON t.id = pt.track_id
+                 GROUP BY p.id ORDER BY p.name COLLATE NOCASE",
+            )?;
+            let rows = st.query_map([], |r| {
+                let rules: Option<String> = r.get(4)?;
+                Ok((
+                    Playlist {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        track_count: r.get(2)?,
+                        duration_ms: r.get(3)?,
+                        smart: rules.is_some(),
+                    },
+                    rules,
+                ))
+            })?;
+            rows.collect::<Result<_, _>>()?
+        };
+        for (p, rules) in &mut out {
+            if let Some(r) = rules.as_deref().and_then(|j| serde_json::from_str(j).ok()) {
+                let tracks = self.rule_tracks(&r)?;
+                p.track_count = tracks.len() as i64;
+                p.duration_ms = tracks.iter().map(|t| t.duration_ms).sum();
+            }
+        }
+        Ok(out.into_iter().map(|(p, _)| p).collect())
+    }
+
+    pub fn create_smart_playlist(&self, name: &str, rules: &crate::rules::Rules) -> rusqlite::Result<i64> {
+        let c = self.conn.lock();
+        c.execute(
+            "INSERT INTO playlists(name, created_at, rules) VALUES (?, ?, ?)",
+            params![name, now_secs(), serde_json::to_string(rules).unwrap_or_default()],
+        )?;
+        Ok(c.last_insert_rowid())
+    }
+
+    pub fn playlist_rules(&self, id: i64) -> rusqlite::Result<Option<crate::rules::Rules>> {
+        let j: Option<String> = self
+            .conn
+            .lock()
+            .query_row("SELECT rules FROM playlists WHERE id = ?", [id], |r| r.get(0))
+            .optional()?
+            .flatten();
+        Ok(j.and_then(|j| serde_json::from_str(&j).ok()))
+    }
+
+    pub fn set_playlist_rules(&self, id: i64, rules: &crate::rules::Rules) -> rusqlite::Result<()> {
+        self.conn.lock().execute(
+            "UPDATE playlists SET rules = ? WHERE id = ?",
+            params![serde_json::to_string(rules).unwrap_or_default(), id],
+        )?;
+        Ok(())
+    }
+
+    pub fn rule_tracks(&self, r: &crate::rules::Rules) -> rusqlite::Result<Vec<Track>> {
+        let (filter, args, order, limit) = crate::rules::to_sql(r, now_secs());
+        let c = self.conn.lock();
+        let mut st = c.prepare(&format!(
+            "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
+             WHERE {filter} ORDER BY {order} LIMIT {limit}"
+        ))?;
+        let rows = st.query_map(rusqlite::params_from_iter(args), row_to_track)?;
+        rows.collect()
+    }
+
+    // ---------- bookmarks ----------
+
+    pub fn bookmarks(&self, track_id: Option<i64>) -> rusqlite::Result<Vec<Bookmark>> {
         let c = self.conn.lock();
         let mut st = c.prepare_cached(
-            "SELECT p.id, p.name, COUNT(pt.track_id), COALESCE(SUM(t.duration_ms), 0)
-             FROM playlists p
-             LEFT JOIN playlist_tracks pt ON pt.playlist_id = p.id
-             LEFT JOIN tracks t ON t.id = pt.track_id
-             GROUP BY p.id ORDER BY p.name COLLATE NOCASE",
+            "SELECT b.id, b.track_id, b.position_ms, b.note, b.created_at, t.title, t.artist, t.album_id,
+                    COALESCE(a.has_cover, 0)
+             FROM bookmarks b JOIN tracks t ON t.id = b.track_id LEFT JOIN albums a ON a.id = t.album_id
+             WHERE ?1 IS NULL OR b.track_id = ?1
+             ORDER BY CASE WHEN ?1 IS NULL THEN -b.created_at ELSE b.position_ms END",
         )?;
-        let rows = st.query_map([], |r| {
-            Ok(Playlist {
+        let rows = st.query_map([track_id], |r| {
+            Ok(Bookmark {
                 id: r.get(0)?,
-                name: r.get(1)?,
-                track_count: r.get(2)?,
-                duration_ms: r.get(3)?,
+                track_id: r.get(1)?,
+                position_ms: r.get(2)?,
+                note: r.get(3)?,
+                created_at: r.get(4)?,
+                title: r.get(5)?,
+                artist: r.get(6)?,
+                album_id: r.get(7)?,
+                has_cover: r.get(8)?,
             })
         })?;
         rows.collect()
+    }
+
+    pub fn add_bookmark(&self, track_id: i64, position_ms: i64, note: &str) -> rusqlite::Result<i64> {
+        let c = self.conn.lock();
+        c.execute(
+            "INSERT INTO bookmarks(track_id, position_ms, note, created_at) VALUES (?, ?, ?, ?)",
+            params![track_id, position_ms.max(0), note, now_secs()],
+        )?;
+        Ok(c.last_insert_rowid())
+    }
+
+    pub fn delete_bookmark(&self, id: i64) -> rusqlite::Result<()> {
+        self.conn.lock().execute("DELETE FROM bookmarks WHERE id = ?", [id])?;
+        Ok(())
+    }
+
+    /// Gives songs without a rating stars from how often they were played,
+    /// compared with the rest of the library: the top tenth get 5, the next
+    /// fifth 4, the next third 3, the others 2. Returns how many were rated.
+    pub fn auto_rate(&self) -> rusqlite::Result<usize> {
+        let mut c = self.conn.lock();
+        let tx = c.transaction()?;
+        let counts: Vec<i64> = {
+            let mut st = tx.prepare("SELECT play_count FROM tracks WHERE play_count > 0 ORDER BY play_count DESC")?;
+            let r = st.query_map([], |r| r.get(0))?;
+            r.collect::<Result<_, _>>()?
+        };
+        if counts.is_empty() {
+            return Ok(0);
+        }
+        let at = |f: f64| counts[((counts.len() as f64 * f) as usize).min(counts.len() - 1)];
+        let (five, four, three) = (at(0.1), at(0.3), at(0.63));
+        let n = tx.execute(
+            "UPDATE tracks SET rating = CASE
+                WHEN play_count >= ?1 THEN 5 WHEN play_count >= ?2 THEN 4
+                WHEN play_count >= ?3 THEN 3 ELSE 2 END
+             WHERE rating = 0 AND play_count > 0",
+            params![five.max(1), four.max(1), three.max(1)],
+        )?;
+        tx.commit()?;
+        Ok(n)
     }
 
     pub fn create_playlist(&self, name: &str) -> rusqlite::Result<i64> {
@@ -920,6 +1066,9 @@ impl Db {
     }
 
     pub fn playlist_tracks(&self, id: i64) -> rusqlite::Result<Vec<Track>> {
+        if let Some(r) = self.playlist_rules(id)? {
+            return self.rule_tracks(&r);
+        }
         let c = self.conn.lock();
         let mut st = c.prepare_cached(&format!(
             "SELECT {TRACK_COLS} FROM playlist_tracks pt

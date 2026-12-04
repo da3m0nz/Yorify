@@ -47,6 +47,30 @@ export interface Playlist {
   name: string;
   track_count: number;
   duration_ms: number;
+  smart: boolean;
+}
+
+export interface Rule {
+  field: string;
+  op: string;
+  value: string;
+}
+export interface Rules {
+  all: boolean;
+  rules: Rule[];
+  order: string;
+  limit: number;
+}
+export interface Bookmark {
+  id: number;
+  track_id: number;
+  position_ms: number;
+  note: string;
+  created_at: number;
+  title: string;
+  artist: string;
+  album_id: number;
+  has_cover: boolean;
 }
 
 export interface Stats {
@@ -299,6 +323,14 @@ export const api = {
   addToPlaylist: (id: number, trackIds: number[]) => invoke<void>("add_to_playlist", { id, trackIds }),
   removeFromPlaylist: (id: number, index: number) => invoke<void>("remove_from_playlist", { id, index }),
   playlistTracks: (id: number) => invoke<Track[]>("get_playlist_tracks", { id }),
+  createSmartPlaylist: (name: string, rules: Rules) => invoke<number>("create_smart_playlist", { name, rules }),
+  playlistRules: (id: number) => invoke<Rules | null>("get_playlist_rules", { id }),
+  setPlaylistRules: (id: number, rules: Rules) => invoke<void>("set_playlist_rules", { id, rules }),
+  previewRules: (rules: Rules) => invoke<Track[]>("preview_rules", { rules }),
+  bookmarks: (trackId: number | null = null) => invoke<Bookmark[]>("get_bookmarks", { trackId }),
+  addBookmark: (trackId: number, positionMs: number, note = "") => invoke<number>("add_bookmark", { trackId, positionMs, note }),
+  deleteBookmark: (id: number) => invoke<void>("delete_bookmark", { id }),
+  autoRate: () => invoke<number>("auto_rate"),
 
   play: (ids: number[], start = 0, shuffle = false) => invoke<void>("play", { ids, start, shuffle }),
   toggle: () => invoke<void>("toggle"),

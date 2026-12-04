@@ -264,7 +264,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
           },
         },
         ...(library.playlists.length ? [{ label: "", separator: true }] : []),
-        ...library.playlists.map((p) => ({
+        ...library.playlists.filter((p) => !p.smart).map((p) => ({
           label: p.name,
           action: async () => {
             await api.addToPlaylist(p.id, ids);
@@ -333,6 +333,9 @@ export function playbackMenu(): MenuItem[] {
         action: () => patchAudio({ speed: v }),
       })),
     },
+    { label: "", separator: true },
+    ...(player.track ? [{ label: t("bookmark.add"), action: addBookmark }] : []),
+    { label: t("bookmark.all"), action: () => (modal.bookmarks = true) },
   ];
 }
 
@@ -392,13 +395,33 @@ export const modal = $state<{
   organize: number[] | null;
   lyrics: number | null;
   convert: number[] | null;
+  /** Smart playlist editor: a playlist id, or 0 for a new one. */
+  smart: number | null;
+  bookmarks: boolean;
 }>({
   tags: null,
   artwork: null,
   organize: null,
   lyrics: null,
   convert: null,
+  smart: null,
+  bookmarks: false,
 });
+
+/** Plays one song from a position (a bookmark). */
+export async function playAt(id: number, ms: number) {
+  await api.play([id], 0, false);
+  for (let i = 0; i < 40 && player.s.track_id !== id; i++) await new Promise((r) => setTimeout(r, 50));
+  player.seek(ms);
+}
+
+export async function addBookmark() {
+  const tr = player.track;
+  if (!tr) return;
+  const ms = Math.round(player.position);
+  await api.addBookmark(tr.id, ms);
+  toast(t("bookmark.added"));
+}
 
 /** A conversion running in the background, or the result of the last one. */
 export const conversion = $state<{ running: boolean; done: number; total: number; result: ConvertDone | null }>({
@@ -509,7 +532,7 @@ onDrop(async (target, p) => {
   if (!target.startsWith("playlist:")) return;
   const id = Number(target.slice(9));
   const pl = library.playlists.find((x) => x.id === id);
-  if (p.from?.list === `playlist:${id}`) return;
+  if (p.from?.list === `playlist:${id}` || pl?.smart) return;
   await api.addToPlaylist(id, p.ids);
   await library.loadPlaylists();
   library.version++;

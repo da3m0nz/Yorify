@@ -1,8 +1,9 @@
 <script lang="ts">
   import type { Track } from "../lib/api";
-  import { t } from "../lib/i18n.svelte";
-  import { onDrop, openMenu, player, startDrag, trackMenu, type MenuItem } from "../lib/state.svelte";
+  import { digits, t } from "../lib/i18n.svelte";
+  import { nav, onDrop, openMenu, player, startDrag, trackMenu, type MenuItem } from "../lib/state.svelte";
   import TrackRow from "./TrackRow.svelte";
+  import Cover from "./Cover.svelte";
 
   let {
     tracks,
@@ -11,6 +12,7 @@
     showArtist = true,
     albumNumbers = false,
     discHeaders = false,
+    groupAlbums = false,
     extraMenu,
     reorder,
     onreorder,
@@ -22,6 +24,8 @@
     /** Show tag track numbers instead of list positions. */
     albumNumbers?: boolean;
     discHeaders?: boolean;
+    /** A heading with the cover wherever the album changes. */
+    groupAlbums?: boolean;
     extraMenu?: (index: number) => MenuItem[];
     /** List id (like "playlist:3") when songs can be dragged into a new order. */
     reorder?: string;
@@ -86,6 +90,13 @@
     {#if multiDisc && (i === 0 || (tracks[i - 1].disc_no ?? 1) !== (tr.disc_no ?? 1))}
       <h3 class="disc">{t("album.disc", { n: tr.disc_no ?? 1 })}</h3>
     {/if}
+    {#if groupAlbums && (i === 0 || tracks[i - 1].album_id !== tr.album_id)}
+      <button class="group" onclick={() => nav.go({ name: "album", id: tr.album_id })}>
+        <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
+        <span class="ellipsis"><bdi>{tr.album}</bdi></span>
+        <span class="by ellipsis"><bdi>{tr.artist}</bdi>{tr.year ? ` · ${digits(tr.year)}` : ""}</span>
+      </button>
+    {/if}
     <TrackRow
       track={tr}
       num={albumNumbers ? (tr.track_no ?? i + 1) : i + 1}
@@ -105,6 +116,25 @@
 <style>
   .list {
     padding: 0 20px;
+  }
+  .group {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    margin-top: 16px;
+    padding: 8px 12px;
+    border-radius: var(--radius-sm);
+    font-weight: 600;
+    text-align: start;
+  }
+  .group:hover {
+    background: var(--bg-hover);
+  }
+  .group .by {
+    font-weight: 400;
+    color: var(--text-2);
+    font-size: 13px;
   }
   .disc {
     margin: 0;

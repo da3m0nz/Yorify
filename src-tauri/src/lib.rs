@@ -15,6 +15,7 @@ pub mod online;
 pub mod organize;
 pub mod output;
 pub mod player;
+pub mod rules;
 pub mod scanner;
 pub mod skins;
 pub mod spectrum;
@@ -260,6 +261,14 @@ pub fn run() {
             commands::set_sleep,
             commands::get_listening,
             commands::get_fx,
+            commands::create_smart_playlist,
+            commands::get_playlist_rules,
+            commands::set_playlist_rules,
+            commands::preview_rules,
+            commands::get_bookmarks,
+            commands::add_bookmark,
+            commands::delete_bookmark,
+            commands::auto_rate,
             commands::set_fx,
             commands::save_lyrics,
             commands::convert_songs,
