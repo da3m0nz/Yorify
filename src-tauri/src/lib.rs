@@ -18,6 +18,7 @@ pub mod output;
 pub mod player;
 pub mod rules;
 pub mod scanner;
+pub mod scheduler;
 pub mod skins;
 pub mod spectrum;
 pub mod stereo;
@@ -49,6 +50,7 @@ pub struct AppState {
     pub eq: Arc<eq::Equalizer>,
     pub audio: parking_lot::Mutex<player::AudioSettings>,
     pub lastfm: Arc<lastfm::Lastfm>,
+    pub scheduler: Arc<scheduler::Scheduler>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -149,6 +151,16 @@ pub fn run() {
                 player.sender(),
             ));
             let settings = commands::app_settings(&db);
+            let converting = Arc::new(AtomicBool::new(false));
+            let schedule = scheduler::Scheduler::load(&db);
+            scheduler::start(
+                app.handle().clone(),
+                schedule.clone(),
+                db.clone(),
+                player.sender(),
+                player.shared.clone(),
+                converting.clone(),
+            );
             app.manage(AppState {
                 db,
                 player,
@@ -159,11 +171,12 @@ pub fn run() {
                 watcher: watcher::LibraryWatcher::default(),
                 loudness_running: Arc::new(AtomicBool::new(false)),
                 loudness_cancel: Arc::new(AtomicBool::new(false)),
-                converting: Arc::new(AtomicBool::new(false)),
+                converting,
                 convert_cancel: Arc::new(AtomicBool::new(false)),
                 eq: equalizer,
                 audio: parking_lot::Mutex::new(audio),
                 lastfm,
+                scheduler: schedule,
             });
             watcher::rewatch(app.handle());
             if let Err(e) = tray::create(app.handle()) {
@@ -262,6 +275,8 @@ pub fn run() {
             commands::set_sleep,
             commands::get_listening,
             commands::get_fx,
+            commands::get_schedule,
+            commands::set_schedule,
             commands::edit_tags_each,
             commands::can_undo_tags,
             commands::undo_tags,

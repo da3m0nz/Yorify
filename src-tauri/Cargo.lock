@@ -6919,6 +6919,7 @@ name = "yorify"
 version = "1.0.0"
 dependencies = [
  "ape-decoder",
+ "chrono",
  "dsd-file",
  "dsd-pcm",
  "ebur128",

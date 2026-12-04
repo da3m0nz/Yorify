@@ -26,6 +26,7 @@ rustfft = "6"
 mp3lame-encoder = "0.3"
 flacenc = "0.5"
 rubato = "5"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 rodio = { version = "0.20", default-features = false }
 symphonia = { version = "0.6", features = ["all"] }
 symphonia-codec-wavpack = "0.1.1"

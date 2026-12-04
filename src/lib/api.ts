@@ -203,6 +203,21 @@ export interface TagChoice {
   disc: number | null;
   genre: string | null;
 }
+export interface ScheduleTask {
+  id: number;
+  enabled: boolean;
+  trigger: string;
+  time: string;
+  days: number[];
+  minutes: number;
+  armed_at: number | null;
+  action: string;
+  fade: boolean;
+  playlist: number | null;
+  volume: number;
+  ramp_secs: number;
+  last_run: string | null;
+}
 export interface Chapter {
   start_ms: number;
   title: string;
@@ -393,6 +408,8 @@ export const api = {
   eq: () => invoke<EqSettings>("get_eq"),
   setEq: (settings: EqSettings) => invoke<void>("set_eq", { settings }),
   fx: () => invoke<FxSettings>("get_fx"),
+  schedule: () => invoke<ScheduleTask[]>("get_schedule"),
+  setSchedule: (tasks: ScheduleTask[]) => invoke<ScheduleTask[]>("set_schedule", { tasks }),
   setFx: (settings: FxSettings) => invoke<void>("set_fx", { settings }),
   eqPresets: () => invoke<EqPreset[]>("eq_presets"),
   moveInQueue: (from: number, to: number) => invoke<void>("move_in_queue", { from, to }),

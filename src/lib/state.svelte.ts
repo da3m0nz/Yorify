@@ -359,6 +359,7 @@ export function playbackMenu(): MenuItem[] {
     { label: "", separator: true },
     ...(player.track ? [{ label: t("bookmark.add"), action: addBookmark }] : []),
     { label: t("bookmark.all"), action: () => (modal.bookmarks = true) },
+    { label: t("schedule.title") + "…", action: () => (modal.schedule = true) },
   ];
 }
 
@@ -422,6 +423,7 @@ export const modal = $state<{
   smart: number | null;
   bookmarks: boolean;
   chapters: number | null;
+  schedule: boolean;
 }>({
   tags: null,
   artwork: null,
@@ -431,6 +433,7 @@ export const modal = $state<{
   smart: null,
   bookmarks: false,
   chapters: null,
+  schedule: false,
 });
 
 /** Plays one song from a position (a bookmark). */

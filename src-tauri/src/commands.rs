@@ -492,6 +492,19 @@ pub fn open_skins_folder(s: State<AppState>, app: AppHandle) -> R<()> {
         .map_err(e)
 }
 
+// ---------------- scheduler ----------------
+
+#[tauri::command]
+pub fn get_schedule(s: State<AppState>) -> Vec<crate::scheduler::Task> {
+    s.scheduler.tasks.lock().clone()
+}
+
+#[tauri::command]
+pub fn set_schedule(s: State<AppState>, tasks: Vec<crate::scheduler::Task>) -> R<Vec<crate::scheduler::Task>> {
+    s.scheduler.set(&s.db, tasks).map_err(e)?;
+    Ok(s.scheduler.tasks.lock().clone())
+}
+
 // ---------------- effects ----------------
 
 #[tauri::command]
