@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, EQ_BANDS, type EqPreset, type EqSettings, type FxSettings } from "../lib/api";
-  import { digits, t, type Key } from "../lib/i18n.svelte";
+  import { t, type Key } from "../lib/i18n.svelte";
   import SidePanel from "./SidePanel.svelte";
   import VSlider from "./VSlider.svelte";
 
@@ -53,7 +53,7 @@
     push();
   }
 
-  const label = (hz: number) => digits(hz >= 1000 ? `${hz / 1000}k` : `${hz}`);
+  const label = (hz: number) => String(hz >= 1000 ? `${hz / 1000}k` : `${hz}`);
 
   // Frequency response of the peaking filters, drawn as a curve (same maths as the engine).
   const W = 288,
@@ -127,7 +127,7 @@
       <div class="bands" dir="ltr">
         {#each EQ_BANDS as hz, i}
           <div class="band">
-            <span class="db tabular">{digits((eq.gains[i] > 0 ? "+" : "") + Math.round(eq.gains[i]))}</span>
+            <span class="db tabular">{String((eq.gains[i] > 0 ? "+" : "") + Math.round(eq.gains[i]))}</span>
             <div class="slot">
               <VSlider value={eq.gains[i]} label={`${label(hz)} Hz`} disabled={!eq.enabled} oninput={(v) => setBand(i, v)} />
             </div>
@@ -149,7 +149,7 @@
           disabled={!eq.enabled}
           aria-label={t("eq.preamp")}
         />
-        <span class="tabular val">{digits((eq.preamp > 0 ? "+" : "") + eq.preamp.toFixed(1))} dB</span>
+        <span class="tabular val">{String((eq.preamp > 0 ? "+" : "") + eq.preamp.toFixed(1))} dB</span>
       </div>
 
       <div class="foot">
@@ -174,25 +174,25 @@
           <input dir="ltr" type="range" min="0" max="100" step="1" disabled={!fx.enabled}
             value={Math.round(fx[k] * 100)}
             oninput={(e) => { fx![k] = +(e.target as HTMLInputElement).value / 100; pushFx(); }} />
-          <span class="tabular val">{digits(Math.round(fx[k] * 100))}%</span>
+          <span class="tabular val">{String(Math.round(fx[k] * 100))}%</span>
         </label>
         {#if k === "echo" && fx.echo > 0}
           <label class="row fxrow sub">
             <span>{t("fx.echoDelay")}</span>
             <input dir="ltr" type="range" min="50" max="1500" step="10" disabled={!fx.enabled} bind:value={fx.echo_ms} oninput={pushFx} />
-            <span class="tabular val">{digits(Math.round(fx.echo_ms))} ms</span>
+            <span class="tabular val">{String(Math.round(fx.echo_ms))} ms</span>
           </label>
         {/if}
       {/each}
       <label class="row fxrow">
         <span>{t("fx.bass")}</span>
         <input dir="ltr" type="range" min="0" max="12" step="0.5" disabled={!fx.enabled} bind:value={fx.bass} oninput={pushFx} />
-        <span class="tabular val">{digits("+" + fx.bass.toFixed(1))} dB</span>
+        <span class="tabular val">{String("+" + fx.bass.toFixed(1))} dB</span>
       </label>
       <label class="row fxrow">
         <span>{t("fx.pitch")}</span>
         <input dir="ltr" type="range" min="-12" max="12" step="1" disabled={!fx.enabled} bind:value={fx.pitch} oninput={pushFx} />
-        <span class="tabular val">{digits((fx.pitch > 0 ? "+" : "") + fx.pitch)}</span>
+        <span class="tabular val">{String((fx.pitch > 0 ? "+" : "") + fx.pitch)}</span>
       </label>
       <label class="row fxrow">
         <span>{t("fx.voiceRemover")}</span>
@@ -346,9 +346,6 @@
   }
   .switch input:checked + .track .knob {
     transform: translateX(14px);
-  }
-  :global(:root[dir="rtl"]) .switch input:checked + .track .knob {
-    transform: translateX(-14px);
   }
   .switch input:focus-visible + .track {
     outline: 2px solid var(--accent);

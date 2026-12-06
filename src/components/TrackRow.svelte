@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Track } from "../lib/api";
   import { time } from "../lib/format";
-  import { digits, name, t } from "../lib/i18n.svelte";
+  import { name, t } from "../lib/i18n.svelte";
   import { drag, nav, player, toggleFavorite } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import NowBars from "./NowBars.svelte";
@@ -55,7 +55,7 @@
     {#if current}
       <NowBars playing={player.s.playing} />
     {:else}
-      <span class="n">{digits(num)}</span>
+      <span class="n">{String(num)}</span>
     {/if}
     <button
       class="play"

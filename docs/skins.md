@@ -54,4 +54,4 @@ Colours can be `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()`, `hsl()`,
   and isn't used.
 - Keep text readable: aim for a contrast of at least 4.5:1 between `--text` and
   `--bg`, and between `--on-accent` and `--accent`.
-- The interface fonts (Inter and Vazirmatn) stay the same.
+- The interface font (Inter) stays the same.

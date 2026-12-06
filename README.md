@@ -19,7 +19,7 @@
   <a href="#فارسی"><b>فارسی</b></a>
 </p>
 
-Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux, in English and Persian.
+Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux.
 
 <p align="center"><img src="docs/screenshot-en.png" alt="Yorify: album grid and player" width="900"></p>
 
@@ -84,10 +84,9 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Last.fm scrobbling,** and updates from inside the app.
-- **Light and dark** (or follow the system), skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, **English and Persian** with a full right-to-left layout, keyboard shortcuts and screen-reader labels.
+- **Light and dark** (or follow the system), skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
-<p align="center"><img src="docs/screenshot-fa.png" alt="Yorify in Persian, dark theme, with synced lyrics" width="900"></p>
 
 ### Keyboard shortcuts
 
@@ -168,7 +167,7 @@ The app checks `latest.json` in the newest release, which the release job makes 
 | `src-tauri/src/m3u.rs`, `tray.rs` | M3U import and export; tray menu, mini player and global shortcuts |
 | `src-tauri/src/convert.rs` | Converting to MP3 (LAME), FLAC (flacenc) and WAV |
 | `src-tauri/src/listening.rs`, `skins.rs` | Listening stats; reading and checking skins |
-| `src/` | Svelte 5 interface: virtualised grids and lists, English and Persian |
+| `src/` | Svelte 5 interface: virtualised grids and lists |
 
 Your library database, play counts and artwork cache are stored in the app's data folder; your music files are only changed when you edit their info or save artwork into them.
 
@@ -193,7 +192,7 @@ Ideas, bug reports and pull requests are welcome. See [CONTRIBUTING.md](.github/
 
 © 2026 YoRHa Software. Yorify's code is released under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version.
 
-The interface fonts [Inter](https://rsms.me/inter/) and [Vazirmatn](https://github.com/rastikerdar/vazirmatn) are included under the SIL Open Font License (`src/assets/fonts/OFL-*.txt`).
+The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`).
 
 ---
 
@@ -201,7 +200,7 @@ The interface fonts [Inter](https://rsms.me/inter/) and [Vazirmatn](https://gith
 
 <div dir="rtl">
 
-‏**Yorify** موسیقی‌های روی کامپیوتر خودتان را سریع و زیبا پخش می‌کند. پوشهٔ موسیقی‌تان را به آن بدهید تا حس یک اپ استریم (آلبوم‌ها، هنرمندان، جستجوی فوری، پلی‌لیست و متن هماهنگ آهنگ) را برای فایل‌های خودتان با کیفیت کامل داشته باشید. نسخهٔ ویندوز، مک و لینوکس دارد و رابطش کاملاً فارسی است.
+‏**Yorify** موسیقی‌های روی کامپیوتر خودتان را سریع و زیبا پخش می‌کند. پوشهٔ موسیقی‌تان را به آن بدهید تا حس یک اپ استریم (آلبوم‌ها، هنرمندان، جستجوی فوری، پلی‌لیست و متن هماهنگ آهنگ) را برای فایل‌های خودتان با کیفیت کامل داشته باشید. نسخهٔ ویندوز، مک و لینوکس دارد. زبان برنامه انگلیسی است.
 
 ### ‏دریافت
 
@@ -247,7 +246,7 @@ The interface fonts [Inter](https://rsms.me/inter/) and [Vazirmatn](https://gith
 - ‏**زمان‌بند و زنگ هشدار:** توقف، بستن برنامه، یا خواباندن و خاموش کردن رایانه در یک ساعت مشخص، پس از مدتی، یا وقتی پخش یا تبدیل تمام شد؛ و بیدار شدن با موسیقی‌ای که آرام بلند می‌شود.
 - ‏**آمار شنیدن:** زمان شنیدن، آهنگ‌ها، هنرمندان، آلبوم‌ها و ژانرهای برتر، برای این ماه، یک سال یا همهٔ زمان‌ها.
 - ‏**ثبت آهنگ‌ها در Last.fm** و به‌روزرسانی از داخل برنامه.
-- ‏**تم روشن و تیره** (یا مثل سیستم)، پوسته‌ها (راهنما در [docs/skins.md](docs/skins.md))، صفحهٔ «در حال پخش» به رنگ کاور، **فارسی و انگلیسی** با چیدمان کامل راست‌به‌چپ، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
+- ‏**تم روشن و تیره** (یا مثل سیستم)، پوسته‌ها (راهنما در [docs/skins.md](docs/skins.md))، صفحهٔ «در حال پخش» به رنگ کاور، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
 - ‏**امن برای هارد اکسترنال:** اگر هارد موسیقی وصل نباشد، آلبوم‌هایش از کتابخانه پاک نمی‌شوند.
 
 ### ‏میان‌برها

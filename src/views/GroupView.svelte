@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Album } from "../lib/api";
-  import { count, digits, t } from "../lib/i18n.svelte";
+  import { count, t } from "../lib/i18n.svelte";
   import { library, player } from "../lib/state.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import Icon from "../components/Icon.svelte";
@@ -21,7 +21,7 @@
 <div class="page">
   <div class="page-head">
     <div>
-      <h1><bdi>{kind === "decade" ? t("genres.decade", { d: digits(key) }) : key}</bdi></h1>
+      <h1><bdi>{kind === "decade" ? t("genres.decade", { d: String(key) }) : key}</bdi></h1>
       <div class="sub">{count(albums.length, "album")}</div>
     </div>
     {#if albums.length}

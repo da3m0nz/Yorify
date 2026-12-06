@@ -22,7 +22,7 @@
   import { openUrl } from "../lib/open";
   import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
-  import { digits, i18n, num, setLang, t } from "../lib/i18n.svelte";
+  import { num, t } from "../lib/i18n.svelte";
   import { checkForUpdate, confirmAction, nav, player, RELEASES_URL, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
   import { layout, setFloating, setSidebar } from "../lib/layout.svelte";
@@ -145,7 +145,7 @@
     {#if library.lastScan}
       {@const s = library.lastScan}
       <p class="hint">
-        {t("settings.lastScan", { found: s.found, read: s.updated, removed: s.removed, secs: digits((s.millis / 1000).toFixed(1)) })}
+        {t("settings.lastScan", { found: s.found, read: s.updated, removed: s.removed, secs: String((s.millis / 1000).toFixed(1)) })}
         {#if s.errors}{t("settings.unreadable", { n: s.errors })}{/if}
       </p>
     {/if}
@@ -176,13 +176,6 @@
         {#each themes as th}
           <button aria-pressed={theme.pref === th} onclick={() => setTheme(th)}>{t(`settings.theme.${th}`)}</button>
         {/each}
-      </div>
-    </div>
-    <div class="setting">
-      <span id="lang-label">{t("settings.language")}</span>
-      <div class="segmented" role="group" aria-labelledby="lang-label">
-        <button aria-pressed={i18n.lang === "en"} onclick={() => setLang("en")} lang="en">English</button>
-        <button aria-pressed={i18n.lang === "fa"} onclick={() => setLang("fa")} lang="fa">فارسی</button>
       </div>
     </div>
     <div class="setting">
@@ -294,7 +287,7 @@
               oninput={(v) => (audio!.rg_preamp = Math.round((v - 12) * 2) / 2)}
               onchange={saveAudio}
             />
-            <span class="val tabular">{digits((audio.rg_preamp > 0 ? "+" : "") + audio.rg_preamp.toFixed(1))} dB</span>
+            <span class="val tabular">{String((audio.rg_preamp > 0 ? "+" : "") + audio.rg_preamp.toFixed(1))} dB</span>
           </div>
         </div>
       {/if}
@@ -437,7 +430,7 @@
           }}
         >
           <option value="">{t("settings.outputRateOriginal")}</option>
-          {#each RATES as r}<option value={r}>{digits(num(r / 1000))} kHz</option>{/each}
+          {#each RATES as r}<option value={r}>{String(num(r / 1000))} kHz</option>{/each}
         </select>
       </label>
       <p class="hint">{t("settings.outputRateText")}</p>
@@ -485,10 +478,10 @@
       <span role="status">
         {#if updates.s.kind === "checking"}{t("update.checking")}
         {:else if updates.s.kind === "none"}{t("update.none")}
-        {:else if updates.s.kind === "available"}{t("update.available", { version: digits(updates.s.version) })}
+        {:else if updates.s.kind === "available"}{t("update.available", { version: String(updates.s.version) })}
         {:else if updates.s.kind === "installing"}{t("update.installing")}
         {:else if updates.s.kind === "error"}{t("update.error")}
-        {:else}{t("settings.aboutText", { version: digits(version) })}{/if}
+        {:else}{t("settings.aboutText", { version: String(version) })}{/if}
       </span>
       {#if updates.s.kind === "available"}
         {#if updates.s.install}
@@ -525,7 +518,7 @@
 
   <section>
     <h2>{t("settings.about")}</h2>
-    <p class="hint">{t("settings.aboutText", { version: digits(version) })}</p>
+    <p class="hint">{t("settings.aboutText", { version: String(version) })}</p>
   </section>
   <div style="height:48px"></div>
 </div>
@@ -655,9 +648,6 @@
   }
   .toggle:checked::after {
     transform: translateX(16px);
-  }
-  :global(:root[dir="rtl"]) .toggle:checked::after {
-    transform: translateX(-16px);
   }
   .keys {
     display: grid;

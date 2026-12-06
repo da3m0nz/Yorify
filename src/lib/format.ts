@@ -1,4 +1,4 @@
-import { digits, i18n, num, t } from "./i18n.svelte";
+import { num, t } from "./i18n.svelte";
 
 export function time(ms: number): string {
   if (!isFinite(ms) || ms < 0) ms = 0;
@@ -6,7 +6,7 @@ export function time(ms: number): string {
   const h = Math.floor(s / 3600);
   const m = Math.floor((s % 3600) / 60);
   const sec = String(s % 60).padStart(2, "0");
-  return digits(h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`);
+  return String(h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`);
 }
 
 export function longDuration(ms: number): string {
@@ -16,13 +16,13 @@ export function longDuration(ms: number): string {
 }
 
 export function bytes(n: number): string {
-  const u = i18n.lang === "fa" ? ["بایت", "کیلوبایت", "مگابایت", "گیگابایت", "ترابایت"] : ["B", "KB", "MB", "GB", "TB"];
+  const u = ["B", "KB", "MB", "GB", "TB"];
   let i = 0;
   while (n >= 1024 && i < u.length - 1) {
     n /= 1024;
     i++;
   }
-  return `${digits(n.toFixed(i >= 3 ? 1 : 0))} ${u[i]}`;
+  return `${String(n.toFixed(i >= 3 ? 1 : 0))} ${u[i]}`;
 }
 
 export { num };

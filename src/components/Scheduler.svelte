@@ -1,15 +1,15 @@
 <script lang="ts">
   import { listen } from "@tauri-apps/api/event";
   import { api, type ScheduleTask } from "../lib/api";
-  import { digits, t, type Key } from "../lib/i18n.svelte";
+  import { t, type Key } from "../lib/i18n.svelte";
   import { library, modal, toast } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
 
   const TRIGGERS = ["time", "delay", "queue-end", "convert-end"];
   const ACTIONS = ["pause", "play", "quit", "sleep", "hibernate", "shutdown"];
-  // Weekdays in the order people read a week: Saturday first in Persian, Monday first otherwise.
-  const DAYS = t("schedule.weekStart") === "6" ? [6, 0, 1, 2, 3, 4, 5] : [1, 2, 3, 4, 5, 6, 0];
+  // Weekdays, Monday first.
+  const DAYS = [1, 2, 3, 4, 5, 6, 0];
 
   let tasks = $state<ScheduleTask[]>([]);
   let dirty = $state(false);
@@ -87,7 +87,7 @@
             <input class="input num" type="number" min="1" max="1440" bind:value={x.minutes} oninput={() => (dirty = true)} aria-label={t("schedule.minutes")} />
             <span class="unit">{t("smart.minutes")}</span>
           {/if}
-          <Icon name="chev-right" size={14} flip />
+          <Icon name="chev-right" size={14} />
           <select class="select" bind:value={x.action} onchange={() => (dirty = true)} aria-label={t("schedule.do")}>
             {#each ACTIONS as k}<option value={k}>{t(`schedule.a.${k}` as Key)}</option>{/each}
           </select>
@@ -123,7 +123,7 @@
             </select>
             <span class="label">{t("schedule.volume")}</span>
             <input dir="ltr" type="range" min="5" max="100" value={Math.round(x.volume * 100)} oninput={(e) => ((x.volume = +(e.target as HTMLInputElement).value / 100), (dirty = true))} aria-label={t("schedule.volume")} />
-            <span class="unit tabular">{digits(Math.round(x.volume * 100))}%</span>
+            <span class="unit tabular">{String(Math.round(x.volume * 100))}%</span>
             <label class="inline"><input type="checkbox" checked={x.ramp_secs > 0} onchange={(e) => ((x.ramp_secs = (e.target as HTMLInputElement).checked ? 60 : 0), (dirty = true))} /> {t("schedule.rise")}</label>
           </div>
         {:else}

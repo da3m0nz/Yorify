@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { isRtl } from "../lib/i18n.svelte";
+  ;
   import { menu, type MenuItem } from "../lib/state.svelte";
 
   let el = $state<HTMLDivElement>();
@@ -11,7 +11,7 @@
     if (!menu.open || !el) return;
     const r = el.getBoundingClientRect();
     // Right to left: open towards the left of the pointer.
-    const x = isRtl() ? menu.x - r.width : menu.x;
+    const x = menu.x;
     pos = {
       x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
       y: Math.min(menu.y, window.innerHeight - r.height - 8),
@@ -32,7 +32,7 @@
     const h = (it.submenu?.length ?? 0) * 32 + 12;
     const fitsRight = r.right + 204 < window.innerWidth;
     const fitsLeft = r.left - 204 > 0;
-    const x = (isRtl() ? fitsLeft || !fitsRight : !fitsRight) ? r.left - 204 : r.right + 4;
+    const x = !fitsRight ? r.left - 204 : r.right + 4;
     sub = { items: it.submenu ?? [], x, y: Math.min(r.top - 6, window.innerHeight - h - 8) };
   }
 </script>
@@ -48,7 +48,7 @@
         <div class="sep"></div>
       {:else if it.submenu}
         <button class="mi has-sub" onmouseenter={(e) => openSub(e, it)} onclick={(e) => openSub(e, it)}>
-          {it.label}<span class="chev flip-rtl">›</span>
+          {it.label}<span class="chev">›</span>
         </button>
       {:else}
         <button class="mi" class:danger={it.danger} onmouseenter={() => (sub = null)} onclick={() => run(it)}>{it.label}</button>

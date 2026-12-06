@@ -1,6 +1,5 @@
 <script lang="ts">
-  // Pointer and keyboard slider. Media sliders always run left to right, also in
-  // Persian (Apple HIG: don't mirror controls that represent playback).
+  // Pointer and keyboard slider, always left to right.
   let {
     value,
     max = 1,

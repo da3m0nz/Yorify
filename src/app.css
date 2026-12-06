@@ -1,12 +1,10 @@
-/* Yorify: YoRHa Software palette, Inter + Vazirmatn, light and dark themes. */
+/* Yorify: YoRHa Software palette, Inter, light and dark themes. */
 
 @font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url("./assets/fonts/Inter-400.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url("./assets/fonts/Inter-500.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 600; font-display: swap; src: url("./assets/fonts/Inter-600.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 700; font-display: swap; src: url("./assets/fonts/Inter-700.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 800; font-display: swap; src: url("./assets/fonts/Inter-800.woff2") format("woff2"); }
-@font-face { font-family: "Vazirmatn"; font-weight: 400 500; font-display: swap; src: url("./assets/fonts/Vazirmatn-400.woff2") format("woff2"); }
-@font-face { font-family: "Vazirmatn"; font-weight: 600 800; font-display: swap; src: url("./assets/fonts/Vazirmatn-700.woff2") format("woff2"); }
 
 :root {
   /* Brand palette */
@@ -53,7 +51,7 @@
   --z-dialog: 200;
   --z-toast: 300;
 
-  font-family: "Inter", "Vazirmatn", system-ui, sans-serif;
+  font-family: "Inter", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.45;
   color: var(--text);
@@ -139,9 +137,6 @@ p {
 [dir="auto"] {
   text-align: start;
 }
-:root[dir="rtl"] [dir="auto"] {
-  text-align: right;
-}
 
 .ellipsis {
   white-space: nowrap;
@@ -152,10 +147,6 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
-/* Icons that point somewhere (back, forward, chevrons) mirror in right-to-left. */
-:root[dir="rtl"] .flip-rtl {
-  transform: scaleX(-1);
-}
 
 ::-webkit-scrollbar {
   width: 12px;

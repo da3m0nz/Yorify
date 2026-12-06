@@ -3,7 +3,7 @@
   import { loadSkins } from "./lib/skins.svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { api } from "./lib/api";
-  import { applyLang, i18n, name, t } from "./lib/i18n.svelte";
+  import { name, t } from "./lib/i18n.svelte";
   import { checkForUpdate, drag, library, modal, nav, panel, player, toast, toasts } from "./lib/state.svelte";
   import ArtworkPicker from "./components/ArtworkPicker.svelte";
   import TagEditor from "./components/TagEditor.svelte";
@@ -47,7 +47,6 @@
   // The mini player is the same app in a small always-on-top window.
   const mini = location.hash === "#mini";
 
-  applyLang();
   let dropping = $state(false);
   onMount(() => {
     // The chosen skin, in the main window and the mini player.
@@ -86,7 +85,6 @@
     if (mini) return;
     const tr = player.track;
     const text = tr ? `${tr.title} — ${name(tr.artist)}` : "";
-    i18n.lang;
     api
       .updateTray(text, player.s.playing, {
         show: t("tray.show"),

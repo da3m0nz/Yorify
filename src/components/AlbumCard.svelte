@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type Album } from "../lib/api";
-  import { digits, name, t } from "../lib/i18n.svelte";
+  import { name, t } from "../lib/i18n.svelte";
   import { nav, openArtwork, openMenu, openTagEditor, player, toast, modal } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -70,7 +70,7 @@
       >
     </div>
   {:else if album.year}
-    <div class="artist tabular">{digits(album.year)}</div>
+    <div class="artist tabular">{String(album.year)}</div>
   {/if}
 </div>
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Track } from "../lib/api";
-  import { digits, t } from "../lib/i18n.svelte";
+  import { t } from "../lib/i18n.svelte";
   import { nav, onDrop, openMenu, player, startDrag, trackMenu, type MenuItem } from "../lib/state.svelte";
   import TrackRow from "./TrackRow.svelte";
   import Cover from "./Cover.svelte";
@@ -94,7 +94,7 @@
       <button class="group" onclick={() => nav.go({ name: "album", id: tr.album_id })}>
         <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
         <span class="ellipsis"><bdi>{tr.album}</bdi></span>
-        <span class="by ellipsis"><bdi>{tr.artist}</bdi>{tr.year ? ` · ${digits(tr.year)}` : ""}</span>
+        <span class="by ellipsis"><bdi>{tr.artist}</bdi>{tr.year ? ` · ${String(tr.year)}` : ""}</span>
       </button>
     {/if}
     <TrackRow
