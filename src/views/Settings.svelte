@@ -49,7 +49,7 @@
     library.hasFolders = folders.length > 0;
   }
 
-  const themes: ThemePref[] = ["system", "light", "dark"];
+  const themes: ThemePref[] = ["system", "light", "dark", "glass"];
   loadSkins();
   let tintNow = $state(localStorage.getItem("tintNow") !== "0");
 

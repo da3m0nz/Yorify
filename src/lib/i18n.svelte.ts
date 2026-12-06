@@ -200,6 +200,7 @@ const en = {
   "settings.theme.system": "System",
   "settings.theme.light": "Light",
   "settings.theme.dark": "Dark",
+  "settings.theme.glass": "Glass",
   "settings.tintNow": "Color pages with the artwork",
   "settings.skin": "Skin",
   "settings.skinDefault": "Yorify (default)",

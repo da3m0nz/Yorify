@@ -84,7 +84,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Last.fm scrobbling,** and updates from inside the app.
-- **Light and dark** (or follow the system), skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, keyboard shortcuts and screen-reader labels.
+- **Light, dark and Glass** (or follow the system): Glass is a dark theme with see-through panels over the blurred artwork of the song that is playing. Skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
 
@@ -246,7 +246,7 @@ The interface font [Inter](https://rsms.me/inter/) is included under the SIL Ope
 - ‏**زمان‌بند و زنگ هشدار:** توقف، بستن برنامه، یا خواباندن و خاموش کردن رایانه در یک ساعت مشخص، پس از مدتی، یا وقتی پخش یا تبدیل تمام شد؛ و بیدار شدن با موسیقی‌ای که آرام بلند می‌شود.
 - ‏**آمار شنیدن:** زمان شنیدن، آهنگ‌ها، هنرمندان، آلبوم‌ها و ژانرهای برتر، برای این ماه، یک سال یا همهٔ زمان‌ها.
 - ‏**ثبت آهنگ‌ها در Last.fm** و به‌روزرسانی از داخل برنامه.
-- ‏**تم روشن و تیره** (یا مثل سیستم)، پوسته‌ها (راهنما در [docs/skins.md](docs/skins.md))، صفحهٔ «در حال پخش» به رنگ کاور، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
+- ‏**تم روشن، تیره و Glass** (یا مثل سیستم): Glass تمی تیره است با پنل‌های نیمه‌شفاف روی کاور محوشدهٔ آهنگ در حال پخش. پوسته‌ها (راهنما در [docs/skins.md](docs/skins.md))، صفحهٔ «در حال پخش» به رنگ کاور، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
 - ‏**امن برای هارد اکسترنال:** اگر هارد موسیقی وصل نباشد، آلبوم‌هایش از کتابخانه پاک نمی‌شوند.
 
 ### ‏میان‌برها

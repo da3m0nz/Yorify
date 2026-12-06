@@ -80,6 +80,59 @@
   color-scheme: dark;
 }
 
+/* Glass theme: dark, with see-through panels over the blurred artwork (theme.svelte.ts). */
+:root[data-glass] {
+  --material: rgba(20, 20, 15, 0.38);
+  --bg-hover: rgba(242, 241, 236, 0.08);
+  --bg-active: rgba(242, 241, 236, 0.14);
+  --border: rgba(242, 241, 236, 0.1);
+  --row: rgba(242, 241, 236, 0.045);
+}
+.backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 50% at 70% 10%, rgba(224, 162, 59, 0.28), transparent 70%),
+    radial-gradient(60% 60% at 10% 90%, rgba(59, 79, 210, 0.28), transparent 70%),
+    var(--ink-deep);
+}
+.backdrop img {
+  position: absolute;
+  inset: -15%;
+  width: 130%;
+  height: 130%;
+  object-fit: cover;
+  filter: blur(90px) saturate(1.8) brightness(0.9);
+  animation: fade-in 0.8s ease-out;
+}
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgba(20, 20, 15, 0.2), rgba(20, 20, 15, 0.62));
+}
+:root[data-glass] .page.tinted {
+  background: none;
+}
+/* Song rows as soft cards; the transparent border keeps the rows' height. */
+:root[data-glass] .track-row {
+  background: var(--row);
+  background-clip: padding-box;
+  border-block: 2px solid transparent;
+}
+:root[data-glass] .track-row:hover {
+  background-color: var(--bg-hover);
+}
+:root[data-glass] .track-row.selected {
+  background-color: var(--bg-active);
+}
+:root[data-glass] .material {
+  backdrop-filter: saturate(160%) blur(32px);
+  -webkit-backdrop-filter: saturate(160%) blur(32px);
+}
+
 * {
   box-sizing: border-box;
 }

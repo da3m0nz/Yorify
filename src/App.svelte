@@ -13,7 +13,8 @@
   import MiniPlayer from "./views/MiniPlayer.svelte";
   import NowPlaying from "./views/NowPlaying.svelte";
   import SmartView from "./views/SmartView.svelte";
-  import "./lib/theme.svelte";
+  import { theme } from "./lib/theme.svelte";
+  import { coverUrl } from "./lib/covers.svelte";
   import ContextMenu from "./components/ContextMenu.svelte";
   import Dialog from "./components/Dialog.svelte";
   import PlayerBar from "./components/PlayerBar.svelte";
@@ -146,6 +147,15 @@
   <MiniPlayer />
 {:else}
 
+{#if theme.pref === "glass"}
+  <!-- Glass theme: the artwork of the song that is playing, blurred, behind everything. -->
+  <div class="backdrop" aria-hidden="true">
+    {#if player.track?.has_cover}
+      {#key player.track.album_id}<img src={coverUrl(player.track.album_id)} alt="" />{/key}
+    {/if}
+  </div>
+{/if}
+
 <div class="app" class:floating={layout.floating} class:compact={compact()}>
   <div class="body">
     <Sidebar bind:this={sidebar} />
@@ -215,6 +225,7 @@
 
 <style>
   .app {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
