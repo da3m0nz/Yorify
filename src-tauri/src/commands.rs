@@ -492,6 +492,17 @@ pub fn open_skins_folder(s: State<AppState>, app: AppHandle) -> R<()> {
         .map_err(e)
 }
 
+/// Opens the folder with Yorify's log file (yorify.log), to send with a bug report.
+#[tauri::command]
+pub fn open_log_folder(app: AppHandle) -> R<()> {
+    use tauri_plugin_opener::OpenerExt;
+    let dir = app.path().app_log_dir().map_err(e)?;
+    std::fs::create_dir_all(&dir).map_err(e)?;
+    app.opener()
+        .open_path(dir.to_string_lossy(), None::<&str>)
+        .map_err(e)
+}
+
 // ---------------- scheduler ----------------
 
 #[tauri::command]

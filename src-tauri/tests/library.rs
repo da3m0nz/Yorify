@@ -217,3 +217,47 @@ fn scan_group_search_decode() {
 
     std::fs::remove_dir_all(&tmp).ok();
 }
+
+/// A file that stopped Yorify while its tags were read is skipped from then on
+/// (indexed by its name only); the rest of the unfinished batch is read again.
+#[test]
+fn scan_recovers_after_a_crash() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-crash-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = lib.join("Pink Floyd").to_string_lossy().to_string();
+    let mut files: Vec<String> = walkdir::WalkDir::new(&root)
+        .into_iter()
+        .filter_map(Result::ok)
+        .filter(|e| e.file_type().is_file() && e.path().extension().is_some_and(|x| x == "flac" || x == "mp3"))
+        .map(|e| e.path().to_string_lossy().to_string())
+        .collect();
+    files.sort();
+    assert!(files.len() >= 2, "need two songs in {root}");
+    let (bad, good) = (&files[0], &files[1]);
+    // What a crash in the middle of reading `bad` leaves behind.
+    std::fs::write(tmp.join("scan-read-batch.txt"), format!("{bad}\n{good}")).unwrap();
+    std::fs::write(tmp.join("scan-read-current.txt"), bad).unwrap();
+
+    let covers = tmp.join("covers");
+    let s = scanner::scan(&db, std::slice::from_ref(&root), &covers, &|_| {}).unwrap();
+    assert_eq!(s.updated, files.len());
+
+    let row = |p: &str| -> (String, String) {
+        db.conn
+            .lock()
+            .query_row("SELECT title, artist FROM tracks WHERE path = ?", [p], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+    };
+    let stem = std::path::Path::new(bad).file_stem().unwrap().to_string_lossy().to_string();
+    assert_eq!(row(bad), (stem, "Unknown Artist".to_string()));
+    assert_ne!(row(good).1, "Unknown Artist");
+    assert!(!tmp.join("scan-read-batch.txt").exists());
+    assert!(!tmp.join("scan-read-current.txt").exists());
+    assert_eq!(std::fs::read_to_string(tmp.join("scan-read-skip.txt")).unwrap(), *bad);
+    std::fs::remove_dir_all(&tmp).ok();
+}

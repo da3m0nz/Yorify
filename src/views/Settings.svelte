@@ -519,6 +519,8 @@
   <section>
     <h2>{t("settings.about")}</h2>
     <p class="hint">{t("settings.aboutText", { version: String(version) })}</p>
+    <p class="hint">{t("settings.logText")}</p>
+    <button class="btn" onclick={() => api.openLogFolder()}>{t("settings.logFolder")}</button>
   </section>
   <div style="height:48px"></div>
 </div>

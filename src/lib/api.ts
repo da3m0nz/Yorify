@@ -385,6 +385,7 @@ export const api = {
   saveLyrics: (id: number, text: string) => invoke<"file" | "app">("save_lyrics", { id, text }),
   skins: () => invoke<{ folder: string; skins: Skin[]; problems: [string, string][] }>("list_skins"),
   openSkinsFolder: () => invoke<void>("open_skins_folder"),
+  openLogFolder: () => invoke<void>("open_log_folder"),
   convert: (ids: number[], format: ConvertFormat, dest: string, pattern: string, options: ConvertOptions) =>
     invoke<void>("convert_songs", { ids, format, dest, pattern, options }),
   cancelConvert: () => invoke<void>("cancel_convert"),

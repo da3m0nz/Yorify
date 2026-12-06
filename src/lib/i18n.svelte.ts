@@ -219,6 +219,8 @@ const en = {
   "key.search": "Search",
   "settings.about": "About",
   "settings.aboutText": "Yorify {version} is free and open source, made by YoRHa Software.",
+  "settings.logText": "If something goes wrong, the log file helps find out why. Send it with your bug report.",
+  "settings.logFolder": "Open log folder",
 
   // names stored by the scanner
   "name.unknownArtist": "Unknown Artist",
