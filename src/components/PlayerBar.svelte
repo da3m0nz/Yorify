@@ -26,6 +26,8 @@
       player.setVolume(0);
     } else player.setVolume(lastVolume || 0.8);
   }
+  // The system-wide shortcut for the mini player, shown in its tooltip.
+  const miniKeys = navigator.userAgent.includes("Mac") ? "⌥⌘M" : "Ctrl+Alt+M";
 </script>
 
 <footer class="material" class:floating>
@@ -130,7 +132,7 @@
         <Icon name="more" size={18} />
       </button>
     {/if}
-    <button class="icon-btn" aria-label={t("player.mini")} title={t("player.mini")} onclick={() => api.toggleMini()}>
+    <button class="icon-btn" aria-label={t("player.mini")} title={`${t("player.mini")} (${miniKeys})`} onclick={() => api.toggleMini()}>
       <Icon name="mini" size={18} />
     </button>
     <button class="icon-btn" class:on={panel.open === "queue"} aria-label={t("player.queue")} aria-pressed={panel.open === "queue"} onclick={() => togglePanel("queue")}>

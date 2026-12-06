@@ -360,6 +360,8 @@ export function playbackMenu(): MenuItem[] {
     ...(player.track ? [{ label: t("bookmark.add"), action: addBookmark }] : []),
     { label: t("bookmark.all"), action: () => (modal.bookmarks = true) },
     { label: t("schedule.title") + "…", action: () => (modal.schedule = true) },
+    { label: "", separator: true },
+    { label: t("player.mini"), action: () => api.toggleMini() },
   ];
 }
 
