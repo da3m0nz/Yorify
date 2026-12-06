@@ -73,10 +73,10 @@
   <div class="drag" data-tauri-drag-region>
     <div class="arrows">
       <button class="icon-btn sm" aria-label={t("nav.back")} disabled={!nav.canBack} onclick={() => nav.back()}>
-        <Icon name="chev-left" size={18} flip />
+        <Icon name="chev-left" size={18} />
       </button>
       <button class="icon-btn sm" aria-label={t("nav.forward")} disabled={!nav.forwardStack.length} onclick={() => nav.forward()}>
-        <Icon name="chev-right" size={18} flip />
+        <Icon name="chev-right" size={18} />
       </button>
     </div>
   </div>
@@ -178,7 +178,7 @@
       }}
     >
       <h2>{t("nav.smart")}</h2>
-      <span class="chev" class:open={smartOpen}><Icon name="chev-right" size={12} flip /></span>
+      <span class="chev" class:open={smartOpen}><Icon name="chev-right" size={12} /></span>
     </button>
   </div>
   {#if smartOpen && !compact()}
@@ -374,9 +374,6 @@
   .chev.open {
     transform: rotate(90deg);
   }
-  :global(:root[dir="rtl"]) .chev.open {
-    transform: rotate(-90deg);
-  }
   .item.drop-over {
     background: var(--accent);
     color: var(--on-accent);
@@ -426,9 +423,6 @@
     background: var(--accent);
     transform-origin: left center;
     transition: transform 0.2s ease-out;
-  }
-  :global(:root[dir="rtl"]) .fill {
-    transform-origin: right center;
   }
   .fill.indeterminate {
     animation: slide 1.2s ease-in-out infinite;

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Album, type Track } from "../lib/api";
   import { longDuration } from "../lib/format";
-  import { count, digits, name, t, dot } from "../lib/i18n.svelte";
+  import { count, name, t, dot } from "../lib/i18n.svelte";
   import { library, nav, openArtwork, openMenu, openTagEditor, player, toast, modal } from "../lib/state.svelte";
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
@@ -41,8 +41,8 @@
           <bdi>{name(album.artist)}</bdi>
         </div>
         <div class="facts">
-          <!-- Each fact is isolated so Latin and Persian text keep their order. -->
-          {#each [album.genre, album.year && digits(album.year), count(album.track_count, "song"), longDuration(album.duration_ms)].filter(Boolean) as fact, i}
+          <!-- Each fact is isolated so names in any script keep their order. -->
+          {#each [album.genre, album.year && String(album.year), count(album.track_count, "song"), longDuration(album.duration_ms)].filter(Boolean) as fact, i}
             {#if i > 0}<span aria-hidden="true">{dot()}</span>{/if}<bdi>{fact}</bdi>
           {/each}
           {#if album.best_format}

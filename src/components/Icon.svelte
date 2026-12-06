@@ -41,7 +41,7 @@
     "heart-fill": "M12 20.5s-7.5-4.6-9.3-9.4C1.4 7.6 3.6 4 7.2 4c2 0 3.5 1.1 4.8 2.8C13.3 5.1 14.8 4 16.8 4c3.6 0 5.8 3.6 4.5 7.1-1.8 4.8-9.3 9.4-9.3 9.4Z",
   };
 
-  let { name, size = 20, stroke = 1.9, flip = false }: { name: string; size?: number; stroke?: number; flip?: boolean } = $props();
+  let { name, size = 20, stroke = 1.9 }: { name: string; size?: number; stroke?: number } = $props();
 </script>
 
 <svg
@@ -54,7 +54,6 @@
   stroke-linecap="round"
   stroke-linejoin="round"
   aria-hidden="true"
-  class:flip-rtl={flip}
 >
   <path d={filled[name] ?? paths[name] ?? ""} />
 </svg>

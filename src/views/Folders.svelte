@@ -43,7 +43,7 @@
         <nav class="crumbs" aria-label={t("nav.folders")}>
           <button class="link" onclick={() => nav.go({ name: "folders", dir: "" })}>{t("nav.folders")}</button>
           {#each crumbs as c}
-            <Icon name="chev-right" size={14} flip />
+            <Icon name="chev-right" size={14} />
             <button class="link" dir="auto" onclick={() => nav.go({ name: "folders", dir: c.path })}>{c.label}</button>
           {/each}
         </nav>

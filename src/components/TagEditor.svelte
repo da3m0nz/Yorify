@@ -2,7 +2,7 @@
   import { covers } from "../lib/covers.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, type TagChoice, type TagEdit, type TagFields } from "../lib/api";
-  import { digits, t, type Key } from "../lib/i18n.svelte";
+  import { t, type Key } from "../lib/i18n.svelte";
   import { library, modal, nav, player, toast } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
@@ -185,7 +185,7 @@
             <li>
               <button onclick={() => pick(c)}>
                 <span class="ellipsis"><b><bdi>{c.title}</bdi></b> · <bdi>{c.artist}</bdi></span>
-                <span class="sub ellipsis"><bdi>{c.album || "—"}</bdi>{c.year ? ` · ${digits(c.year)}` : ""}{c.track ? ` · #${digits(c.track)}` : ""}{c.genre ? ` · ${c.genre}` : ""}</span>
+                <span class="sub ellipsis"><bdi>{c.album || "—"}</bdi>{c.year ? ` · ${String(c.year)}` : ""}{c.track ? ` · #${String(c.track)}` : ""}{c.genre ? ` · ${c.genre}` : ""}</span>
               </button>
             </li>
           {/each}

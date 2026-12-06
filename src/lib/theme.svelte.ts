@@ -1,6 +1,7 @@
-// Light, dark, or follow the system.
+// Light, dark, follow the system, or Glass: dark, with see-through panels over
+// the blurred artwork of the song that is playing.
 
-export type ThemePref = "system" | "light" | "dark";
+export type ThemePref = "system" | "light" | "dark" | "glass";
 
 const media = window.matchMedia("(prefers-color-scheme: dark)");
 
@@ -10,8 +11,10 @@ export const theme = $state<{ pref: ThemePref; dark: boolean }>({
 });
 
 function apply() {
-  theme.dark = theme.pref === "dark" || (theme.pref === "system" && media.matches);
+  theme.dark = theme.pref === "dark" || theme.pref === "glass" || (theme.pref === "system" && media.matches);
   document.documentElement.dataset.theme = theme.dark ? "dark" : "light";
+  if (theme.pref === "glass") document.documentElement.dataset.glass = "";
+  else delete document.documentElement.dataset.glass;
 }
 
 export function setTheme(pref: ThemePref) {

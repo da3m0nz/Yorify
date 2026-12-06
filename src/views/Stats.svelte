@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Listening } from "../lib/api";
   import { longDuration } from "../lib/format";
-  import { count, i18n, name, num, t } from "../lib/i18n.svelte";
+  import { count, name, num, t } from "../lib/i18n.svelte";
   import { library, nav, player } from "../lib/state.svelte";
   import Cover from "../components/Cover.svelte";
 
@@ -33,7 +33,7 @@
 
   const monthLabel = (m: string) => {
     const [y, mo] = m.split("-").map(Number);
-    const loc = i18n.lang === "fa" ? "fa-IR-u-ca-gregory" : "en";
+    const loc = "en";
     return new Intl.DateTimeFormat(loc, { month: "short", year: period === "all" ? "2-digit" : undefined }).format(new Date(y, mo - 1, 1));
   };
   const maxMonth = $derived(Math.max(1, ...(data?.months ?? []).map((m) => m.ms)));

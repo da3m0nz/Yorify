@@ -1,12 +1,10 @@
-/* Yorify: YoRHa Software palette, Inter + Vazirmatn, light and dark themes. */
+/* Yorify: YoRHa Software palette, Inter, light and dark themes. */
 
 @font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url("./assets/fonts/Inter-400.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url("./assets/fonts/Inter-500.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 600; font-display: swap; src: url("./assets/fonts/Inter-600.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 700; font-display: swap; src: url("./assets/fonts/Inter-700.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 800; font-display: swap; src: url("./assets/fonts/Inter-800.woff2") format("woff2"); }
-@font-face { font-family: "Vazirmatn"; font-weight: 400 500; font-display: swap; src: url("./assets/fonts/Vazirmatn-400.woff2") format("woff2"); }
-@font-face { font-family: "Vazirmatn"; font-weight: 600 800; font-display: swap; src: url("./assets/fonts/Vazirmatn-700.woff2") format("woff2"); }
 
 :root {
   /* Brand palette */
@@ -53,7 +51,7 @@
   --z-dialog: 200;
   --z-toast: 300;
 
-  font-family: "Inter", "Vazirmatn", system-ui, sans-serif;
+  font-family: "Inter", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.45;
   color: var(--text);
@@ -80,6 +78,59 @@
   --shadow: 0 12px 32px rgba(0, 0, 0, 0.5), 0 1px 3px rgba(0, 0, 0, 0.4);
   --scrim: rgba(0, 0, 0, 0.5);
   color-scheme: dark;
+}
+
+/* Glass theme: dark, with see-through panels over the blurred artwork (theme.svelte.ts). */
+:root[data-glass] {
+  --material: rgba(20, 20, 15, 0.38);
+  --bg-hover: rgba(242, 241, 236, 0.08);
+  --bg-active: rgba(242, 241, 236, 0.14);
+  --border: rgba(242, 241, 236, 0.1);
+  --row: rgba(242, 241, 236, 0.045);
+}
+.backdrop {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background:
+    radial-gradient(60% 50% at 70% 10%, rgba(224, 162, 59, 0.28), transparent 70%),
+    radial-gradient(60% 60% at 10% 90%, rgba(59, 79, 210, 0.28), transparent 70%),
+    var(--ink-deep);
+}
+.backdrop img {
+  position: absolute;
+  inset: -15%;
+  width: 130%;
+  height: 130%;
+  object-fit: cover;
+  filter: blur(90px) saturate(1.8) brightness(0.9);
+  animation: fade-in 0.8s ease-out;
+}
+.backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to bottom, rgba(20, 20, 15, 0.2), rgba(20, 20, 15, 0.62));
+}
+:root[data-glass] .page.tinted {
+  background: none;
+}
+/* Song rows as soft cards; the transparent border keeps the rows' height. */
+:root[data-glass] .track-row {
+  background: var(--row);
+  background-clip: padding-box;
+  border-block: 2px solid transparent;
+}
+:root[data-glass] .track-row:hover {
+  background-color: var(--bg-hover);
+}
+:root[data-glass] .track-row.selected {
+  background-color: var(--bg-active);
+}
+:root[data-glass] .material {
+  backdrop-filter: saturate(160%) blur(32px);
+  -webkit-backdrop-filter: saturate(160%) blur(32px);
 }
 
 * {
@@ -139,9 +190,6 @@ p {
 [dir="auto"] {
   text-align: start;
 }
-:root[dir="rtl"] [dir="auto"] {
-  text-align: right;
-}
 
 .ellipsis {
   white-space: nowrap;
@@ -152,10 +200,6 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
-/* Icons that point somewhere (back, forward, chevrons) mirror in right-to-left. */
-:root[dir="rtl"] .flip-rtl {
-  transform: scaleX(-1);
-}
 
 ::-webkit-scrollbar {
   width: 12px;

@@ -34,7 +34,7 @@
   {/if}
   <div class="scrim"></div>
   <button class="icon-btn close" aria-label={t("action.close")} onclick={() => nav.back()}>
-    <Icon name="chev-left" size={20} flip />
+    <Icon name="chev-left" size={20} />
   </button>
   {#if tr}
     <div class="content">
@@ -152,7 +152,6 @@
     font-weight: 800;
     max-width: 100%;
   }
-  :global(:root[dir="rtl"]) .now h1,
   .now h1 {
     text-align: center;
   }

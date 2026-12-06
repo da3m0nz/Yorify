@@ -55,11 +55,31 @@ pub struct AppState {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Write errors in the code to the log as well as to the console.
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        log::error!("{} panicked: {info}", thread.name().unwrap_or("a thread"));
+        default_hook(info);
+    }));
     tauri::Builder::default()
         // A second launch brings the running Yorify forward instead of opening another.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main(app)
         }))
+        // A log file (yorify.log in the app's log folder) to find out what went wrong.
+        .plugin(
+            tauri_plugin_log::Builder::new()
+                .level(log::LevelFilter::Info)
+                .clear_targets()
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::Stdout))
+                .target(tauri_plugin_log::Target::new(tauri_plugin_log::TargetKind::LogDir {
+                    file_name: Some("yorify".into()),
+                }))
+                .max_file_size(2_000_000)
+                .rotation_strategy(tauri_plugin_log::RotationStrategy::KeepOne)
+                .build(),
+        )
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
@@ -298,6 +318,7 @@ pub fn run() {
             commands::open_folder,
             commands::list_skins,
             commands::open_skins_folder,
+            commands::open_log_folder,
             commands::set_spectrum,
             commands::set_stop_after,
             commands::set_rating,

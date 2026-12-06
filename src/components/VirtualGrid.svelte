@@ -1,6 +1,6 @@
 <script lang="ts" generics="T">
   import type { Snippet } from "svelte";
-  import { isRtl } from "../lib/i18n.svelte";
+  ;
 
   // Only the rows on screen are rendered, so 10,000 albums scroll as smoothly as 10.
   let {
@@ -43,7 +43,7 @@
         if (i >= items.length) break;
         const x = c * (tile + gap);
         // Right to left: the first item sits at the right edge.
-        out.push({ it: items[i], x: isRtl() ? inner - tile - x : x, y: r * rowH });
+        out.push({ it: items[i], x, y: r * rowH });
       }
     return out;
   });

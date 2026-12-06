@@ -15,11 +15,10 @@
   <a href="#download"><b>Download</b></a> &nbsp;·&nbsp;
   <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
   <a href="#build-from-source"><b>Build from source</b></a> &nbsp;·&nbsp;
-  <a href="#contributors"><b>Contributors</b></a> &nbsp;·&nbsp;
-  <a href="#فارسی"><b>فارسی</b></a>
+  <a href="#contributors"><b>Contributors</b></a>
 </p>
 
-Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux, in English and Persian.
+Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux.
 
 <p align="center"><img src="docs/screenshot-en.png" alt="Yorify: album grid and player" width="900"></p>
 
@@ -84,10 +83,9 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Last.fm scrobbling,** and updates from inside the app.
-- **Light and dark** (or follow the system), skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, **English and Persian** with a full right-to-left layout, keyboard shortcuts and screen-reader labels.
+- **Light, dark and Glass** (or follow the system): Glass is a dark theme with see-through panels over the blurred artwork of the song that is playing. Skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
-<p align="center"><img src="docs/screenshot-fa.png" alt="Yorify in Persian, dark theme, with synced lyrics" width="900"></p>
 
 ### Keyboard shortcuts
 
@@ -168,7 +166,7 @@ The app checks `latest.json` in the newest release, which the release job makes 
 | `src-tauri/src/m3u.rs`, `tray.rs` | M3U import and export; tray menu, mini player and global shortcuts |
 | `src-tauri/src/convert.rs` | Converting to MP3 (LAME), FLAC (flacenc) and WAV |
 | `src-tauri/src/listening.rs`, `skins.rs` | Listening stats; reading and checking skins |
-| `src/` | Svelte 5 interface: virtualised grids and lists, English and Persian |
+| `src/` | Svelte 5 interface: virtualised grids and lists |
 
 Your library database, play counts and artwork cache are stored in the app's data folder; your music files are only changed when you edit their info or save artwork into them.
 
@@ -193,73 +191,7 @@ Ideas, bug reports and pull requests are welcome. See [CONTRIBUTING.md](.github/
 
 © 2026 YoRHa Software. Yorify's code is released under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version.
 
-The interface fonts [Inter](https://rsms.me/inter/) and [Vazirmatn](https://github.com/rastikerdar/vazirmatn) are included under the SIL Open Font License (`src/assets/fonts/OFL-*.txt`).
-
----
-
-## ‏فارسی
-
-<div dir="rtl">
-
-‏**Yorify** موسیقی‌های روی کامپیوتر خودتان را سریع و زیبا پخش می‌کند. پوشهٔ موسیقی‌تان را به آن بدهید تا حس یک اپ استریم (آلبوم‌ها، هنرمندان، جستجوی فوری، پلی‌لیست و متن هماهنگ آهنگ) را برای فایل‌های خودتان با کیفیت کامل داشته باشید. نسخهٔ ویندوز، مک و لینوکس دارد و رابطش کاملاً فارسی است.
-
-### ‏دریافت
-
-| ‏سیستم | ‏فایل | ‏محل نصب |
-|---|---|---|
-| ویندوز ۱۰ و ۱۱ | [Yorify-Windows-Setup.exe](https://github.com/da3m0nz/Yorify/releases/latest/download/Yorify-Windows-Setup.exe) | `C:\Program Files\YoRHa Software\Yorify` |
-| مک ۱۱ به بعد (اپل سیلیکون و اینتل) | [Yorify-macOS.pkg](https://github.com/da3m0nz/Yorify/releases/latest/download/Yorify-macOS.pkg) | `/Applications/YoRHa Software` |
-| اوبونتو و دبیان | [Yorify-Linux-amd64.deb](https://github.com/da3m0nz/Yorify/releases/latest/download/Yorify-Linux-amd64.deb) | `/opt/yorha-software/yorify` |
-| هر لینوکسی | [Yorify-Linux-x86_64.AppImage](https://github.com/da3m0nz/Yorify/releases/latest/download/Yorify-Linux-x86_64.AppImage) | بدون نصب اجرا می‌شود |
-
-‏همهٔ برنامه‌های YoRHa Software در پوشهٔ **YoRHa Software** نصب می‌شوند. در ویندوز، فایل نصب دسترسی مدیر (Administrator) می‌گیرد و برنامه را برای همهٔ کاربران نصب می‌کند.
-
-### ‏نکتهٔ نصب
-
-‏برنامه‌های YoRHa Software رایگان و متن‌باز هستند. ما گواهی پولی امضای دیجیتال نمی‌خریم؛ برای همین بار اولی که فایل نصب را اجرا می‌کنید، سیستم‌عامل هشدار می‌دهد. این طبیعی است: همهٔ نسخه‌ها را GitHub Actions مستقیماً از همین مخزن می‌سازد.
-
-- ‏**ویندوز:** اگر پیام «Windows protected your PC» آمد، روی **More info** و بعد **Run anyway** بزنید. وقتی ویندوز برای دسترسی مدیر سؤال کرد، **Yes** را بزنید.
-- ‏**مک:** اگر پیام داد که فایل نصب «cannot be opened»، روی **Done** بزنید. به **System Settings ← Privacy & Security** بروید، پایین صفحه کنار نام فایل روی **Open Anyway** بزنید و با رمز عبور تأیید کنید.
-- ‏**لینوکس:** هشداری نمی‌بینید.
-
-‏برای اطمینان از سالم بودن فایل، آن را با `SHA256SUMS.txt` همان نسخه مقایسه کنید.
-### ‏امکانات
-
-- ‏**کتابخانهٔ شما، فوری:** پوشه‌ها یک بار خوانده می‌شوند (حدود ۲۰ هزار آهنگ در کمتر از ۱۰ ثانیه) و از آن به بعد برنامه در کسری از ثانیه باز می‌شود. Yorify پوشه‌ها را زیر نظر دارد و آهنگ‌های تازه یا تغییرکرده خودشان اضافه می‌شوند.
-- ‏**سریع در همه‌جا:** جستجو در چند میلی‌ثانیه جواب می‌دهد و فهرست آلبوم‌ها و آهنگ‌ها با ده‌ها هزار مورد هم روان می‌ماند.
-- ‏**آلبوم‌های مرتب:** آلبوم‌های چنددیسکی (پوشه‌های `CD1` و `Disc 2`) یکی می‌شوند، مجموعه‌ها کنار هم می‌مانند و کاور از خود فایل یا از `cover.jpg` پوشه خوانده می‌شود.
-- ‏**مرور به روش شما:** آلبوم‌ها، هنرمندان، آهنگ‌ها، ژانرها، دهه‌ها و پوشه‌های خودتان، به‌علاوهٔ پلی‌لیست‌های هوشمند (پرپخش‌های این ماه، تازه اضافه‌شده‌ها، هرگز پخش‌نشده‌ها، علاقه‌مندی‌های فراموش‌شده، Hi-Res و پرپخش‌ترین‌ها).
-- ‏**کیفیت کامل:** FLAC، ALAC، AAC/M4A، MP3، WAV، AIFF، OGG، Opus، WavPack، APE و DSD (DSF/DFF). پخش بدون فاصله، و اگر کارت صدا پشتیبانی کند خروجی با نرخ نمونه‌برداری خود هر فایل کار می‌کند. کارت صدای خروجی (DAC) را انتخاب کنید و در ویندوز با حالت انحصاری صدا را بدون هیچ تغییری بشنوید. DSD می‌تواند بدون تغییر و به‌صورت DoP به DAC برسد.
-- ‏**فایل‌های CUE:** یک سی‌دی کامل در یک فایل FLAC، APE یا WavPack همراه فایل `.cue`، به شکل آهنگ‌های جدا نمایش داده می‌شود و باز هم بدون فاصله پخش می‌شود.
-- ‏**بلندی صدای یکسان:** ReplayGain برای هر آهنگ یا هر آلبوم (حالت خودکار دینامیک آلبوم را حفظ می‌کند) و Yorify می‌تواند بلندی آهنگ‌هایی را که این اطلاعات را ندارند اندازه بگیرد (EBU R128). محو شدن بین آهنگ‌ها هم هست، ولی هیچ‌وقت به آهنگ‌های پشت‌سرهم یک آلبوم دست نمی‌زند.
-- ‏**پخش به سلیقهٔ شما:** سرعت پخش از ۰٫۵ تا ۲ برابر بدون تغییر زیر و بمی صدا، تایمر خواب که صدا را آرام کم می‌کند، «توقف بعد از این آهنگ»، و فایل‌های طولانی (کتاب صوتی، پادکست، میکس) که از همان جایی که رها کرده‌اید ادامه پیدا می‌کنند. بالانس، مونو و Crossfeed برای هدفون؛ وقتی همه خاموش‌اند، صدا بدون هیچ تغییری پخش می‌شود.
-- ‏**متن هماهنگ آهنگ:** از فایل `.lrc` کنار آهنگ یا از اطلاعات خود آهنگ، یا اگر بخواهید از اینترنت (LRCLIB). خط فعلی همراه موسیقی جلو می‌رود و با کلیک روی هر خط به همان‌جا می‌روید. فایل‌های LRC فارسی با رمزگذاری قدیمی (Windows-1256) هم درست نمایش داده می‌شوند. متن آهنگ را در Yorify بنویسید یا اصلاح کنید و با زدن کلید هم‌زمان با آهنگ، هماهنگش کنید.
-- ‏**اکولایزر:** ده باند با پیش‌تنظیم‌ها و نمودار زنده. صدا به اندازهٔ بیشترین تقویت پایین می‌آید تا هیچ‌وقت خش‌دار نشود؛ وقتی خاموش یا صاف است، صدا بدون هیچ تغییری پخش می‌شود.
-- ‏**افکت‌ها و تنظیمات صدا:** طنین، پژواک، کُر، فلنجر، تقویت بم، شفاف‌کننده، حذف صدای خواننده (کارائوکه) و تغییر زیروبمی بدون تغییر سرعت. محو شدن هنگام مکث و جابه‌جایی، فاصله بین آهنگ‌ها، رد شدن از سکوت، تبدیل صدای فراگیر به استریو، نرخ نمونه‌برداری ثابت برای خروجی و یکسان‌سازی بر اساس اوج صدا.
-- ‏**صفحهٔ در حال پخش، پخش‌کنندهٔ کوچک و منوی سیستم:** نمای تمام‌صفحه با کاور بزرگ و متن آهنگ، پخش‌کنندهٔ کوچکی که همیشه رو است، کنترل از نوار منو یا سینی سیستم، و میان‌برهای سراسری که وقتی Yorify پشت پنجره‌های دیگر است هم کار می‌کنند.
-- ‏**کلیدهای مدیا:** پخش، توقف، بعدی، قبلی و جابه‌جایی از صفحه‌کلید، هدفون، Now Playing مک، منوی مدیای ویندوز و لینوکس (MPRIS).
-- ‏**ادامه از همان‌جا:** صف پخش و جای آهنگ وقتی دوباره Yorify را باز می‌کنید برمی‌گردند.
-- ‏**کشیدن و رها کردن:** فایل یا پوشه را روی پنجره بیندازید تا پخش شود، آهنگ‌ها را روی پلی‌لیست بکشید و ترتیب پلی‌لیست و صف را با کشیدن عوض کنید. با ⌘/Ctrl و ⇧ چند آهنگ را با هم انتخاب کنید.
-- ‏**ویرایش موسیقی:** نام، هنرمند، آلبوم، ژانر، سال، آهنگساز، ضرب، گام، توضیح، متن ترانه و کاور را برای یک یا چند آهنگ عوض کنید؛ اطلاعات آهنگ را از اینترنت (MusicBrainz) و کاور آلبوم را از iTunes پیدا کنید، اطلاعات را از نام فایل‌ها پر کنید و آخرین تغییر را برگردانید. به فایل‌های طولانی فصل اضافه کنید.
-- ‏**پلی‌لیست به روش شما:** پلی‌لیست هوشمند با قانون‌های خودتان، زبانه برای پلی‌لیست‌های باز، دسته‌بندی بر اساس آلبوم، نشانک در هر جای آهنگ، امتیاز از روی دفعات شنیدن، و ورود و ذخیرهٔ M3U، PLS و XSPF.
-- ‏**کتابخانهٔ مرتب:** امتیاز ستاره‌ای، فیلتر و مرتب‌سازی بر اساس فرمت، کیفیت، بیت‌ریت، سال و امتیاز، پیدا کردن آهنگ‌های تکراری و فایل‌های پیدانشده، و تغییر نام و مرتب کردن فایل‌ها در پوشه‌ها از روی اطلاعاتشان، با پیش‌نمایش.
-- ‏**تبدیل برای گوشی:** MP3 (با LAME: V0، ۳۲۰ یا ۱۹۲ کیلوبیت)، Opus، Ogg Vorbis، FLAC یا WAV، یا هر رمزگذار خط فرمانی که دارید، همراه با اطلاعات آهنگ و کاور. در همان حال بلندی صدا را یکسان کنید یا آهنگ‌ها را با یک فایل CUE در یک فایل یکی کنید. فایل‌های اصلی دست‌نخورده می‌مانند.
-- ‏**زمان‌بند و زنگ هشدار:** توقف، بستن برنامه، یا خواباندن و خاموش کردن رایانه در یک ساعت مشخص، پس از مدتی، یا وقتی پخش یا تبدیل تمام شد؛ و بیدار شدن با موسیقی‌ای که آرام بلند می‌شود.
-- ‏**آمار شنیدن:** زمان شنیدن، آهنگ‌ها، هنرمندان، آلبوم‌ها و ژانرهای برتر، برای این ماه، یک سال یا همهٔ زمان‌ها.
-- ‏**ثبت آهنگ‌ها در Last.fm** و به‌روزرسانی از داخل برنامه.
-- ‏**تم روشن و تیره** (یا مثل سیستم)، پوسته‌ها (راهنما در [docs/skins.md](docs/skins.md))، صفحهٔ «در حال پخش» به رنگ کاور، **فارسی و انگلیسی** با چیدمان کامل راست‌به‌چپ، میان‌برهای صفحه‌کلید و برچسب برای صفحه‌خوان.
-- ‏**امن برای هارد اکسترنال:** اگر هارد موسیقی وصل نباشد، آلبوم‌هایش از کتابخانه پاک نمی‌شوند.
-
-### ‏میان‌برها
-
-- ‏`Space` پخش یا توقف · `⌘/Ctrl` + `→`/`←` آهنگ بعدی یا قبلی · `⇧` + `→`/`←` ۱۰ ثانیه جلو یا عقب · `⌘/Ctrl` + `↑`/`↓` بلندی صدا · `⌘/Ctrl` + `F` جستجو
-- ‏میان‌برهای سراسری: `⌘⌥` یا `Ctrl+Alt` با `P` پخش یا توقف · با `→`/`←` آهنگ بعدی یا قبلی · با `Y` نمایش Yorify · با `M` پخش‌کنندهٔ کوچک
-
-### ‏ساخت از سورس
-
-`npm install` و بعد `npm run tauri dev`. جزئیات در بخش [Build from source](#build-from-source).
-
-</div>
+The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`).
 
 ---
 

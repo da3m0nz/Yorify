@@ -3,7 +3,7 @@
   import { loadSkins } from "./lib/skins.svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { api } from "./lib/api";
-  import { applyLang, i18n, name, t } from "./lib/i18n.svelte";
+  import { name, t } from "./lib/i18n.svelte";
   import { checkForUpdate, drag, library, modal, nav, panel, player, toast, toasts } from "./lib/state.svelte";
   import ArtworkPicker from "./components/ArtworkPicker.svelte";
   import TagEditor from "./components/TagEditor.svelte";
@@ -13,7 +13,8 @@
   import MiniPlayer from "./views/MiniPlayer.svelte";
   import NowPlaying from "./views/NowPlaying.svelte";
   import SmartView from "./views/SmartView.svelte";
-  import "./lib/theme.svelte";
+  import { theme } from "./lib/theme.svelte";
+  import { coverUrl } from "./lib/covers.svelte";
   import ContextMenu from "./components/ContextMenu.svelte";
   import Dialog from "./components/Dialog.svelte";
   import PlayerBar from "./components/PlayerBar.svelte";
@@ -47,7 +48,6 @@
   // The mini player is the same app in a small always-on-top window.
   const mini = location.hash === "#mini";
 
-  applyLang();
   let dropping = $state(false);
   onMount(() => {
     // The chosen skin, in the main window and the mini player.
@@ -86,7 +86,6 @@
     if (mini) return;
     const tr = player.track;
     const text = tr ? `${tr.title} — ${name(tr.artist)}` : "";
-    i18n.lang;
     api
       .updateTray(text, player.s.playing, {
         show: t("tray.show"),
@@ -147,6 +146,15 @@
 {#if mini}
   <MiniPlayer />
 {:else}
+
+{#if theme.pref === "glass"}
+  <!-- Glass theme: the artwork of the song that is playing, blurred, behind everything. -->
+  <div class="backdrop" aria-hidden="true">
+    {#if player.track?.has_cover}
+      {#key player.track.album_id}<img src={coverUrl(player.track.album_id)} alt="" />{/key}
+    {/if}
+  </div>
+{/if}
 
 <div class="app" class:floating={layout.floating} class:compact={compact()}>
   <div class="body">
@@ -217,6 +225,7 @@
 
 <style>
   .app {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;

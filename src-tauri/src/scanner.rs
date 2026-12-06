@@ -197,16 +197,31 @@ fn is_dsd(path: &Path) -> bool {
 }
 
 pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
+    meta(path, mtime, size, true)
+}
+
+/// A song with only its file name, folder and size: for a file that crashed
+/// Yorify while its tags were read (see `Journal`).
+fn blank_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
+    meta(path, mtime, size, false)
+}
+
+fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
     let stem = path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
-    let parsed = Probe::open(path).and_then(|p| {
-        p.options(ParseOptions::new().read_cover_art(false))
-            .guess_file_type()
-            .map_err(lofty::error::LoftyError::from)?
-            .read()
-    });
+    let unknown = || lofty::error::LoftyError::new(lofty::error::ErrorKind::UnknownFormat);
+    let parsed = if read_tags {
+        Probe::open(path).and_then(|p| {
+            p.options(ParseOptions::new().read_cover_art(false))
+                .guess_file_type()
+                .map_err(lofty::error::LoftyError::from)?
+                .read()
+        })
+    } else {
+        Err(unknown())
+    };
 
     let mut m = TrackMeta {
         path: path.to_string_lossy().to_string(),
@@ -231,9 +246,8 @@ pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
         cue: None,
     };
 
-    let dsd = is_dsd(path);
+    let dsd = read_tags && is_dsd(path);
     let parsed = if dsd {
-        let unknown = || lofty::error::LoftyError::new(lofty::error::ErrorKind::UnknownFormat);
         match dsd_tagged(path) {
             Some((rate, channels, samples, tags)) => {
                 m.sample_rate = Some(rate as i64);
@@ -507,6 +521,81 @@ pub fn upsert_tracks(
     tx.commit()
 }
 
+/// The threads that read tags and artwork: at most 8 (more only fight over the
+/// disk), each with a large stack, since a few damaged files nest their tags deeply.
+fn pool() -> &'static rayon::ThreadPool {
+    static POOL: std::sync::OnceLock<rayon::ThreadPool> = std::sync::OnceLock::new();
+    POOL.get_or_init(|| {
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).min(8);
+        rayon::ThreadPoolBuilder::new()
+            .num_threads(n)
+            .stack_size(32 << 20)
+            .thread_name(|i| format!("yorify-scan-{i}"))
+            .build()
+            .expect("scan threads")
+    })
+}
+
+/// Crash recovery. Running out of memory or stack on a damaged file stops the
+/// whole app and can't be caught, so the scan writes down what it is about to
+/// read. After such a crash, the files of the unfinished batch are read again
+/// one at a time, and a file that crashes on its own is skipped from then on.
+struct Journal {
+    batch: PathBuf,
+    current: PathBuf,
+    skip: PathBuf,
+}
+
+fn lines(p: &Path) -> HashSet<String> {
+    std::fs::read_to_string(p)
+        .map(|s| s.lines().filter(|l| !l.is_empty()).map(String::from).collect())
+        .unwrap_or_default()
+}
+
+impl Journal {
+    fn new(dir: &Path, kind: &str) -> Self {
+        Journal {
+            batch: dir.join(format!("scan-{kind}-batch.txt")),
+            current: dir.join(format!("scan-{kind}-current.txt")),
+            skip: dir.join(format!("scan-{kind}-skip.txt")),
+        }
+    }
+
+    /// Reads what an earlier crash left: the files to read one at a time, and
+    /// the files to skip.
+    fn recover(&self) -> (HashSet<String>, HashSet<String>) {
+        let mut skip = lines(&self.skip);
+        if let Ok(c) = std::fs::read_to_string(&self.current) {
+            let c = c.trim().to_string();
+            if !c.is_empty() && skip.insert(c.clone()) {
+                log::warn!("skipping {c}: it stopped Yorify while it was read");
+                let all: Vec<&str> = skip.iter().map(String::as_str).collect();
+                let _ = std::fs::write(&self.skip, all.join("\n"));
+            }
+            let _ = std::fs::remove_file(&self.current);
+        }
+        let suspects = lines(&self.batch)
+            .into_iter()
+            .filter(|k| !skip.contains(k))
+            .collect();
+        let _ = std::fs::remove_file(&self.batch);
+        (suspects, skip)
+    }
+
+    fn begin_batch<'a>(&self, keys: impl Iterator<Item = &'a str>) {
+        let _ = std::fs::write(&self.batch, keys.collect::<Vec<_>>().join("\n"));
+    }
+    fn end_batch(&self) {
+        let _ = std::fs::remove_file(&self.batch);
+    }
+    fn begin_one(&self, key: &str) {
+        let _ = std::fs::write(&self.current, key);
+    }
+    fn end_one(&self) {
+        let _ = std::fs::remove_file(&self.current);
+    }
+}
+
 pub fn scan(
     db: &Db,
     roots: &[String],
@@ -602,27 +691,54 @@ pub fn scan(
         total,
     });
     let now = now_secs();
-    for (i, chunk) in changed.chunks(BATCH).enumerate() {
-        let metas: Vec<TrackMeta> = chunk
-            .par_iter()
-            .filter_map(|(_, m, s, item)| {
-                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match item {
-                    Item::File(p) => Some(read_meta(p, *m, *s)),
-                    Item::Cue(audio, sheet, i) => {
-                        let mut metas = read_cue_metas(audio, sheet, *m, *s);
-                        (*i < metas.len()).then(|| metas.swap_remove(*i))
-                    }
-                }))
-                .ok()
-                .flatten()
-            })
-            .collect();
+    let journal = Journal::new(covers_dir.parent().unwrap_or(covers_dir), "read");
+    let (suspects, skip) = journal.recover();
+    let read = |(k, m, s, item): &&(String, i64, i64, Item)| -> Option<TrackMeta> {
+        if skip.contains(k) {
+            return match item {
+                Item::File(p) => Some(blank_meta(p, *m, *s)),
+                Item::Cue(..) => None,
+            };
+        }
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match item {
+            Item::File(p) => Some(read_meta(p, *m, *s)),
+            Item::Cue(audio, sheet, i) => {
+                let mut metas = read_cue_metas(audio, sheet, *m, *s);
+                (*i < metas.len()).then(|| metas.swap_remove(*i))
+            }
+        }))
+        .unwrap_or_else(|_| {
+            log::warn!("couldn't read {k}");
+            None
+        })
+    };
+    let (risky, changed): (Vec<_>, Vec<_>) = changed.into_iter().partition(|(k, ..)| suspects.contains(k));
+    let mut done = 0;
+    // Files that were being read when Yorify stopped last time: one at a time.
+    for item in &risky {
+        journal.begin_one(&item.0);
+        let meta = pool().install(|| read(&item));
+        journal.end_one();
+        match meta {
+            Some(meta) => {
+                upsert_tracks(db, std::slice::from_ref(&meta), now, false)?;
+                summary.updated += 1;
+            }
+            None => summary.errors += 1,
+        }
+        done += 1;
+    }
+    for chunk in changed.chunks(BATCH) {
+        journal.begin_batch(chunk.iter().map(|(k, ..)| k.as_str()));
+        let metas: Vec<TrackMeta> = pool().install(|| chunk.par_iter().filter_map(read).collect());
         summary.errors += chunk.len() - metas.len();
         upsert_tracks(db, &metas, now, false)?;
+        journal.end_batch();
         summary.updated += metas.len();
+        done += chunk.len();
         progress(ScanProgress {
             phase: "read",
-            done: ((i + 1) * BATCH).min(total),
+            done,
             total,
         });
     }
@@ -699,6 +815,7 @@ const COVER_NAMES: &[&str] = &[
     "albumartsmall",
 ];
 const IMG_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+const MAX_IMAGE_BYTES: u64 = 40 << 20;
 
 fn folder_image(track: &Path) -> Option<PathBuf> {
     let dirs = [track.parent()?.to_path_buf(), album_dir(track)];
@@ -716,12 +833,26 @@ fn folder_image(track: &Path) -> Option<PathBuf> {
                     .unwrap_or(false)
             })
             .collect();
-        let named = images.iter().find(|p| {
+        // Booklet scans can be hundreds of megabytes; artwork never is.
+        let mut images: Vec<PathBuf> = images
+            .into_iter()
+            .filter(|p| std::fs::metadata(p).map(|m| m.len() <= MAX_IMAGE_BYTES).unwrap_or(false))
+            .collect();
+        images.sort();
+        let stem = |p: &PathBuf| {
             p.file_stem()
                 .and_then(|s| s.to_str())
-                .map(|s| COVER_NAMES.contains(&s.to_lowercase().as_str()))
-                .unwrap_or(false)
-        });
+                .map(|s| s.to_lowercase())
+                .unwrap_or_default()
+        };
+        let named = images
+            .iter()
+            .find(|p| COVER_NAMES.contains(&stem(p).as_str()))
+            .or_else(|| {
+                images
+                    .iter()
+                    .find(|p| ["cover", "front", "folder"].iter().any(|w| stem(p).contains(w)))
+            });
         if let Some(p) = named.or(images.first()) {
             return Some(p.clone());
         }
@@ -798,7 +929,16 @@ fn decode_rgb(bytes: &[u8]) -> Option<image::RgbImage> {
             }
         }
     }
-    image::load_from_memory(bytes).ok().map(|i| i.into_rgb8())
+    // Other formats: refuse pictures that would take more than 256 MB to decode.
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(256 << 20);
+    limits.max_image_width = Some(12_000);
+    limits.max_image_height = Some(12_000);
+    let mut r = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    r.limits(limits);
+    r.decode().ok().map(|i| i.into_rgb8())
 }
 
 fn make_cover(track: &Path, out: &Path) -> Option<String> {
@@ -883,33 +1023,49 @@ pub fn extract_covers(
         done: 0,
         total,
     });
-    for (i, chunk) in todo.chunks(64).enumerate() {
-        let results: Vec<(i64, Option<String>)> = chunk
-            .par_iter()
-            .map(|(id, path)| {
-                let out = cover_path(covers_dir, *id);
-                let color = std::panic::catch_unwind(|| {
-                    make_cover(Path::new(crate::cue::real_path(path)), &out)
-                })
-                .ok()
-                .flatten();
-                (*id, color)
-            })
-            .collect();
+    let journal = Journal::new(covers_dir.parent().unwrap_or(covers_dir), "covers");
+    let (suspects, skip) = journal.recover();
+    let make = |(id, path): &(i64, String)| -> (i64, Option<String>) {
+        if skip.contains(&id.to_string()) {
+            return (*id, None);
+        }
+        let out = cover_path(covers_dir, *id);
+        let color = std::panic::catch_unwind(|| make_cover(Path::new(crate::cue::real_path(path)), &out))
+            .ok()
+            .flatten();
+        (*id, color)
+    };
+    let save = |results: &[(i64, Option<String>)]| -> rusqlite::Result<()> {
         let mut c = db.conn.lock();
         let tx = c.transaction()?;
         {
             let mut st = tx.prepare_cached(
                 "UPDATE albums SET cover_checked = 1, has_cover = ?, color = ? WHERE id = ?",
             )?;
-            for (id, color) in &results {
+            for (id, color) in results {
                 st.execute(params![color.is_some() as i64, color, id])?;
             }
         }
-        tx.commit()?;
+        tx.commit()
+    };
+    let (risky, todo): (Vec<_>, Vec<_>) = todo.into_iter().partition(|(id, _)| suspects.contains(&id.to_string()));
+    for item in &risky {
+        journal.begin_one(&item.0.to_string());
+        let r = pool().install(|| make(item));
+        journal.end_one();
+        save(&[r])?;
+    }
+    let mut done = 0;
+    for chunk in todo.chunks(64) {
+        let ids: Vec<String> = chunk.iter().map(|(id, _)| id.to_string()).collect();
+        journal.begin_batch(ids.iter().map(String::as_str));
+        let results: Vec<(i64, Option<String>)> = pool().install(|| chunk.par_iter().map(make).collect());
+        save(&results)?;
+        journal.end_batch();
+        done += chunk.len();
         progress(ScanProgress {
             phase: "covers",
-            done: ((i + 1) * 64).min(total),
+            done,
             total,
         });
     }
