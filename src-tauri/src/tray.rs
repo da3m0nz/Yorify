@@ -42,25 +42,93 @@ fn toggle_main(app: &AppHandle) {
 }
 
 /// Opens or closes the mini player, a small always-on-top window.
+///
+/// The window is built on its own thread. On Windows, building a webview while
+/// the main thread is handling a menu click, a shortcut or a command blocks
+/// forever: the window stays black and the whole app stops responding.
 pub fn toggle_mini(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || toggle_mini_now(&app));
+}
+
+const MINI_W: f64 = 400.0;
+const MINI_H: f64 = 104.0;
+const MINI_POS: &str = "miniPosition";
+
+fn toggle_mini_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("mini") {
         let _ = w.close();
         return;
     }
     let built = WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("index.html#mini".into()))
         .title("Yorify")
-        .inner_size(400.0, 104.0)
+        .inner_size(MINI_W, MINI_H)
         .resizable(false)
         .maximizable(false)
         .minimizable(false)
         .decorations(false)
         .always_on_top(true)
         .skip_taskbar(true)
+        .visible(false)
         .background_color(tauri::window::Color(20, 20, 15, 255))
         .build();
-    if let Err(e) = built {
-        log::warn!("mini player: {e}");
+    let w = match built {
+        Ok(w) => w,
+        Err(e) => {
+            log::warn!("mini player: {e}");
+            return;
+        }
+    };
+    if let Some(p) = mini_position(app, &w) {
+        let _ = w.set_position(p);
     }
+    let _ = w.show();
+    // Remember where it was dragged, for the next time it opens.
+    let handle = app.clone();
+    w.on_window_event(move |e| {
+        if let tauri::WindowEvent::Moved(p) = e {
+            let _ = handle
+                .state::<AppState>()
+                .db
+                .set_setting(MINI_POS, &format!("{},{}", p.x, p.y));
+        }
+    });
+}
+
+/// The saved position if it is still on a screen, or else the bottom-right
+/// corner of the main screen's work area (above the taskbar or Dock).
+fn mini_position(app: &AppHandle, w: &tauri::WebviewWindow) -> Option<tauri::PhysicalPosition<i32>> {
+    let saved = app
+        .state::<AppState>()
+        .db
+        .get_setting(MINI_POS)
+        .and_then(|v| {
+            let (x, y) = v.split_once(',')?;
+            Some(tauri::PhysicalPosition::new(x.trim().parse::<i32>().ok()?, y.trim().parse::<i32>().ok()?))
+        });
+    let monitors = w.available_monitors().unwrap_or_default();
+    if let Some(p) = saved {
+        // At least the top-left corner must be on some screen.
+        let visible = monitors.iter().any(|m| {
+            let a = m.work_area();
+            p.x >= a.position.x
+                && p.y >= a.position.y
+                && p.x < a.position.x + a.size.width as i32 - 40
+                && p.y < a.position.y + a.size.height as i32 - 40
+        });
+        if visible {
+            return Some(p);
+        }
+    }
+    let m = w.primary_monitor().ok().flatten().or_else(|| monitors.into_iter().next())?;
+    let a = m.work_area();
+    let scale = m.scale_factor();
+    let (mw, mh) = ((MINI_W * scale) as i32, (MINI_H * scale) as i32);
+    let margin = (24.0 * scale) as i32;
+    Some(tauri::PhysicalPosition::new(
+        a.position.x + a.size.width as i32 - mw - margin,
+        a.position.y + a.size.height as i32 - mh - margin,
+    ))
 }
 
 fn send(app: &AppHandle, cmd: Cmd) {
@@ -183,7 +251,7 @@ pub fn update_tray(app: AppHandle, text: String, playing: bool, labels: TrayLabe
 }
 
 #[tauri::command]
-pub fn toggle_mini_player(app: AppHandle) {
+pub async fn toggle_mini_player(app: AppHandle) {
     toggle_mini(&app);
 }
 
