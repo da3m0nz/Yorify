@@ -323,7 +323,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
 }
 
 /** Small interface preferences kept in this window's storage. */
-export const prefs = $state({ wave: localStorage.getItem("waveSeek") !== "0" });
+export const prefs = $state({ wave: localStorage.getItem("waveSeek") === "1" });
 export function setWave(on: boolean) {
   prefs.wave = on;
   localStorage.setItem("waveSeek", on ? "1" : "0");

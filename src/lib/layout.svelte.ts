@@ -8,7 +8,7 @@ function firstPlace(): PlayerPlace {
   const saved = localStorage.getItem("playerPlace") as PlayerPlace | null;
   if (saved) return saved;
   // Before 1.3: a floating bar or a bottom bar.
-  return localStorage.getItem("floatingBar") === "1" ? "floating" : "top";
+  return localStorage.getItem("floatingBar") === "1" ? "floating" : "bottom";
 }
 
 export const layout = $state({

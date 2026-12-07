@@ -20,7 +20,7 @@
 
 Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux.
 
-<p align="center"><img src="docs/screenshot-en.png" alt="Yorify: home page with the player at the top" width="900"></p>
+<p align="center"><img src="docs/screenshot-en.png" alt="Yorify: home page and player" width="900"></p>
 
 ## Download
 
@@ -75,7 +75,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Equalizer.** Ten bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
 - **Effects and sound options.** Reverb, echo, chorus, flanger, bass boost, enhancer, voice remover (karaoke) and pitch shift without a speed change. Fades on pause and seek, a gap between songs, skipping silence, surround mixed to stereo, a fixed output sample rate, and peak normalization.
 - **A mini player you can live in.** Big artwork, every playback control, volume, synced lyrics and the queue in a small rounded window that stays on top if you like, shrinks to a single bar, and fades when you leave it alone. Yorify minimizes while it is open.
-- **Now Playing and tray.** A full-screen view with big artwork, lyrics and a live spectrum, controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and the song's waveform in the seek bar.
+- **Now Playing and tray.** A full-screen view with big artwork, lyrics and a live spectrum, controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and, if you like, the song's waveform in the seek bar.
 - **Your keys.** Change every shortcut, inside Yorify and system-wide (they work while Yorify is in the background).
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
 - **Picks up where you left off.** The queue and position are restored when you open Yorify again.
@@ -87,7 +87,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Last.fm scrobbling,** and updates from inside the app.
-- **A clean, modern look.** The player sits at the top, with the song in a small display in the middle, or at the bottom, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent color that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
+- **A clean, modern look.** The player sits at the bottom, at the top with the song in a small display in the middle, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent color that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
 

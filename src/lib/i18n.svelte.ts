@@ -558,7 +558,7 @@ const en = {
   "layout.player.top": "Top",
   "layout.player.bottom": "Bottom",
   "layout.player.floating": "Floating",
-  "layout.playerText": "Top puts the controls above the page, with the song in a display in the middle. Floating puts a rounded bar over the page.",
+  "layout.playerText": "Bottom keeps the controls under the page. Top puts them above it, with the song in a display in the middle. Floating puts a rounded bar over the page.",
   "layout.sidebar": "Sidebar",
   "layout.full": "Full",
   "layout.icons": "Icons only",
