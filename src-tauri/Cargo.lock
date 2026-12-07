@@ -4682,6 +4682,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7022,6 +7028,7 @@ dependencies = [
  "image",
  "jpeg-decoder",
  "jpeg-encoder",
+ "libc",
  "lofty",
  "log",
  "md-5",
@@ -7040,6 +7047,7 @@ dependencies = [
  "rusty-chromaprint",
  "serde",
  "serde_json",
+ "sha1_smol",
  "souvlaki",
  "symphonia",
  "symphonia-codec-wavpack",

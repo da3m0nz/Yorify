@@ -23,7 +23,8 @@ export type Route =
   | { name: "now" }
   | { name: "tools" }
   | { name: "stats" }
-  | { name: "browse" };
+  | { name: "browse" }
+  | { name: "cd" };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);

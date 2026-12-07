@@ -1,5 +1,6 @@
 pub mod acoustid;
 pub mod backup;
+pub mod cd;
 mod commands;
 pub mod convert;
 pub mod chapters;
@@ -319,6 +320,11 @@ pub fn run() {
             commands::get_queue,
             commands::get_lyrics,
             commands::get_eq,
+            commands::cd_drives,
+            commands::cd_open,
+            commands::cd_rename,
+            commands::cd_rip,
+            commands::cd_rip_cancel,
             commands::acoustid_built_in,
             commands::identify_track,
             commands::get_correction,

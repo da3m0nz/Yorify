@@ -49,6 +49,7 @@
   import Scheduler from "./components/Scheduler.svelte";
   import Songs from "./views/Songs.svelte";
   import Visualizer from "./components/Visualizer.svelte";
+  import AudioCd from "./views/AudioCd.svelte";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
   // Waveform and artwork colour of the playing song, for every player surface.
@@ -190,6 +191,7 @@
             {:else if r.name === "folders"}<Folders dir={r.dir} />
             {:else if r.name === "smart"}<SmartView id={r.id} />
             {:else if r.name === "now"}<NowPlaying />
+            {:else if r.name === "cd"}<AudioCd />
             {/if}
           {/key}
           {#if layout.player !== "top"}<div class="drag-strip" data-tauri-drag-region></div>{/if}

@@ -14,13 +14,17 @@
 
   type Item = { key: Key; icon: string; route: Route };
   // Grouped like a library: places to start, then the music itself.
-  const sections: { title: Key | null; items: Item[] }[] = [
+  // Audio CD shows up when the computer has a CD drive.
+  let hasDrive = $state(false);
+  api.cdDrives().then((d) => (hasDrive = d.length > 0)).catch(() => {});
+  const sections: { title: Key | null; items: Item[] }[] = $derived([
     {
       title: null,
       items: [
         { key: "nav.home", icon: "home", route: { name: "home" } },
         { key: "nav.browse", icon: "tree", route: { name: "browse" } },
         { key: "nav.stats", icon: "stats", route: { name: "stats" } },
+        ...(hasDrive ? [{ key: "nav.cd" as Key, icon: "disc", route: { name: "cd" } as Route }] : []),
       ],
     },
     {
@@ -34,7 +38,7 @@
         { key: "nav.favorites", icon: "heart", route: { name: "favorites" } },
       ],
     },
-  ];
+  ]);
 
   const isActive = (r: Route) => {
     const c = nav.current;

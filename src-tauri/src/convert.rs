@@ -334,6 +334,21 @@ fn encode_flac(src: Src, bits: u32, dither: bool, out: &Path) -> Result<(), Stri
     std::fs::write(out, with_padding(sink.as_slice())?).map_err(|e| e.to_string())
 }
 
+/// Encodes integer samples (interleaved) straight to a FLAC file.
+pub fn write_flac_samples(samples: &[i32], channels: usize, bits: usize, rate: usize, out: &Path) -> Result<(), String> {
+    use flacenc::component::BitRepr;
+    use flacenc::error::Verify;
+    let config = flacenc::config::Encoder::default()
+        .into_verified()
+        .map_err(|e| format!("FLAC encoder: {e:?}"))?;
+    let source = flacenc::source::MemSource::from_samples(samples, channels, bits, rate);
+    let stream = flacenc::encode_with_fixed_block_size(&config, source, config.block_size)
+        .map_err(|e| format!("FLAC encoder: {e:?}"))?;
+    let mut sink = flacenc::bitsink::ByteSink::new();
+    stream.write(&mut sink).map_err(|e| format!("FLAC encoder: {e:?}"))?;
+    std::fs::write(out, with_padding(sink.as_slice())?).map_err(|e| e.to_string())
+}
+
 /// Fixes flacenc's STREAMINFO for strict readers, and adds padding.
 ///
 /// flacenc writes STREAMINFO as the only (and last) metadata block. Like the reference

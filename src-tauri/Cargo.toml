@@ -25,6 +25,7 @@ rayon = "1"
 rustfft = "6"
 rusty-chromaprint = "0.3"
 base64 = "0.22"
+sha1_smol = "1"
 mp3lame-encoder = "0.3"
 flacenc = "0.5"
 rubato = "5"
@@ -77,13 +78,14 @@ opt-level = 1
 
 # WASAPI exclusive mode (bit-perfect output) on Windows.
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 # Same version as Tauri's: limits where the mini player takes clicks.
 gtk = "0.18"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 wasapi = "0.28"
 # Taskbar preview buttons (previous, play/pause, next).
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Com", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

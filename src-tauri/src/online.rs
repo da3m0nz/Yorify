@@ -191,7 +191,7 @@ pub struct TagChoice {
     pub genre: Option<String>,
 }
 
-fn credit(v: &serde_json::Value) -> String {
+pub(crate) fn credit(v: &serde_json::Value) -> String {
     v.as_array()
         .map(|a| {
             a.iter()
@@ -407,7 +407,7 @@ pub fn parse_release(json: &serde_json::Value) -> ReleaseDetail {
     }
 }
 
-async fn mb_get(url: &str, query: &[(&str, &str)]) -> Result<serde_json::Value, String> {
+pub(crate) async fn mb_get(url: &str, query: &[(&str, &str)]) -> Result<serde_json::Value, String> {
     client()?
         .get(url)
         .query(query)

@@ -27,6 +27,10 @@ fn cache_name(src: &TrackSource) -> String {
 /// Loudness in `POINTS` slices, 0–255 (the loudest slice is 255). None if the
 /// song can't be decoded or a newer request took over.
 pub fn waveform(src: &TrackSource, cache_dir: &Path) -> Option<Vec<u8>> {
+    // A song on a CD: reading it all from the drive would interrupt playback.
+    if crate::cd::split(&src.file).is_some() {
+        return None;
+    }
     let me = LATEST.fetch_add(1, Ordering::SeqCst) + 1;
     let cached = cache_dir.join(cache_name(src));
     if let Ok(b) = std::fs::read(&cached) {

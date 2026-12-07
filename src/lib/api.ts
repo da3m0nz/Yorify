@@ -194,6 +194,7 @@ export interface AppSettings {
   auto_backup_dir: string | null;
   discord: boolean;
   acoustid_key: string;
+  cd_offset: number;
 }
 
 export interface Profile {
@@ -347,6 +348,33 @@ export interface Headphone {
 export interface Parametric {
   preamp: number;
   filters: PeqFilter[];
+}
+export interface CdDrive {
+  device: string;
+  name: string;
+}
+export interface DiscInfo {
+  album: string;
+  artist: string;
+  year: number | null;
+  disc: number | null;
+  tracks: [string, string][];
+  release_id: string;
+}
+export interface CdDisc {
+  device: string;
+  disc_id: string;
+  info: DiscInfo;
+  known: boolean;
+  tracks: { number: number; seconds: number; id: number }[];
+}
+export interface RippedTrack {
+  number: number;
+  file: string;
+  bad_sectors: number;
+  accurate: number | null;
+  crc_v1: number;
+  crc_v2: number;
 }
 export interface EqPreset {
   id: string;
@@ -586,6 +614,11 @@ export const api = {
   switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
   discordAvailable: () => invoke<boolean>("discord_available"),
   acoustidBuiltIn: () => invoke<boolean>("acoustid_built_in"),
+  cdDrives: () => invoke<CdDrive[]>("cd_drives"),
+  cdOpen: (device: string) => invoke<CdDisc>("cd_open", { device }),
+  cdRename: (device: string, info: DiscInfo) => invoke<CdDisc["tracks"]>("cd_rename", { device, info }),
+  cdRip: (device: string, info: DiscInfo, folder: string) => invoke<RippedTrack[]>("cd_rip", { device, info, folder }),
+  cdRipCancel: () => invoke<void>("cd_rip_cancel"),
   identifyTrack: (id: number) => invoke<TagChoice[]>("identify_track", { id }),
   rememberInterface: (state: Record<string, string>) => invoke<void>("remember_interface", { state }),
   backupFileName: () => invoke<string>("backup_file_name"),
