@@ -69,24 +69,28 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF); with [ffmpeg](https://ffmpeg.org) installed, also Musepack, TAK, TTA, WMA, AC3, DTS, Matroska audio and Speex. Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback. DSD can go to your DAC unchanged as DoP.
 - **CUE sheets.** A whole CD in one FLAC, APE or WavPack file with a `.cue` sheet, or with the sheet inside its tags, shows as separate songs, and still plays gapless.
 - **ZIP archives, SACD images and HDCD.** Songs inside `.zip` files play without unpacking them yourself, and show up like any other album. SACD `.iso` images show as albums with their songs, titles and artists, and play in stereo (DSD, or DST through ffmpeg). Checking files finds HDCD CDs among your rips; with ffmpeg installed, they play decoded, with their full dynamic range.
+- **Audio CDs.** Put in a CD to play it, named from MusicBrainz by its disc ID (or name it yourself), or rip it to tagged FLAC files. Rips use your drive's read offset and are checked song by song against AccurateRip.
 - **Even loudness.** ReplayGain by song or by album (Automatic keeps an album's own dynamics), and Yorify can measure songs that don't have it (EBU R128). Optional crossfade, which never touches the gaps inside an album.
 - **Playback your way.** Speed from 0.5× to 2× without changing the pitch, a sleep timer that fades out, "Stop after this song", and long files (audiobooks, podcasts, mixes) that continue where you left off. Balance, mono and headphone crossfeed; with all of them off, playback stays bit-perfect.
 - **Synced lyrics.** From a `.lrc` file next to the song or from its tags, or found online on request (LRCLIB). The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too. Write or fix lyrics in Yorify and sync them by tapping along.
 - **Equalizer.** Ten bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
+- **Headphone correction and convolution.** Pick your headphones from the more than 8,000 AutoEQ profiles to make them sound neutral, or open any EqualizerAPO `ParametricEQ.txt`. Play through an impulse response (a room correction, a speaker or a space) with a mix and a level.
 - **Effects and sound options.** Reverb, echo, chorus, flanger, bass boost, enhancer, voice remover (karaoke) and pitch shift without a speed change. Fades on pause and seek, a gap between songs, skipping silence, surround mixed to stereo, a fixed output sample rate, and peak normalization.
 - **A mini player you can live in.** Big artwork, every playback control, volume, synced lyrics and the queue in a small rounded window that stays on top if you like, shrinks to a single bar, and fades when you leave it alone. Yorify minimizes while it is open.
-- **Now Playing and tray.** A full-screen view with big artwork, lyrics and a live spectrum, controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and, if you like, the song's waveform in the seek bar.
+- **Now Playing, visualizer and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a full-screen visualizer (bars, a ring around the artwork, the wave or a soft glow, in the artwork's colors), controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and, if you like, the song's waveform in the seek bar.
 - **Your keys.** Change every shortcut, inside Yorify and system-wide (they work while Yorify is in the background).
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
 - **Picks up where you left off.** The queue and position are restored when you open Yorify again.
 - **Drag and drop.** Drop files or folders onto the window to play them, drag songs onto a playlist, and drag to reorder playlists and the queue. Select many songs with ⌘/Ctrl and ⇧.
-- **Edit your music.** Change titles, artists, albums, genres, years, composer, BPM, key, comments, lyrics, any custom field and covers for one song or many; find tags online (MusicBrainz), tag a whole album from its MusicBrainz release, and find album artwork (iTunes). Batch changes: find and replace, capitals, build a field from others, number tracks, remove a field. Fill tags from file names, and undo the last change. Add chapters to long files.
+- **Edit your music.** Change titles, artists, albums, genres, years, composer, BPM, key, comments, lyrics, any custom field and covers for one song or many; find tags online (MusicBrainz), identify a song by its sound (AcoustID), tag a whole album from its MusicBrainz release, and find album artwork (iTunes). Batch changes: find and replace, capitals, build a field from others, number tracks, remove a field. Fill tags from file names, and undo the last change. Add chapters to long files.
 - **Playlists your way.** Smart playlists you build from rules, tabs for the playlists you have open, grouping by album, bookmarks anywhere in a song, ratings from how often you listen, and M3U, PLS and XSPF import and export.
 - **Keep it tidy.** Star ratings, filters and sorting by format, quality, bitrate, year and rating, duplicate songs, missing files, and renaming files into folders from their tags, with a preview first. Check every file for damage, see each song's and album's dynamic range (DR), and save ratings, play counts and ReplayGain into the files so other players see them too.
 - **Convert for your phone.** MP3 (LAME: V0, 320 or 192 kbps), Opus, Ogg Vorbis, FLAC or WAV, or any command-line encoder you have, with tags and artwork. Normalize loudness on the way, or merge songs into one file with a CUE sheet. Your originals stay as they are.
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
-- **Last.fm scrobbling,** and updates from inside the app.
+- **Back up and restore.** One file holds your ratings, favorites, play counts and history, playlists, bookmarks, chapters, lyrics and settings, and a restore finds your songs even after they moved. Back up every week by itself, if you like.
+- **Profiles.** Separate libraries, each with its own folders, playlists, play counts and settings: one for audiobooks, or one per person.
+- **Last.fm scrobbling, Discord** (show what's playing on your profile), and updates from inside the app.
 - **A clean, modern look.** The player sits at the bottom, at the top with the song in a small display in the middle, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent color that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
@@ -144,12 +148,14 @@ On every pull request and push to `main`, GitHub Actions runs the tests, builds 
 
 Versions follow [semantic versioning](https://semver.org): `1.0.1` for fixes, `1.1.0` for new features, `2.0.0` for big changes. To publish a release, push a version tag (`git tag v1.0.0 && git push origin v1.0.0`) or use **Actions → Build → Run workflow** and tick **release**. CI creates a **draft** GitHub Release with the installers, `SHA256SUMS.txt` and the notes from `docs/releases/<tag>.md` (one file per version). Review it and publish it.
 
-Two features need repository secrets (**Settings → Secrets and variables → Actions**). Without them, builds still work and those features are simply off:
+A few features need repository secrets (**Settings → Secrets and variables → Actions**). Without them, builds still work and those features are simply off:
 
 | Secret | What it's for |
 |---|---|
 | `TAURI_SIGNING_PRIVATE_KEY` | Signs in-app updates. Make a key pair with `npx tauri signer generate -w yorify.key`, put the public key in `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`, and keep the private key safe: if it's lost, installed copies can't update anymore. |
 | `LASTFM_API_KEY`, `LASTFM_API_SECRET` | Last.fm scrobbling. Create an API account at [last.fm/api/account/create](https://www.last.fm/api/account/create). |
+| `DISCORD_CLIENT_ID` (a secret or a variable) | Showing what's playing on Discord. Create an application named Yorify in the [Discord Developer Portal](https://discord.com/developers/applications), add an art asset named `yorify` (the app icon), and use its Application ID. |
+| `ACOUSTID_API_KEY` | Identifying songs by sound. Register an application at [acoustid.org](https://acoustid.org/new-application). Without it, people can still enter their own key in Settings. |
 
 The app checks `latest.json` in the newest release, which the release job makes from the signed update files.
 
@@ -164,6 +170,10 @@ The app checks `latest.json` in the newest release, which the release job makes 
 | `src-tauri/src/output.rs` | Output devices, and WASAPI exclusive mode on Windows |
 | `src-tauri/src/loudness.rs` | EBU R128 loudness measuring for songs without ReplayGain |
 | `src-tauri/src/eq.rs` | 10-band biquad equalizer with automatic headroom |
+| `src-tauri/src/correction.rs` | Headphone correction (parametric EQ, AutoEQ) and FFT convolution with impulse responses |
+| `src-tauri/src/cd.rs` | Audio CDs: TOC and audio reading, MusicBrainz disc IDs, AccurateRip, ripping to FLAC |
+| `src-tauri/src/acoustid.rs` | Chromaprint fingerprints (rusty-chromaprint) and AcoustID lookups |
+| `src-tauri/src/backup.rs`, `profiles.rs`, `discord.rs` | Backup and restore, separate libraries, Discord Rich Presence |
 | `src-tauri/src/lyrics.rs` | LRC and tag lyrics (UTF-8, UTF-16, Windows-1256) |
 | `src-tauri/src/media.rs` | Media keys and Now Playing through souvlaki |
 | `src-tauri/src/watcher.rs` | Watches the music folders and rescans on changes |
@@ -197,7 +207,7 @@ Ideas, bug reports and pull requests are welcome. See [CONTRIBUTING.md](.github/
 
 © 2026 YoRHa Software. Yorify's code is released under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version.
 
-The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`). The icons are [Phosphor Icons](https://phosphoricons.com), MIT License.
+The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`). The icons are [Phosphor Icons](https://phosphoricons.com), MIT License. Headphone profiles come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq) (MIT License), downloaded when you search. Song identification uses [AcoustID](https://acoustid.org) and [rusty-chromaprint](https://github.com/darksv/rusty-chromaprint) (MIT License); disc names come from [MusicBrainz](https://musicbrainz.org) and rip checks from [AccurateRip](http://www.accuraterip.com).
 
 ---
 
