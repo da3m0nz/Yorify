@@ -392,7 +392,7 @@ mod tests {
             sp.clone(),
             clock.clone(),
         );
-        let mut take = |t: &mut Tempo<_>, secs: f32| -> usize {
+        let take = |t: &mut Tempo<_>, secs: f32| -> usize {
             let n = (RATE as f32 * secs) as usize * 2;
             t.by_ref().take(n).count()
         };

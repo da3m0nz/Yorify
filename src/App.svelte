@@ -34,6 +34,7 @@
   import Settings from "./views/Settings.svelte";
   import Tools from "./views/Tools.svelte";
   import Stats from "./views/Stats.svelte";
+  import Browse from "./views/Browse.svelte";
   import Organize from "./components/Organize.svelte";
   import LyricsEditor from "./components/LyricsEditor.svelte";
   import Convert from "./components/Convert.svelte";
@@ -174,6 +175,7 @@
         {:else if r.name === "settings"}<Settings />
         {:else if r.name === "tools"}<Tools />
         {:else if r.name === "stats"}<Stats />
+        {:else if r.name === "browse"}<Browse />
         {:else if r.name === "genres"}<Genres />
         {:else if r.name === "group"}<GroupView kind={r.kind} key={r.key} />
         {:else if r.name === "folders"}<Folders dir={r.dir} />

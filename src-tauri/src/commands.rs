@@ -226,16 +226,49 @@ pub struct SearchResult {
     tracks: Vec<Track>,
     albums: Vec<Album>,
     artists: Vec<Artist>,
+    /// The query was an expression ("genre is jazz and year > 1990").
+    expression: bool,
 }
 
 #[tauri::command]
 pub fn search(s: State<AppState>, q: String) -> R<SearchResult> {
+    if let Some((filter, args)) = crate::query::parse(&q, crate::db::now_secs()) {
+        let (tracks, albums) = s.db.query_tracks(&filter, args).map_err(e)?;
+        return Ok(SearchResult {
+            tracks,
+            albums,
+            artists: vec![],
+            expression: true,
+        });
+    }
     let (tracks, albums, artists) = s.db.search(&q).map_err(e)?;
     Ok(SearchResult {
         tracks,
         albums,
         artists,
+        expression: false,
     })
+}
+
+#[derive(Serialize)]
+pub struct BrowseNode {
+    value: String,
+    count: i64,
+}
+
+#[tauri::command]
+pub fn browse_children(s: State<AppState>, levels: Vec<String>, path: Vec<String>) -> R<Vec<BrowseNode>> {
+    Ok(s.db
+        .browse_children(&levels, &path)
+        .map_err(e)?
+        .into_iter()
+        .map(|(value, count)| BrowseNode { value, count })
+        .collect())
+}
+
+#[tauri::command]
+pub fn browse_tracks(s: State<AppState>, levels: Vec<String>, path: Vec<String>) -> R<Vec<Track>> {
+    s.db.browse_tracks(&levels, &path).map_err(e)
 }
 
 #[tauri::command]

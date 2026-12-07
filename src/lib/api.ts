@@ -147,6 +147,7 @@ export interface AudioSettings {
   trim_silence: boolean;
   downmix: boolean;
   output_rate: number | null;
+  shuffle_by: "songs" | "albums" | "folders";
 }
 export interface FxSettings {
   enabled: boolean;
@@ -356,8 +357,11 @@ export const api = {
   organizeApply: (ids: number[], pattern: string) =>
     invoke<{ moved: number; failed: [string, string][] }>("organize_apply", { ids, pattern }),
   tracks: (ids: number[]) => invoke<Track[]>("get_tracks", { ids }),
-  search: (q: string) => invoke<{ tracks: Track[]; albums: Album[]; artists: Artist[] }>("search", { q }),
+  search: (q: string) => invoke<{ tracks: Track[]; albums: Album[]; artists: Artist[]; expression: boolean }>("search", { q }),
   favorites: () => invoke<Track[]>("get_favorites"),
+  browseChildren: (levels: string[], path: string[]) =>
+    invoke<{ value: string; count: number }[]>("browse_children", { levels, path }),
+  browseTracks: (levels: string[], path: string[]) => invoke<Track[]>("browse_tracks", { levels, path }),
   setFavorite: (id: number, favorite: boolean) => invoke<void>("set_favorite", { id, favorite }),
 
   playlists: () => invoke<Playlist[]>("get_playlists"),

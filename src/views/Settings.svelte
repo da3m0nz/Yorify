@@ -383,6 +383,15 @@
 
     <section>
       <h2>{t("settings.transitions")}</h2>
+      <div class="setting">
+        <span id="shuffle-label">{t("settings.shuffleBy")}</span>
+        <div class="segmented" role="group" aria-labelledby="shuffle-label">
+          {#each ["songs", "albums", "folders"] as const as k}
+            <button aria-pressed={audio.shuffle_by === k} onclick={() => ((audio!.shuffle_by = k), saveAudio())}>{t(`settings.shuffleBy.${k}`)}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="hint">{t("settings.shuffleByText")}</p>
       <label class="setting">
         <span>{t("settings.fadeTransport")}</span>
         <input type="checkbox" class="toggle" bind:checked={audio.fade_transport} onchange={saveAudio} />

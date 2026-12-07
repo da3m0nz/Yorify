@@ -235,6 +235,34 @@ pub const TRACK_COLS: &str =
      t.disc_no, t.duration_ms, t.sample_rate, t.bit_depth, t.codec, t.play_count, t.favorite, \
      COALESCE(a.has_cover, 0), t.rating, t.bitrate";
 
+/// The value a song has at one level of the browser tree, as text.
+fn browse_expr(level: &str) -> Option<&'static str> {
+    Some(match level {
+        "genre" => "COALESCE(NULLIF(TRIM(t.genre), ''), '')",
+        "artist" => "t.artist",
+        "album_artist" => "COALESCE(NULLIF(t.album_artist, ''), t.artist)",
+        "album" => "t.album",
+        "year" => "COALESCE(CAST(t.year AS TEXT), '')",
+        "decade" => "COALESCE(CAST(t.year / 10 * 10 AS TEXT) || 's', '')",
+        "format" => "COALESCE(t.codec, '')",
+        "quality" => "COALESCE(t.codec || CASE WHEN t.bit_depth IS NOT NULL THEN ' ' || t.bit_depth || '/' || printf('%g', t.sample_rate / 1000.0) ELSE '' END, '')",
+        "rating" => "CAST(COALESCE(t.rating, 0) AS TEXT)",
+        _ => return None,
+    })
+}
+
+fn browse_filter(levels: &[String], path: &[String]) -> (String, Vec<String>) {
+    let mut parts = vec!["1".to_string()];
+    let mut args = vec![];
+    for (level, value) in levels.iter().zip(path) {
+        if let Some(expr) = browse_expr(level) {
+            parts.push(format!("{expr} = ?"));
+            args.push(value.clone());
+        }
+    }
+    (parts.join(" AND "), args)
+}
+
 pub fn row_to_track(r: &rusqlite::Row) -> rusqlite::Result<Track> {
     Ok(Track {
         id: r.get(0)?,
@@ -767,6 +795,28 @@ impl Db {
             .ok()
     }
 
+    /// For shuffle by album or folder: each track's album id, or its folder.
+    pub fn group_keys(&self, ids: &[i64], folders: bool) -> std::collections::HashMap<i64, String> {
+        let c = self.conn.lock();
+        let Ok(mut st) = c.prepare_cached("SELECT album_id, path FROM tracks WHERE id = ?") else {
+            return std::collections::HashMap::new();
+        };
+        ids.iter()
+            .filter_map(|&id| {
+                let (album, path): (i64, String) = st.query_row([id], |r| Ok((r.get(0)?, r.get(1)?))).ok()?;
+                let key = if folders {
+                    std::path::Path::new(crate::cue::real_path(&path))
+                        .parent()
+                        .map(|p| p.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                } else {
+                    album.to_string()
+                };
+                Some((id, key))
+            })
+            .collect()
+    }
+
     /// (album id, disc, track number) of a track.
     pub fn album_pos(&self, id: i64) -> Option<(i64, Option<i64>, Option<i64>)> {
         self.conn
@@ -915,6 +965,69 @@ impl Db {
             params![serde_json::to_string(rules).unwrap_or_default(), id],
         )?;
         Ok(())
+    }
+
+    // ---------- tree browser ----------
+
+    /// The values one level down in the browser tree, with their song counts.
+    /// `levels` is the hierarchy (like genre > artist > album); `path` holds the
+    /// values chosen so far, one per level.
+    pub fn browse_children(&self, levels: &[String], path: &[String]) -> rusqlite::Result<Vec<(String, i64)>> {
+        let Some(level) = levels.get(path.len()) else {
+            return Ok(vec![]);
+        };
+        let Some(expr) = browse_expr(level) else {
+            return Ok(vec![]);
+        };
+        let (filter, args) = browse_filter(levels, path);
+        // Numbers sort as numbers, newest first for years and decades.
+        let order = match level.as_str() {
+            "year" | "decade" => "MAX(t.year) DESC",
+            "rating" => "MAX(t.rating) DESC",
+            _ => "1 COLLATE NOCASE",
+        };
+        let c = self.conn.lock();
+        let mut st = c.prepare(&format!(
+            "SELECT {expr}, COUNT(*) FROM tracks t WHERE {filter} GROUP BY 1 ORDER BY {order} LIMIT 20000"
+        ))?;
+        let rows = st.query_map(rusqlite::params_from_iter(args), |r| Ok((r.get(0)?, r.get(1)?)))?;
+        rows.collect()
+    }
+
+    /// The songs under a node of the browser tree.
+    pub fn browse_tracks(&self, levels: &[String], path: &[String]) -> rusqlite::Result<Vec<Track>> {
+        let (filter, args) = browse_filter(levels, path);
+        let c = self.conn.lock();
+        let mut st = c.prepare(&format!(
+            "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
+             WHERE {filter} ORDER BY t.artist COLLATE NOCASE, t.year, t.album_id, t.disc_no, t.track_no LIMIT 20000"
+        ))?;
+        let rows = st.query_map(rusqlite::params_from_iter(args), row_to_track)?;
+        rows.collect()
+    }
+
+    /// Songs matching an advanced search (see `query`), and their albums.
+    pub fn query_tracks(
+        &self,
+        filter: &str,
+        args: Vec<rusqlite::types::Value>,
+    ) -> rusqlite::Result<(Vec<Track>, Vec<Album>)> {
+        let c = self.conn.lock();
+        let mut st = c.prepare(&format!(
+            "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
+             WHERE {filter} ORDER BY t.artist COLLATE NOCASE, t.album_id, t.disc_no, t.track_no LIMIT 5000"
+        ))?;
+        let tracks: Vec<Track> = st
+            .query_map(rusqlite::params_from_iter(args.clone()), row_to_track)?
+            .collect::<Result<_, _>>()?;
+        let mut st = c.prepare(&format!(
+            "SELECT {ALBUM_COLS} FROM albums WHERE id IN (SELECT t.album_id FROM tracks t WHERE {filter})
+             ORDER BY artist COLLATE NOCASE, year LIMIT 48"
+        ))?;
+        let albums = st
+            .query_map(rusqlite::params_from_iter(args), row_to_album)?
+            .collect::<Result<_, _>>()?;
+        Ok((tracks, albums))
     }
 
     pub fn rule_tracks(&self, r: &crate::rules::Rules) -> rusqlite::Result<Vec<Track>> {

@@ -59,6 +59,16 @@ pub enum RgMode {
     Peak,
 }
 
+/// What shuffle mixes: single songs, or whole albums or folders kept in order.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ShuffleBy {
+    #[default]
+    Songs,
+    Albums,
+    Folders,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct AudioSettings {
@@ -91,6 +101,7 @@ pub struct AudioSettings {
     pub downmix: bool,
     /// Play everything at one sample rate (resampled); `None` follows each file.
     pub output_rate: Option<u32>,
+    pub shuffle_by: ShuffleBy,
 }
 
 impl Default for AudioSettings {
@@ -112,6 +123,7 @@ impl Default for AudioSettings {
             trim_silence: false,
             downmix: true,
             output_rate: None,
+            shuffle_by: ShuffleBy::Songs,
         }
     }
 }
@@ -416,6 +428,37 @@ struct Engine {
     dop_now: bool,
 }
 
+/// Shuffles whole groups (albums or folders), keeping the songs of each group in
+/// their order. The current song's group comes first, from the current song on;
+/// the songs before it in that group go to the very end.
+fn shuffle_groups(queue: &[i64], at: usize, keys: &std::collections::HashMap<i64, String>) -> Vec<i64> {
+    let key = |id: &i64| keys.get(id).cloned().unwrap_or_else(|| format!("#{id}"));
+    let mut order: Vec<String> = Vec::new();
+    let mut groups: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
+    for id in queue {
+        let k = key(id);
+        groups
+            .entry(k.clone())
+            .or_insert_with(|| {
+                order.push(k);
+                Vec::new()
+            })
+            .push(*id);
+    }
+    let current = queue[at];
+    let cur_key = key(&current);
+    let own = groups.remove(&cur_key).unwrap_or_default();
+    let split = own.iter().position(|&x| x == current).unwrap_or(0);
+    order.retain(|k| *k != cur_key);
+    fastrand::shuffle(&mut order);
+    let mut out = own[split..].to_vec();
+    for k in &order {
+        out.extend(&groups[k]);
+    }
+    out.extend(&own[..split]);
+    out
+}
+
 /// Files this long are continued where they were left (audiobooks, podcasts, DJ mixes).
 const LONG_FILE: Duration = Duration::from_secs(20 * 60);
 /// The sleep timer fades out over this long before pausing.
@@ -606,9 +649,18 @@ impl Engine {
         if self.queue.is_empty() {
             return;
         }
-        let current = self.queue.remove(self.index.min(self.queue.len() - 1));
-        fastrand::shuffle(&mut self.queue);
-        self.queue.insert(0, current);
+        let at = self.index.min(self.queue.len() - 1);
+        if self.audio.shuffle_by == ShuffleBy::Songs {
+            let current = self.queue.remove(at);
+            fastrand::shuffle(&mut self.queue);
+            self.queue.insert(0, current);
+        } else {
+            self.queue = shuffle_groups(
+                &self.queue,
+                at,
+                &self.db.group_keys(&self.queue, self.audio.shuffle_by == ShuffleBy::Folders),
+            );
+        }
         self.index = 0;
     }
 
@@ -1419,5 +1471,27 @@ mod dop_tests {
         let (s, _) = shaped(tempo, 1.0, 0, clock);
         let out: Vec<f32> = s.collect();
         assert!(out == words);
+    }
+}
+
+#[cfg(test)]
+mod shuffle_tests {
+    use super::shuffle_groups;
+
+    #[test]
+    fn albums_stay_in_order() {
+        // Albums a (1,2,3), b (4,5), c (6); playing 2.
+        let keys = [(1, "a"), (2, "a"), (3, "a"), (4, "b"), (5, "b"), (6, "c")]
+            .into_iter()
+            .map(|(i, k)| (i, k.to_string()))
+            .collect();
+        for _ in 0..20 {
+            let q = shuffle_groups(&[1, 2, 3, 4, 5, 6], 1, &keys);
+            assert_eq!(q.len(), 6);
+            assert_eq!(&q[..2], &[2, 3]);
+            assert_eq!(q[5], 1);
+            let b = q.iter().position(|&x| x == 4).unwrap();
+            assert_eq!(q[b + 1], 5);
+        }
     }
 }

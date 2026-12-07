@@ -16,6 +16,7 @@ pub mod online;
 pub mod organize;
 pub mod output;
 pub mod player;
+pub mod query;
 pub mod rules;
 pub mod scanner;
 pub mod scheduler;
@@ -319,6 +320,8 @@ pub fn run() {
             commands::list_skins,
             commands::open_skins_folder,
             commands::open_log_folder,
+            commands::browse_children,
+            commands::browse_tracks,
             commands::set_spectrum,
             commands::set_stop_after,
             commands::set_rating,
