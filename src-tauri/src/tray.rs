@@ -51,26 +51,41 @@ pub fn toggle_mini(app: &AppHandle) {
     std::thread::spawn(move || toggle_mini_now(&app));
 }
 
-const MINI_W: f64 = 400.0;
-const MINI_H: f64 = 104.0;
+/// The mini player's two sizes: the full player, and a slim bar.
+const MINI_FULL: (f64, f64) = (340.0, 560.0);
+const MINI_BAR: (f64, f64) = (420.0, 88.0);
 const MINI_POS: &str = "miniPosition";
+const MINI_MODE: &str = "miniMode";
+
+fn mini_size(app: &AppHandle) -> (f64, f64) {
+    match app.state::<AppState>().db.get_setting(MINI_MODE).as_deref() {
+        Some("bar") => MINI_BAR,
+        _ => MINI_FULL,
+    }
+}
+
+/// Set while the mini player has minimized the main window.
+static MINIMIZED_MAIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn toggle_mini_now(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("mini") {
         let _ = w.close();
         return;
     }
+    let (mw, mh) = mini_size(app);
     let built = WebviewWindowBuilder::new(app, "mini", WebviewUrl::App("index.html#mini".into()))
         .title("Yorify")
-        .inner_size(MINI_W, MINI_H)
-        .resizable(false)
+        .inner_size(mw, mh)
+        .min_inner_size(mw, mh)
+        .max_inner_size(mw, mh)
         .maximizable(false)
         .minimizable(false)
         .decorations(false)
+        .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
-        .background_color(tauri::window::Color(20, 20, 15, 255))
         .build();
     let w = match built {
         Ok(w) => w,
@@ -79,25 +94,96 @@ fn toggle_mini_now(app: &AppHandle) {
             return;
         }
     };
-    if let Some(p) = mini_position(app, &w) {
+    if let Some(p) = mini_position(app, &w, (mw, mh)) {
         let _ = w.set_position(p);
     }
     let _ = w.show();
+    resize(&w, mw, mh);
+    // Move Yorify out of the way while the mini player is open.
+    if crate::commands::app_settings(&app.state::<AppState>().db).mini_hides_main {
+        if let Some(main) = app.get_webview_window("main") {
+            if main.is_visible().unwrap_or(false) && !main.is_minimized().unwrap_or(false) {
+                let _ = main.minimize();
+                MINIMIZED_MAIN.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+    }
     // Remember where it was dragged, for the next time it opens.
     let handle = app.clone();
-    w.on_window_event(move |e| {
-        if let tauri::WindowEvent::Moved(p) = e {
+    w.on_window_event(move |e| match e {
+        tauri::WindowEvent::Moved(p) => {
             let _ = handle
                 .state::<AppState>()
                 .db
                 .set_setting(MINI_POS, &format!("{},{}", p.x, p.y));
         }
+        tauri::WindowEvent::Destroyed => {
+            if MINIMIZED_MAIN.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                show_main(&handle);
+            }
+        }
+        _ => {}
     });
+}
+
+/// Switches the mini player between the full player and the slim bar,
+/// keeping it on screen (it grows upwards when it sits low).
+#[tauri::command]
+pub fn set_mini_mode(app: AppHandle, mode: String) {
+    let _ = app.state::<AppState>().db.set_setting(MINI_MODE, &mode);
+    let Some(w) = app.get_webview_window("mini") else { return };
+    let (nw, nh) = mini_size(&app);
+    let scale = w.scale_factor().unwrap_or(1.0);
+    let old = w.outer_size().map(|s| s.height as f64 / scale).unwrap_or(nh);
+    resize(&w, nw, nh);
+    if let (Ok(pos), Ok(Some(m))) = (w.outer_position(), w.current_monitor()) {
+        let area = m.work_area();
+        let bottom = area.position.y + area.size.height as i32;
+        let grow = ((nh - old) * scale) as i32;
+        let mut y = pos.y;
+        if pos.y + (nh * scale) as i32 > bottom {
+            y = (pos.y - grow.max(0)).max(area.position.y);
+        } else if grow < 0 && pos.y + (old * scale) as i32 >= bottom - 8 {
+            // It was sitting on the bottom edge: keep it there.
+            y = pos.y - grow;
+        }
+        // The bar is wider than the full player: keep it on the screen sideways too.
+        let right = area.position.x + area.size.width as i32 - (nw * scale) as i32;
+        let x = pos.x.min(right).max(area.position.x);
+        let _ = w.set_position(tauri::PhysicalPosition::new(x, y));
+    }
+}
+
+#[tauri::command]
+pub fn get_mini_mode(app: AppHandle) -> String {
+    app.state::<AppState>().db.get_setting(MINI_MODE).unwrap_or_else(|| "full".into())
+}
+
+/// Closes the mini player and brings Yorify back.
+#[tauri::command]
+pub fn expand_mini(app: AppHandle) {
+    MINIMIZED_MAIN.store(false, std::sync::atomic::Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("mini") {
+        let _ = w.close();
+    }
+    show_main(&app);
 }
 
 /// The saved position if it is still on a screen, or else the bottom-right
 /// corner of the main screen's work area (above the taskbar or Dock).
-fn mini_position(app: &AppHandle, w: &tauri::WebviewWindow) -> Option<tauri::PhysicalPosition<i32>> {
+/// Sets the mini player's size. Its size is held by an equal minimum and
+/// maximum, not by "not resizable": GTK fixes a non-resizable window at the
+/// size it has at that moment, before a new size has been applied.
+fn resize(w: &tauri::WebviewWindow, width: f64, height: f64) {
+    let size = tauri::LogicalSize::new(width, height);
+    let _ = w.set_max_size(None::<tauri::LogicalSize<f64>>);
+    let _ = w.set_min_size(None::<tauri::LogicalSize<f64>>);
+    let _ = w.set_size(size);
+    let _ = w.set_min_size(Some(size));
+    let _ = w.set_max_size(Some(size));
+}
+
+fn mini_position(app: &AppHandle, w: &tauri::WebviewWindow, (width, height): (f64, f64)) -> Option<tauri::PhysicalPosition<i32>> {
     let saved = app
         .state::<AppState>()
         .db
@@ -108,22 +194,29 @@ fn mini_position(app: &AppHandle, w: &tauri::WebviewWindow) -> Option<tauri::Phy
         });
     let monitors = w.available_monitors().unwrap_or_default();
     if let Some(p) = saved {
-        // At least the top-left corner must be on some screen.
-        let visible = monitors.iter().any(|m| {
+        // On the screen that holds its top-left corner, and moved back so all
+        // of it shows (it may have grown from the bar to the full player).
+        let screen = monitors.iter().find(|m| {
             let a = m.work_area();
             p.x >= a.position.x
                 && p.y >= a.position.y
-                && p.x < a.position.x + a.size.width as i32 - 40
-                && p.y < a.position.y + a.size.height as i32 - 40
+                && p.x < a.position.x + a.size.width as i32
+                && p.y < a.position.y + a.size.height as i32
         });
-        if visible {
-            return Some(p);
+        if let Some(m) = screen {
+            let a = m.work_area();
+            let scale = m.scale_factor();
+            let (wd, h) = ((width * scale) as i32, (height * scale) as i32);
+            let x = p.x.min(a.position.x + a.size.width as i32 - wd).max(a.position.x);
+            let y = p.y.min(a.position.y + a.size.height as i32 - h).max(a.position.y);
+            return Some(tauri::PhysicalPosition::new(x, y));
         }
     }
     let m = w.primary_monitor().ok().flatten().or_else(|| monitors.into_iter().next())?;
     let a = m.work_area();
     let scale = m.scale_factor();
-    let (mw, mh) = ((MINI_W * scale) as i32, (MINI_H * scale) as i32);
+    // Not from the window: before it is shown its size can read as zero.
+    let (mw, mh) = ((width * scale) as i32, (height * scale) as i32);
     let margin = (24.0 * scale) as i32;
     Some(tauri::PhysicalPosition::new(
         a.position.x + a.size.width as i32 - mw - margin,

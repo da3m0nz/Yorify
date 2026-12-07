@@ -31,6 +31,8 @@ pub struct Problem {
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Summary {
     pub checked: usize,
+    /// Songs found to be HDCD-encoded.
+    pub hdcd: usize,
     pub problems: Vec<Problem>,
     pub cancelled: bool,
 }
@@ -167,10 +169,17 @@ pub fn check(
     cancel: &AtomicBool,
     progress: &(dyn Fn(Progress) + Sync),
 ) -> rusqlite::Result<Summary> {
-    let rows: Vec<(i64, String, Option<i64>, Option<i64>)> = {
+    type Row = (i64, String, Option<i64>, Option<i64>, bool);
+    let rows: Vec<Row> = {
         let c = db.conn.lock();
-        let mut st = c.prepare("SELECT id, path, cue_start, cue_end FROM tracks")?;
-        let all = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        // HDCD exists only on CDs: 16-bit, 44.1 kHz, stereo, lossless.
+        let mut st = c.prepare(
+            "SELECT id, path, cue_start, cue_end,
+                    COALESCE(bit_depth = 16 AND sample_rate = 44100 AND channels = 2
+                             AND codec IN ('FLAC', 'WAV', 'ALAC', 'AIFF', 'APE', 'WavPack', 'TTA', 'TAK'), 0)
+             FROM tracks",
+        )?;
+        let all = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get::<_, bool>(4)?)))?;
         let all: Vec<_> = all.collect::<Result<_, _>>()?;
         match ids {
             Some(ids) => {
@@ -190,27 +199,30 @@ pub fn check(
         .stack_size(32 << 20)
         .build()
         .expect("check threads");
-    let results: Vec<(i64, String, Option<f64>, Option<(&str, String)>)> = pool.install(|| {
+    let hdcd_check = crate::ffmpeg::tools().is_some();
+    type Out<'a> = (i64, String, Option<f64>, Option<(&'a str, String)>, Option<bool>);
+    let results: Vec<Out> = pool.install(|| {
         rows.par_iter()
-            .filter_map(|(id, path, start, end)| {
+            .filter_map(|(id, path, start, end, cd)| {
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
-                let src = TrackSource {
-                    file: path.clone(),
-                    range: start.map(|s| (s as u64, end.unwrap_or(0) as u64)),
-                };
+                let src = TrackSource::new(path, start.map(|s| (s as u64, end.unwrap_or(0) as u64)));
                 let out = match std::panic::catch_unwind(|| inspect(&src, cancel)) {
                     Ok(Ok(r)) => Some((r.dr, problem(&r))),
                     Ok(Err(e)) if e == "cancelled" => None,
                     Ok(Err(e)) => Some((None, Some(("unreadable", e)))),
                     Err(_) => Some((None, Some(("unreadable", "the decoder stopped on this file".to_string())))),
                 };
+                // Songs inside archives are left out (ffmpeg would need them unpacked).
+                let hdcd = (out.is_some() && hdcd_check && *cd && crate::container::split(path).is_none())
+                    .then(|| crate::ffmpeg::detect_hdcd(std::path::Path::new(&src.file)))
+                    .flatten();
                 let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                 if n % 8 == 0 || n == total {
                     progress(Progress { done: n, total });
                 }
-                out.map(|(dr, p)| (*id, path.clone(), dr, p))
+                out.map(|(dr, p)| (*id, path.clone(), dr, p, hdcd))
             })
             .collect()
     });
@@ -219,10 +231,13 @@ pub fn check(
     let mut c = db.conn.lock();
     let tx = c.transaction()?;
     {
-        let mut st = tx.prepare("UPDATE tracks SET dr = ?2, problem = ?3 WHERE id = ?1")?;
-        for (id, path, dr, p) in results {
+        let mut st = tx.prepare("UPDATE tracks SET dr = ?2, problem = ?3, hdcd = COALESCE(?4, hdcd) WHERE id = ?1")?;
+        for (id, path, dr, p, hdcd) in results {
             let text = p.as_ref().map(|(k, d)| format!("{k}: {d}"));
-            st.execute(params![id, dr, text])?;
+            st.execute(params![id, dr, text, hdcd])?;
+            if hdcd == Some(true) {
+                summary.hdcd += 1;
+            }
             if let Some((kind, detail)) = p {
                 summary.problems.push(Problem { id, path, kind: kind.into(), detail });
             }

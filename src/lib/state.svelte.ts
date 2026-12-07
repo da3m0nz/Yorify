@@ -323,7 +323,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
 }
 
 /** Small interface preferences kept in this window's storage. */
-export const prefs = $state({ wave: localStorage.getItem("waveSeek") !== "0" });
+export const prefs = $state({ wave: localStorage.getItem("waveSeek") === "1" });
 export function setWave(on: boolean) {
   prefs.wave = on;
   localStorage.setItem("waveSeek", on ? "1" : "0");
@@ -339,7 +339,8 @@ listen<CheckSummary>("check-done", (e) => {
   fileCheck.progress = null;
   fileCheck.last = e.payload;
   const n = e.payload.problems.length;
-  toast(n ? t("check.doneProblems", { n: e.payload.checked, p: n }) : t("check.done", { n: e.payload.checked }));
+  const text = n ? t("check.doneProblems", { n: e.payload.checked, p: n }) : t("check.done", { n: e.payload.checked });
+  toast(e.payload.hdcd ? `${text} ${t("check.hdcd", { n: e.payload.hdcd })}` : text);
 });
 
 export async function checkFiles(ids: number[] | null) {

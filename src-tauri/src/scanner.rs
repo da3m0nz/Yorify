@@ -201,17 +201,22 @@ pub fn is_dsd(path: &Path) -> bool {
 }
 
 pub fn read_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
-    meta(path, mtime, size, true)
+    meta(path, path, mtime, size, true)
+}
+
+/// Reads `file` but names the song `name` (a song unpacked from an archive).
+pub fn read_meta_named(file: &Path, name: &Path, mtime: i64, size: i64) -> TrackMeta {
+    meta(file, name, mtime, size, true)
 }
 
 /// A song with only its file name, folder and size: for a file that crashed
 /// Yorify while its tags were read (see `Journal`).
 fn blank_meta(path: &Path, mtime: i64, size: i64) -> TrackMeta {
-    meta(path, mtime, size, false)
+    meta(path, path, mtime, size, false)
 }
 
-fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
-    let stem = path
+fn meta(path: &Path, name: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
+    let stem = name
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_default();
@@ -228,7 +233,7 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
     };
 
     let mut m = TrackMeta {
-        path: path.to_string_lossy().to_string(),
+        path: name.to_string_lossy().to_string(),
         mtime,
         size,
         title: stem.clone(),
@@ -254,7 +259,7 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
 
     if read_tags && crate::ffmpeg::handles(path) {
         ffmpeg_meta(path, &mut m);
-        return finish_meta(path, m);
+        return finish_meta(name, m);
     }
     let dsd = read_tags && is_dsd(path);
     let parsed = if dsd {
@@ -314,10 +319,13 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
             }
         }
     }
-    finish_meta(path, m)
+    finish_meta(name, m)
 }
 
 fn finish_meta(path: &Path, mut m: TrackMeta) -> TrackMeta {
+    // Songs inside an archive are named and grouped as if the archive were a folder.
+    let folder = crate::container::as_folder(&path.to_string_lossy());
+    let path = folder.as_deref().unwrap_or(path);
     if m.album.is_empty() {
         // Fall back to the folder name, which is usually the album name.
         m.album = album_dir(path)
@@ -689,7 +697,9 @@ pub fn scan(
                     let (mtime, size) = file_stamp(&md);
                     cues.push((entry.into_path(), mtime, size));
                 }
-            } else if entry.file_type().is_file() && is_audio(entry.path()) {
+            } else if entry.file_type().is_file()
+                && (is_audio(entry.path()) || crate::container::is_container(entry.path()))
+            {
                 if let Ok(md) = entry.metadata() {
                     let (mtime, size) = file_stamp(&md);
                     files.push((entry.into_path(), mtime, size));
@@ -727,11 +737,17 @@ pub fn scan(
         rows.collect::<Result<_, _>>()?
     };
     let seen: HashSet<String> = items.iter().map(|(k, ..)| k.clone()).collect();
+    // A file split into songs (its own CUE sheet, an archive, a disc image) is
+    // indexed as file#1, file#zip:…, file#sacd:…: its stamp is on those rows.
+    let split_stamps: HashMap<&str, (i64, i64)> = existing
+        .iter()
+        .filter(|(p, _)| crate::cue::is_virtual(p))
+        .map(|(p, st)| (crate::cue::real_path(p), *st))
+        .collect();
     let changed: Vec<&(String, i64, i64, Item)> = items
         .iter()
         .filter(|(k, m, s, _)| {
-            // A file split by its own CUE sheet is indexed as file#1, file#2…
-            existing.get(k) != Some(&(*m, *s)) && existing.get(&format!("{k}#1")) != Some(&(*m, *s))
+            existing.get(k) != Some(&(*m, *s)) && split_stamps.get(k.as_str()) != Some(&(*m, *s))
         })
         .collect();
 
@@ -772,6 +788,7 @@ pub fn scan(
             };
         }
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match item {
+            Item::File(p) if crate::container::is_container(p) => Some(crate::container::metas(p, *m, *s)),
             Item::File(p) => {
                 let meta = read_meta(p, *m, *s);
                 let sheet = meta.cuesheet.as_deref().and_then(crate::cue::parse).filter(|s| s.tracks.len() > 1);
@@ -923,7 +940,7 @@ const COVER_NAMES: &[&str] = &[
 const IMG_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
 const MAX_IMAGE_BYTES: u64 = 40 << 20;
 
-fn folder_image(track: &Path) -> Option<PathBuf> {
+pub(crate) fn folder_image(track: &Path) -> Option<PathBuf> {
     let dirs = [track.parent()?.to_path_buf(), album_dir(track)];
     for dir in dirs.iter() {
         let Ok(rd) = std::fs::read_dir(dir) else {
@@ -966,7 +983,7 @@ fn folder_image(track: &Path) -> Option<PathBuf> {
     None
 }
 
-fn embedded_image(track: &Path) -> Option<Vec<u8>> {
+pub(crate) fn embedded_image(track: &Path) -> Option<Vec<u8>> {
     let f = Probe::open(track).ok()?.read().ok()?;
     let mut best: Option<&lofty::picture::Picture> = None;
     for tag in f.tags() {
@@ -1136,7 +1153,10 @@ pub fn extract_covers(
             return (*id, None);
         }
         let out = cover_path(covers_dir, *id);
-        let color = std::panic::catch_unwind(|| make_cover(Path::new(crate::cue::real_path(path)), &out))
+        let color = std::panic::catch_unwind(|| match crate::container::split(path) {
+            Some(_) => crate::container::cover(path).and_then(|b| cover_from_bytes(&b, &out)),
+            None => make_cover(Path::new(crate::cue::real_path(path)), &out),
+        })
             .ok()
             .flatten();
         (*id, color)

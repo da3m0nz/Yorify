@@ -20,7 +20,7 @@
 
 Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux.
 
-<p align="center"><img src="docs/screenshot-en.png" alt="Yorify: album grid and player" width="900"></p>
+<p align="center"><img src="docs/screenshot-en.png" alt="Yorify: home page and player" width="900"></p>
 
 ## Download
 
@@ -68,12 +68,14 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Search like a pro.** Type words to search everything, or ask exact questions: `genre is jazz and year > 1990`, `rating >= 4 and not artist has live`, `added within 30`, `format is flac and bitdepth >= 24`.
 - **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF); with [ffmpeg](https://ffmpeg.org) installed, also Musepack, TAK, TTA, WMA, AC3, DTS, Matroska audio and Speex. Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback. DSD can go to your DAC unchanged as DoP.
 - **CUE sheets.** A whole CD in one FLAC, APE or WavPack file with a `.cue` sheet, or with the sheet inside its tags, shows as separate songs, and still plays gapless.
+- **ZIP archives, SACD images and HDCD.** Songs inside `.zip` files play without unpacking them yourself, and show up like any other album. SACD `.iso` images show as albums with their songs, titles and artists, and play in stereo (DSD, or DST through ffmpeg). Checking files finds HDCD CDs among your rips; with ffmpeg installed, they play decoded, with their full dynamic range.
 - **Even loudness.** ReplayGain by song or by album (Automatic keeps an album's own dynamics), and Yorify can measure songs that don't have it (EBU R128). Optional crossfade, which never touches the gaps inside an album.
 - **Playback your way.** Speed from 0.5× to 2× without changing the pitch, a sleep timer that fades out, "Stop after this song", and long files (audiobooks, podcasts, mixes) that continue where you left off. Balance, mono and headphone crossfeed; with all of them off, playback stays bit-perfect.
 - **Synced lyrics.** From a `.lrc` file next to the song or from its tags, or found online on request (LRCLIB). The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too. Write or fix lyrics in Yorify and sync them by tapping along.
 - **Equalizer.** Ten bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
 - **Effects and sound options.** Reverb, echo, chorus, flanger, bass boost, enhancer, voice remover (karaoke) and pitch shift without a speed change. Fades on pause and seek, a gap between songs, skipping silence, surround mixed to stereo, a fixed output sample rate, and peak normalization.
-- **Now Playing, mini player and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a small always-on-top player, controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and the song's waveform in the seek bar.
+- **A mini player you can live in.** Big artwork, every playback control, volume, synced lyrics and the queue in a small rounded window that stays on top if you like, shrinks to a single bar, and fades when you leave it alone. Yorify minimizes while it is open.
+- **Now Playing and tray.** A full-screen view with big artwork, lyrics and a live spectrum, controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and, if you like, the song's waveform in the seek bar.
 - **Your keys.** Change every shortcut, inside Yorify and system-wide (they work while Yorify is in the background).
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
 - **Picks up where you left off.** The queue and position are restored when you open Yorify again.
@@ -85,7 +87,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Last.fm scrobbling,** and updates from inside the app.
-- **Light, dark and Glass** (or follow the system): Glass is a dark theme with see-through panels over the blurred artwork of the song that is playing. Skins (see [docs/skins.md](docs/skins.md)), Now Playing coloured by the artwork, keyboard shortcuts and screen-reader labels.
+- **A clean, modern look.** The player sits at the bottom, at the top with the song in a small display in the middle, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent color that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
 
@@ -195,7 +197,7 @@ Ideas, bug reports and pull requests are welcome. See [CONTRIBUTING.md](.github/
 
 © 2026 YoRHa Software. Yorify's code is released under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version.
 
-The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`).
+The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`). The icons are [Phosphor Icons](https://phosphoricons.com), MIT License.
 
 ---
 

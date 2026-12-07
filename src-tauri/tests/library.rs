@@ -377,10 +377,7 @@ fn waveform_is_measured_and_cached() {
         return;
     };
     let tmp = std::env::temp_dir().join(format!("yorify-wave-{}", std::process::id()));
-    let src = yorify_lib::db::TrackSource {
-        file: lib.join("Pink Floyd/The Wall/CD1/01.flac").to_string_lossy().to_string(),
-        range: None,
-    };
+    let src = yorify_lib::db::TrackSource::new(&lib.join("Pink Floyd/The Wall/CD1/01.flac").to_string_lossy(), None);
     let w = yorify_lib::waveform::waveform(&src, &tmp).unwrap();
     assert_eq!(w.len(), yorify_lib::waveform::POINTS);
     assert_eq!(*w.iter().max().unwrap(), 255);
@@ -485,6 +482,10 @@ fn a_cue_sheet_inside_the_tags_splits_the_file() {
     let id: i64 = db.conn.lock().query_row("SELECT id FROM tracks WHERE path LIKE '%#2'", [], |r| r.get(0)).unwrap();
     let src = db.track_source(id).unwrap().unwrap();
     assert_eq!(src.range, Some((150, 0)));
+    // Checking files reads CUE songs from their file (not "unreadable").
+    let checked = yorify_lib::check::check(&db, None, &std::sync::atomic::AtomicBool::new(false), &|_| {}).unwrap();
+    assert_eq!(checked.checked, 2);
+    assert!(checked.problems.is_empty(), "{:?}", checked.problems);
     // Without the sheet it is one song again.
     std::thread::sleep(std::time::Duration::from_millis(1100));
     set_sheet(None);
@@ -539,6 +540,202 @@ fn formats_through_ffmpeg() {
         f.try_seek(std::time::Duration::from_secs(4)).unwrap();
         let rest = (&mut f).count() / f.channels() as usize;
         assert!((rest as i64 - rate as i64).abs() < rate as i64 / 5, "{path}: {rest}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn songs_inside_a_zip_archive() {
+    use std::io::Write;
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-zip-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let zip_file = music.join("Bootleg.zip");
+    {
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&zip_file).unwrap());
+        let stored = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let deflated = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        z.start_file("CD1/01 One.flac", stored).unwrap();
+        z.write_all(&std::fs::read(lib.join("Pink Floyd/The Wall/CD1/01.flac")).unwrap()).unwrap();
+        z.start_file("CD1/02 Two.flac", deflated).unwrap();
+        z.write_all(&std::fs::read(lib.join("Pink Floyd/The Wall/CD1/02.flac")).unwrap()).unwrap();
+        z.start_file("cover.jpg", stored).unwrap();
+        z.write_all(&std::fs::read(lib.join("Shajarian/Bidad/cover.jpg")).unwrap()).unwrap();
+        z.start_file("notes.txt", deflated).unwrap();
+        z.write_all(b"not a song").unwrap();
+        z.finish().unwrap();
+    }
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    let scan = || scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let rows = || -> Vec<(i64, String)> {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT id, path FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    scan();
+    let r = rows();
+    assert_eq!(r.len(), 2, "{r:?}");
+    assert!(r[0].1.ends_with("Bootleg.zip#zip:CD1/01 One.flac"), "{r:?}");
+    assert!(r[1].1.ends_with("Bootleg.zip#zip:CD1/02 Two.flac"), "{r:?}");
+    // Tags come from the songs; the artwork from the archive.
+    let (artist, covered): (String, bool) = db
+        .conn
+        .lock()
+        .query_row("SELECT t.artist, a.has_cover FROM tracks t JOIN albums a ON a.id = t.album_id LIMIT 1", [], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap();
+    assert_eq!(artist, "Pink Floyd");
+    assert!(covered);
+    // Unchanged: nothing is read again; the songs aren't "missing".
+    let s = scan();
+    assert_eq!((s.updated, s.removed), (0, 0));
+    assert!(db.missing().unwrap().is_empty());
+    // Both songs play, the deflated one too.
+    for (id, _) in &r {
+        let src = db.track_source(*id).unwrap().unwrap();
+        let f = src.open().unwrap();
+        assert!(f.channels() >= 1);
+        assert!(f.count() > 44100);
+    }
+    // Gone with the archive.
+    std::fs::remove_file(&zip_file).unwrap();
+    scan();
+    assert!(rows().is_empty());
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// DSD frames (1/75 s, stereo, interleaved, most significant bit first) of a sine.
+fn sacd_frames(secs: f64, freq: f64) -> Vec<Vec<u8>> {
+    let rate = yorify_lib::sacd::DSD64 as f64;
+    let per_frame = (rate as usize / 75) / 8; // bytes per channel
+    let frames = (secs * 75.0) as usize;
+    let mut acc = 0.0f64;
+    let mut n = 0usize;
+    (0..frames)
+        .map(|_| {
+            let mut f = vec![0u8; per_frame * 2];
+            for byte in 0..per_frame {
+                let mut b = 0u8;
+                for bit in 0..8 {
+                    let x = 0.5 * (std::f64::consts::TAU * freq * n as f64 / rate).sin();
+                    let y = if acc >= 0.0 { 1.0 } else { -1.0 };
+                    acc += x - y;
+                    if y > 0.0 {
+                        b |= 0x80 >> bit;
+                    }
+                    n += 1;
+                }
+                f[byte * 2] = b;
+                f[byte * 2 + 1] = b;
+            }
+            f
+        })
+        .collect()
+}
+
+#[test]
+fn sacd_image_plays_and_seeks() {
+    let tmp = std::env::temp_dir().join(format!("yorify-sacd-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let iso = music.join("disc.iso");
+    yorify_lib::sacd::write_test_image(&iso, "Waltz for Debby", "Bill Evans", &[("My Foolish Heart", sacd_frames(2.0, 1000.0)), ("Milestones", sacd_frames(3.0, 500.0))])
+        .unwrap();
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let rows: Vec<(i64, String, String, String, i64, String)> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT id, path, title, album, duration_ms, codec FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    };
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert!(rows[1].1.ends_with("disc.iso#sacd:2/2"), "{rows:?}");
+    assert_eq!((rows[1].2.as_str(), rows[1].3.as_str(), rows[1].4, rows[1].5.as_str()), ("Milestones", "Waltz for Debby", 3000, "DSD"));
+
+    let src = db.track_source(rows[1].0).unwrap().unwrap();
+    assert!(yorify_lib::decoder::is_dsd(std::path::Path::new(&src.file)));
+    let f = src.open().unwrap();
+    let rate = f.sample_rate() as usize;
+    let samples: Vec<f32> = f.collect();
+    let frames = samples.len() / 2;
+    assert!((frames as f64 / rate as f64 - 3.0).abs() < 0.05, "{frames} frames at {rate}");
+    // A -6 dB sine (DSD 50%), played back at full scale like other DSD.
+    let mid = &samples[rate..rate * 2];
+    let rms = (mid.iter().map(|s| (s * s) as f64).sum::<f64>() / mid.len() as f64).sqrt();
+    assert!((rms - 0.707).abs() < 0.08, "rms {rms}");
+
+    // Seeking to 2 s leaves about 1 s.
+    let mut f = src.open().unwrap();
+    f.try_seek(std::time::Duration::from_secs(2)).unwrap();
+    let left = f.count() / 2;
+    assert!((left as f64 / rate as f64 - 1.0).abs() < 0.05, "{left}");
+
+    // DoP: the DSD bits themselves, under alternating markers.
+    let dop = AudioFile::open_dop(std::path::Path::new(&src.file)).unwrap();
+    let s: Vec<f32> = dop.take(8).collect();
+    let marker = |v: f32| (((v * 8_388_608.0) as i32) >> 16) as u8;
+    assert_eq!((marker(s[0]), marker(s[2]), marker(s[4])), (0x05, 0xFA, 0x05));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn hdcd_is_found_only_where_it_is() {
+    let Some((ffmpeg, _)) = yorify_lib::ffmpeg::tools() else {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    };
+    // An ordinary CD rip (16-bit, 44.1 kHz) has no HDCD codes; decoding it anyway
+    // works, with 6 dB of headroom.
+    let tmp = std::env::temp_dir().join(format!("yorify-hdcd-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let file = tmp.join("cd.flac");
+    let ok = std::process::Command::new(ffmpeg)
+        .args(["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-ac", "2", "-ar", "44100", "-sample_fmt", "s16", "-y"])
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    assert_eq!(yorify_lib::ffmpeg::detect_hdcd(&file), Some(false));
+    let plain: Vec<f32> = AudioFile::open(&file).unwrap().take(44100 * 2).collect();
+    let hdcd: Vec<f32> = AudioFile::open_hdcd(&file, None).unwrap().take(44100 * 2).collect();
+    assert_eq!(plain.len(), hdcd.len());
+    let peak = |v: &[f32]| v.iter().fold(0f32, |m, s| m.max(s.abs()));
+    assert!((peak(&hdcd) * 2.0 - peak(&plain)).abs() < 0.01, "{} {}", peak(&hdcd), peak(&plain));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn dsdiff_written_for_sacd_reads_back() {
+    // The DSDIFF wrapper used for DST discs, here around plain DSD: Yorify's own
+    // DSDIFF reader and ffmpeg both accept it.
+    let tmp = std::env::temp_dir().join(format!("yorify-dff-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let area = yorify_lib::sacd::Area { multichannel: false, channels: 2, dst: false, rate: yorify_lib::sacd::DSD64, tracks: vec![] };
+    let sound: Vec<u8> = sacd_frames(1.0, 1000.0).concat();
+    let file = tmp.join("t.dff");
+    std::fs::write(&file, yorify_lib::sacd::dff(&area, None, &sound)).unwrap();
+    let f = AudioFile::open(&file).unwrap();
+    let rate = f.sample_rate() as f64;
+    let n = f.count() / 2;
+    assert!((n as f64 / rate - 1.0).abs() < 0.05, "{n}");
+    if let Some((_, ffprobe)) = yorify_lib::ffmpeg::tools() {
+        let out = std::process::Command::new(ffprobe)
+            .args(["-v", "error", "-show_entries", "stream=codec_name,channels,sample_rate", "-of", "csv=p=0"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains("dsd_msbf") && text.contains(",2"), "{text}");
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }

@@ -4,7 +4,8 @@
   import { lyricsState, modal, player } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
 
-  let { big = false }: { big?: boolean } = $props();
+  // `editable`: false where the lyrics editor can't open (the mini player).
+  let { big = false, editable = true }: { big?: boolean; editable?: boolean } = $props();
 
   let lyrics = $state<Lyrics | null>(null);
   let loading = $state(false);
@@ -103,10 +104,10 @@
       {searching ? t("lyrics.searching") : t("lyrics.findOnline")}
     </button>
     {#if notFound}<p class="note" role="status">{t("lyrics.notFound")}</p>{/if}
-    <button class="btn write" onclick={() => (modal.lyrics = player.s.track_id)}>
+    {#if editable}<button class="btn write" onclick={() => (modal.lyrics = player.s.track_id)}>
       <Icon name="lyrics" size={16} />
       {t("lyricsEdit.write")}
-    </button>
+    </button>{/if}
   </div>
 {:else}
   <div
@@ -135,8 +136,8 @@
       {/if}
     {/each}
     <p class="source">
-      {sourceLabel(lyrics.source)} ·
-      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button>
+      {sourceLabel(lyrics.source)}{#if editable} ·
+      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button>{/if}
     </p>
   </div>
 {/if}

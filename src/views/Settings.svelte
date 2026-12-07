@@ -26,8 +26,9 @@
   import { num, t } from "../lib/i18n.svelte";
   import { checkForUpdate, confirmAction, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
-  import { layout, setFloating, setSidebar } from "../lib/layout.svelte";
-  import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
+  import { layout, setPlayerPlace, setSidebar } from "../lib/layout.svelte";
+  import { setArtAccent, setMode, setStyle, theme } from "../lib/theme.svelte";
+  import { miniPrefs, setMiniFade } from "../lib/mini.svelte";
   import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
   import Icon from "../components/Icon.svelte";
 
@@ -50,7 +51,6 @@
     library.hasFolders = folders.length > 0;
   }
 
-  const themes: ThemePref[] = ["system", "light", "dark", "glass"];
   loadSkins();
   let tintNow = $state(localStorage.getItem("tintNow") !== "0");
 
@@ -174,13 +174,27 @@
   <section>
     <h2>{t("settings.appearance")}</h2>
     <div class="setting">
-      <span id="theme-label">{t("settings.theme")}</span>
-      <div class="segmented" role="group" aria-labelledby="theme-label">
-        {#each themes as th}
-          <button aria-pressed={theme.pref === th} onclick={() => setTheme(th)}>{t(`settings.theme.${th}`)}</button>
+      <span id="style-label">{t("settings.style")}</span>
+      <div class="segmented" role="group" aria-labelledby="style-label">
+        {#each ["default", "glass"] as const as st}
+          <button aria-pressed={theme.style === st} onclick={() => setStyle(st)}>{t(`settings.style.${st}`)}</button>
         {/each}
       </div>
     </div>
+    <p class="hint">{t("settings.styleText")}</p>
+    <div class="setting">
+      <span id="theme-label">{t("settings.theme")}</span>
+      <div class="segmented" role="group" aria-labelledby="theme-label">
+        {#each ["system", "light", "dark"] as const as m}
+          <button aria-pressed={theme.mode === m} onclick={() => setMode(m)}>{t(`settings.theme.${m}`)}</button>
+        {/each}
+      </div>
+    </div>
+    <label class="setting">
+      <span>{t("settings.artAccent")}</span>
+      <input type="checkbox" class="toggle" checked={theme.artAccent} onchange={(e) => setArtAccent((e.target as HTMLInputElement).checked)} />
+    </label>
+    <p class="hint">{t("settings.artAccentText")}</p>
     <div class="setting">
       <span>{t("settings.skin")}</span>
       <div class="row">
@@ -216,11 +230,15 @@
 
   <section>
     <h2>{t("layout.title")}</h2>
-    <label class="setting">
-      <span>{t("layout.floating")}</span>
-      <input type="checkbox" class="toggle" checked={layout.floating} onchange={(e) => setFloating((e.target as HTMLInputElement).checked)} />
-    </label>
-    <p class="hint">{t("layout.floatingText")}</p>
+    <div class="setting">
+      <span id="place-label">{t("layout.player")}</span>
+      <div class="segmented" role="group" aria-labelledby="place-label">
+        {#each ["top", "bottom", "floating"] as const as p}
+          <button aria-pressed={layout.player === p} onclick={() => setPlayerPlace(p)}>{t(`layout.player.${p}`)}</button>
+        {/each}
+      </div>
+    </div>
+    <p class="hint">{t("layout.playerText")}</p>
     <div class="setting">
       <span id="sb-label">{t("layout.sidebar")}</span>
       <div class="segmented" role="group" aria-labelledby="sb-label">
@@ -465,6 +483,25 @@
         <span>{t("settings.globalShortcuts")}</span>
         <input type="checkbox" class="toggle" bind:checked={app.global_shortcuts} onchange={saveApp} />
       </label>
+      <div class="setting">
+        <span id="fade-label">{t("settings.miniFade")}</span>
+        <div class="segmented" role="group" aria-labelledby="fade-label">
+          {#each ["off", "controls", "player"] as const as f}
+            <button aria-pressed={miniPrefs.fade === f} onclick={() => setMiniFade(f)}>{t(`settings.miniFade.${f}`)}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="hint">{t("settings.miniFadeText")}</p>
+      <label class="setting">
+        <span>{t("settings.miniHidesMain")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.mini_hides_main} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.miniHidesMainText")}</p>
+      <label class="setting">
+        <span>{t("settings.hdcd")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.hdcd} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.hdcdText")}</p>
     </section>
   {/if}
 

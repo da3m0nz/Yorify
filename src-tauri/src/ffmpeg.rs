@@ -6,7 +6,39 @@ use std::collections::HashMap;
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
+
+/// HDCD decoding (Settings → Playback): on unless turned off.
+static HDCD: AtomicBool = AtomicBool::new(true);
+
+pub fn set_hdcd(on: bool) {
+    HDCD.store(on, Ordering::Relaxed);
+}
+
+pub fn hdcd_enabled() -> bool {
+    HDCD.load(Ordering::Relaxed) && tools().is_some()
+}
+
+/// ffmpeg's HDCD decoder takes 16-bit samples; its output keeps headroom for
+/// HDCD's peak extension, so plain parts play 6 dB lower than undecoded.
+const HDCD_FILTER: &str = "aformat=sample_fmts=s16,hdcd=disable_autoconvert=0,aformat=sample_fmts=flt";
+
+/// Whether a 16-bit, 44.1 kHz song carries HDCD codes in its lowest bit (from
+/// its first two minutes). None when ffmpeg is missing or can't read it.
+pub fn detect_hdcd(path: &Path) -> Option<bool> {
+    let (ffmpeg, _) = tools()?;
+    let out = command(ffmpeg)
+        .args(["-hide_banner", "-nostats", "-v", "info", "-t", "120", "-i"])
+        .arg(path)
+        .args(["-map", "0:a:0", "-af", HDCD_FILTER, "-f", "null", "-"])
+        .stdout(Stdio::null())
+        .output()
+        .ok()?;
+    let log = String::from_utf8_lossy(&out.stderr);
+    let line = log.lines().rev().find(|l| l.contains("HDCD detected:"))?;
+    Some(line.trim_end().ends_with("yes") || line.contains("detected: yes"))
+}
 
 /// Extensions played through ffmpeg.
 pub const EXTS: &[&str] = &["mpc", "mp+", "tak", "tta", "wma", "ac3", "dts", "mka", "spx"];
@@ -114,14 +146,24 @@ pub struct Stream {
     pub rate: u32,
     pub total: Option<u64>,
     path: PathBuf,
+    filter: Option<&'static str>,
 }
 
 impl Stream {
     pub fn open(path: &Path) -> Result<Self, String> {
+        Self::open_with(path, None)
+    }
+
+    /// Decodes an HDCD song with ffmpeg's HDCD filter.
+    pub fn open_hdcd(path: &Path) -> Result<Self, String> {
+        Self::open_with(path, Some(HDCD_FILTER))
+    }
+
+    fn open_with(path: &Path, filter: Option<&'static str>) -> Result<Self, String> {
         let info = probe(path).ok_or("ffmpeg is needed to play this file")?;
         let total = (info.duration_ms > 0).then(|| info.duration_ms as u64 * info.sample_rate as u64 / 1000);
-        let (child, out) = spawn(path, info.channels, info.sample_rate, 0.0)?;
-        Ok(Stream { child, out, channels: info.channels, rate: info.sample_rate, total, path: path.to_path_buf() })
+        let (child, out) = spawn(path, info.channels, info.sample_rate, 0.0, filter)?;
+        Ok(Stream { child, out, channels: info.channels, rate: info.sample_rate, total, path: path.to_path_buf(), filter })
     }
 
     /// Appends up to 4096 frames; false at the end.
@@ -146,7 +188,7 @@ impl Stream {
     pub fn seek(&mut self, frame: u64) -> Result<u64, String> {
         let _ = self.child.kill();
         let _ = self.child.wait();
-        let (child, out) = spawn(&self.path, self.channels, self.rate, frame as f64 / self.rate.max(1) as f64)?;
+        let (child, out) = spawn(&self.path, self.channels, self.rate, frame as f64 / self.rate.max(1) as f64, self.filter)?;
         self.child = child;
         self.out = out;
         Ok(0)
@@ -160,17 +202,25 @@ impl Drop for Stream {
     }
 }
 
-fn spawn(path: &Path, channels: u16, rate: u32, from_secs: f64) -> Result<(Child, BufReader<ChildStdout>), String> {
+fn spawn(
+    path: &Path,
+    channels: u16,
+    rate: u32,
+    from_secs: f64,
+    filter: Option<&str>,
+) -> Result<(Child, BufReader<ChildStdout>), String> {
     let (ffmpeg, _) = tools().ok_or("ffmpeg is needed to play this file")?;
     let mut c = command(ffmpeg);
     c.args(["-v", "error"]);
     if from_secs > 0.0 {
         c.args(["-ss", &format!("{from_secs:.6}")]);
     }
+    c.arg("-i").arg(path).args(["-map", "0:a:0"]);
+    if let Some(f) = filter {
+        c.args(["-af", f]);
+    }
     let mut child = c
-        .arg("-i")
-        .arg(path)
-        .args(["-map", "0:a:0", "-f", "f32le", "-acodec", "pcm_f32le"])
+        .args(["-f", "f32le", "-acodec", "pcm_f32le"])
         .args(["-ac", &channels.to_string(), "-ar", &rate.to_string(), "pipe:1"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())

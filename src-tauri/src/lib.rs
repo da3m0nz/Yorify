@@ -2,6 +2,7 @@ mod commands;
 pub mod convert;
 pub mod chapters;
 pub mod check;
+pub mod container;
 pub mod cue;
 pub mod db;
 pub mod decoder;
@@ -20,6 +21,7 @@ pub mod output;
 pub mod player;
 pub mod query;
 pub mod rules;
+pub mod sacd;
 pub mod scanner;
 pub mod scheduler;
 pub mod skins;
@@ -178,6 +180,7 @@ pub fn run() {
                 player.sender(),
             ));
             let settings = commands::app_settings(&db);
+            ffmpeg::set_hdcd(settings.hdcd);
             let converting = Arc::new(AtomicBool::new(false));
             let schedule = scheduler::Scheduler::load(&db);
             scheduler::start(
@@ -352,6 +355,9 @@ pub fn run() {
             tray::update_tray,
             tray::toggle_mini_player,
             tray::show_main_window,
+            tray::set_mini_mode,
+            tray::get_mini_mode,
+            tray::expand_mini,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Yorify")

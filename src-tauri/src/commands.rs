@@ -1135,6 +1135,10 @@ pub struct AppSettings {
     pub global_keys: std::collections::BTreeMap<String, String>,
     /// Keys inside the Yorify window.
     pub app_keys: std::collections::BTreeMap<String, String>,
+    /// Decode HDCD songs (found by a file check) through ffmpeg.
+    pub hdcd: bool,
+    /// Opening the mini player hides the main window; closing it shows it again.
+    pub mini_hides_main: bool,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1147,6 +1151,8 @@ impl Default for AppSettings {
         AppSettings {
             close_to_tray: true,
             global_shortcuts: true,
+            hdcd: true,
+            mini_hides_main: true,
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1188,6 +1194,7 @@ pub fn get_app_settings(s: State<AppState>) -> AppSettings {
 pub fn set_app_settings(s: State<AppState>, app: AppHandle, settings: AppSettings) -> R<()> {
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
+    crate::ffmpeg::set_hdcd(settings.hdcd);
     let failed = crate::tray::register_shortcuts(&app, settings.global_shortcuts, &settings.global_keys);
     if !failed.is_empty() {
         return Err(format!("Another app already uses {}.", failed.join(", ")));

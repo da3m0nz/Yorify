@@ -224,10 +224,21 @@ impl SongFilter {
 pub struct TrackSource {
     pub file: String,
     pub range: Option<(u64, u64)>,
+    /// HDCD-encoded: decoded through ffmpeg's HDCD filter when that is turned on.
+    pub hdcd: bool,
 }
 
 impl TrackSource {
+    pub fn new(path: &str, range: Option<(u64, u64)>) -> Self {
+        TrackSource { file: crate::cue::audio_path(path).to_string(), range, hdcd: false }
+    }
+
     pub fn open(&self) -> Result<crate::decoder::AudioFile, String> {
+        if self.hdcd && crate::ffmpeg::hdcd_enabled() {
+            if let Ok(f) = crate::decoder::AudioFile::open_hdcd(Path::new(&self.file), self.range) {
+                return Ok(f);
+            }
+        }
         crate::decoder::AudioFile::open_track(Path::new(&self.file), self.range)
     }
 }
@@ -357,6 +368,8 @@ const MIGRATIONS: &[&str] = &[
     // 5: what checking a file found: its dynamic range, and a problem if it has one.
     "ALTER TABLE tracks ADD COLUMN dr REAL;
      ALTER TABLE tracks ADD COLUMN problem TEXT;",
+    // 6: HDCD found by a file check (1), not found (0), not checked (NULL).
+    "ALTER TABLE tracks ADD COLUMN hdcd INTEGER;",
 ];
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -756,16 +769,15 @@ impl Db {
         self.conn
             .lock()
             .query_row(
-                "SELECT path, cue_start, cue_end FROM tracks WHERE id = ?",
+                "SELECT path, cue_start, cue_end, COALESCE(hdcd, 0) FROM tracks WHERE id = ?",
                 [id],
                 |r| {
                     let path: String = r.get(0)?;
                     let start: Option<i64> = r.get(1)?;
                     let end: Option<i64> = r.get(2)?;
-                    Ok(TrackSource {
-                        file: crate::cue::real_path(&path).to_string(),
-                        range: start.map(|s| (s as u64, end.unwrap_or(0) as u64)),
-                    })
+                    let mut src = TrackSource::new(&path, start.map(|s| (s as u64, end.unwrap_or(0) as u64)));
+                    src.hdcd = r.get::<_, i64>(3)? == 1;
+                    Ok(src)
                 },
             )
             .optional()
