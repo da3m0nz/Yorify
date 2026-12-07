@@ -20,7 +20,7 @@
 
 Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux.
 
-<p align="center"><img src="docs/screenshot-en.png" alt="Yorify: album grid and player" width="900"></p>
+<p align="center"><img src="docs/screenshot-en.png" alt="Yorify: home page with the player at the top" width="900"></p>
 
 ## Download
 
@@ -87,7 +87,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Last.fm scrobbling,** and updates from inside the app.
-- **A clean, modern look.** The player sits at the top, with the song in a small display in the middle, or at the bottom, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent colour that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
+- **A clean, modern look.** The player sits at the top, with the song in a small display in the middle, or at the bottom, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent color that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
 

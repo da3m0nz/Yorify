@@ -127,7 +127,7 @@
           <Cover id={tr?.album_id} has={!!tr?.has_cover} size="100%" radius="12px" />
         </div>
       {:else if view === "lyrics"}
-        <div class="sheet lyrics"><LyricsView /></div>
+        <div class="sheet lyrics"><LyricsView editable={false} /></div>
       {:else}
         <div class="sheet scroll">
           {#if upcoming.length}
@@ -270,6 +270,8 @@
   .mini.bar {
     padding: 0;
     gap: 0;
+    /* Linux may make the window taller than asked; the rest stays see-through. */
+    height: 88px;
   }
 
   /* The artwork, blurred, behind a tinted veil: the window takes the song's colour. */
@@ -556,7 +558,8 @@
   .idle .transport,
   .idle .foot,
   .idle .fav,
-  .idle .line-seek {
+  .idle .line-seek,
+  .idle .chrome {
     opacity: 0;
     transition: opacity 0.6s ease-out;
   }
