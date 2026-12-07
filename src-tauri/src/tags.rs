@@ -118,14 +118,53 @@ fn technical(name: &str) -> bool {
     n.starts_with("R128") || n.starts_with("ITUN") || n.starts_with("REPLAYGAIN") || matches!(n.as_str(), "PLAY_COUNT" | "RATING" | "ENCODER" | "ENCODED BY" | "ENCODING" | "CUESHEET" | "WAVEFORMATEXTENSIBLE_CHANNEL_MASK")
 }
 
-/// The key a custom field has in a tag of this kind.
+/// The key a custom field has in a tag of this kind. Some names are standard
+/// keys in some formats (MOOD in Vorbis comments, Mood in APE tags).
 fn custom_key(kind: lofty::tag::TagType, name: &str) -> ItemKey {
     let name = name.trim().to_uppercase();
-    match kind {
-        lofty::tag::TagType::Mp4Ilst => ItemKey::Unknown(format!("{MP4_FREEFORM}{name}")),
-        _ => ItemKey::Unknown(name),
+    let mut title = name.to_lowercase();
+    if let Some(c) = title.get(..1) {
+        title = c.to_uppercase() + &title[1..];
     }
+    let tries: Vec<String> = match kind {
+        lofty::tag::TagType::Mp4Ilst => vec![format!("{MP4_FREEFORM}{name}")],
+        lofty::tag::TagType::Ape => vec![title, name.clone()],
+        _ => vec![name.clone()],
+    };
+    for t in &tries {
+        let k = ItemKey::from_key(kind, t);
+        if !matches!(k, ItemKey::Unknown(_)) {
+            return k;
+        }
+    }
+    ItemKey::Unknown(tries[0].clone())
 }
+
+/// Fields the tag editor has its own box for, or Yorify writes itself.
+const OWN: [ItemKey; 22] = [
+    ItemKey::TrackTitle,
+    ItemKey::TrackArtist,
+    ItemKey::AlbumTitle,
+    ItemKey::AlbumArtist,
+    ItemKey::Genre,
+    ItemKey::Year,
+    ItemKey::RecordingDate,
+    ItemKey::TrackNumber,
+    ItemKey::TrackTotal,
+    ItemKey::DiscNumber,
+    ItemKey::DiscTotal,
+    ItemKey::Composer,
+    ItemKey::Comment,
+    ItemKey::Bpm,
+    ItemKey::IntegerBpm,
+    ItemKey::InitialKey,
+    ItemKey::Lyrics,
+    ItemKey::ReplayGainTrackGain,
+    ItemKey::ReplayGainTrackPeak,
+    ItemKey::ReplayGainAlbumGain,
+    ItemKey::ReplayGainAlbumPeak,
+    ItemKey::Popularimeter,
+];
 
 /// Composer, comment, BPM, key and lyrics, and the custom fields, straight from the file.
 fn read_extra(path: &Path) -> ([Option<String>; 5], Vec<(String, String)>) {
@@ -136,12 +175,34 @@ fn read_extra(path: &Path) -> ([Option<String>; 5], Vec<(String, String)>) {
         return Default::default();
     };
     let mut custom = vec![];
-    for item in tag.items() {
-        if let (ItemKey::Unknown(k), lofty::tag::ItemValue::Text(v)) = (item.key(), item.value()) {
-            let name = k.strip_prefix(MP4_FREEFORM).unwrap_or(k).to_string();
+    let kind = tag.tag_type();
+    if kind == lofty::tag::TagType::Id3v2 {
+        // lofty's generic tag leaves out TXXX fields with short names: read them directly.
+        let txxx = with_id3(path, false, |t| {
+            (&*t).into_iter()
+                .filter_map(|f| match f {
+                    lofty::id3::v2::Frame::UserText(u) => Some((u.description.to_uppercase(), u.content.to_string())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        for (name, v) in txxx.ok().flatten().unwrap_or_default() {
             if !technical(&name) && !v.trim().is_empty() && !custom.iter().any(|(n, _): &(String, String)| *n == name) {
-                custom.push((name, v.clone()));
+                custom.push((name, v));
             }
+        }
+    }
+    for item in tag.items() {
+        let lofty::tag::ItemValue::Text(v) = item.value() else { continue };
+        let key = item.key();
+        // ID3v2 standard frames have ids (TMOO) for names; only its TXXX fields are shown.
+        if OWN.contains(key) || (kind == lofty::tag::TagType::Id3v2 && !matches!(key, ItemKey::Unknown(_))) {
+            continue;
+        }
+        let Some(raw) = key.map_key(kind, true) else { continue };
+        let name = raw.strip_prefix(MP4_FREEFORM).unwrap_or(raw).to_uppercase();
+        if !technical(&name) && !v.trim().is_empty() && !custom.iter().any(|(n, _): &(String, String)| *n == name) {
+            custom.push((name, v.clone()));
         }
     }
     let known = EXTRA.map(|k| {
@@ -197,8 +258,14 @@ fn snapshot(path: &Path, edit: &TagEdit, cover: bool) -> (TagEdit, Option<Option
         custom: edit.custom.as_ref().map(|c| {
             c.iter()
                 .map(|(name, _)| {
-                    let k = custom_key(tag.map(|t| t.tag_type()).unwrap_or(file.primary_tag_type()), name);
-                    (name.clone(), tag.and_then(|t| t.get_string(&k)).unwrap_or("").to_string())
+                    let kind = tag.map(|t| t.tag_type()).unwrap_or(file.primary_tag_type());
+                    let old = if kind == lofty::tag::TagType::Id3v2 {
+                        let n = name.trim().to_uppercase();
+                        with_id3(path, false, |t| t.get_user_text(&n).map(str::to_string)).ok().flatten().flatten()
+                    } else {
+                        tag.and_then(|t| t.get_string(&custom_key(kind, name))).map(str::to_string)
+                    };
+                    (name.clone(), old.unwrap_or_default())
                 })
                 .collect()
         }),
@@ -272,8 +339,11 @@ fn write_file(path: &Path, edit: &TagEdit, cover: Option<&[u8]>) -> Result<(), S
         }
         apply_text(tag, k, v);
     }
+    // ID3v2 keeps custom fields in TXXX frames, which lofty's generic tag can't
+    // always make (short names look like frame ids): they are written below.
+    let id3 = tag.tag_type() == lofty::tag::TagType::Id3v2;
     for (name, value) in edit.custom.iter().flatten() {
-        if name.trim().is_empty() {
+        if name.trim().is_empty() || id3 {
             continue;
         }
         let k = custom_key(tag.tag_type(), name);
@@ -299,7 +369,24 @@ fn write_file(path: &Path, edit: &TagEdit, cover: Option<&[u8]>) -> Result<(), S
         ));
     }
     file.save_to_path(path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if id3 {
+        if let Some(custom) = edit.custom.as_ref().filter(|c| !c.is_empty()) {
+            with_id3(path, true, |t| {
+                for (name, value) in custom {
+                    let name = name.trim().to_uppercase();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    t.remove_user_text(&name);
+                    if !value.trim().is_empty() {
+                        t.insert_user_text(name, value.trim().to_string());
+                    }
+                }
+            })?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Debug, Default)]

@@ -388,3 +388,51 @@ fn waveform_is_measured_and_cached() {
     assert_eq!(yorify_lib::waveform::waveform(&src, &tmp).unwrap(), w);
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn custom_fields_are_written_and_read() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-custom-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    for f in ["Shajarian/Bidad/01.mp3", "Pink Floyd/The Wall/CD1/01.flac", "Comp/A/1.m4a", "Format Test/Formats/01.wv"] {
+        std::fs::copy(lib.join(f), music.join(f.replace('/', "_"))).unwrap();
+    }
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let ids: Vec<i64> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT id FROM tracks").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(ids.len(), 4);
+    let edit = yorify_lib::tags::TagEdit { custom: Some(vec![("Mood".into(), "Calm".into())]), ..Default::default() };
+    let r = yorify_lib::tags::edit(&db, &tmp.join("covers"), &ids, &edit, None).unwrap();
+    assert_eq!(r.saved, 4, "{:?}", r.failed);
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(f.custom.contains(&("MOOD".to_string(), "Calm".to_string())), "{}: {:?}", f.path, f.custom);
+    }
+    // Other edits keep it.
+    let edit = yorify_lib::tags::TagEdit { genre: Some("Ambient".into()), ..Default::default() };
+    let r = yorify_lib::tags::edit(&db, &tmp.join("covers"), &ids, &edit, None).unwrap();
+    assert_eq!(r.saved, 4, "{:?}", r.failed);
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(f.custom.contains(&("MOOD".to_string(), "Calm".to_string())), "{}: {:?}", f.path, f.custom);
+    }
+    let edit = yorify_lib::tags::TagEdit { custom: Some(vec![("Mood".into(), "".into())]), ..Default::default() };
+    yorify_lib::tags::edit(&db, &tmp.join("covers"), &ids, &edit, None).unwrap();
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(!f.custom.iter().any(|(k, _)| k == "MOOD"), "{}: {:?}", f.path, f.custom);
+    }
+    // Undo brings it back.
+    yorify_lib::tags::undo(&db, &tmp.join("covers")).unwrap();
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(f.custom.contains(&("MOOD".to_string(), "Calm".to_string())), "{}: {:?}", f.path, f.custom);
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

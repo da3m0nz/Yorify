@@ -209,6 +209,8 @@ export interface TagFields {
   bpm: string | null;
   key: string | null;
   lyrics: string | null;
+  /** Fields with no box of their own, by name. */
+  custom: [string, string][];
   editable: boolean;
 }
 export interface TagChoice {
@@ -220,6 +222,30 @@ export interface TagChoice {
   track: number | null;
   disc: number | null;
   genre: string | null;
+}
+export interface ReleaseChoice {
+  id: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  country: string | null;
+  format: string;
+  tracks: number;
+}
+export interface ReleaseTrack {
+  disc: number;
+  number: number;
+  title: string;
+  artist: string;
+  length_ms: number | null;
+}
+export interface ReleaseDetail {
+  id: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  genre: string | null;
+  tracks: ReleaseTrack[];
 }
 export interface ScheduleTask {
   id: number;
@@ -255,6 +281,8 @@ export interface TagEdit {
   bpm?: string | null;
   key?: string | null;
   lyrics?: string | null;
+  /** Other fields by name; an empty value removes the field. */
+  custom?: [string, string][] | null;
 }
 export interface ArtworkChoice {
   title: string;
@@ -461,6 +489,9 @@ export const api = {
   fileProblems: () => invoke<FileProblem[]>("file_problems"),
   undoTags: () => invoke<{ saved: number; failed: [string, string][] }>("undo_tags"),
   findTags: (title: string, artist: string, album: string) => invoke<TagChoice[]>("find_tags", { title, artist, album }),
+  findReleases: (album: string, artist: string) => invoke<ReleaseChoice[]>("find_releases", { album, artist }),
+  releaseTracks: (id: string) => invoke<ReleaseDetail>("release_tracks", { id }),
+  releaseCover: (id: string) => invoke<string>("release_cover", { id }),
   chapters: (id: number) => invoke<Chapter[]>("get_chapters", { id }),
   setChapters: (id: number, chapters: Chapter[]) => invoke<void>("set_chapters", { id, chapters }),
   editTags: (ids: number[], edit: TagEdit, coverPath: string | null) =>
