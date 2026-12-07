@@ -6995,6 +6995,7 @@ dependencies = [
  "fast_image_resize",
  "fastrand",
  "flacenc",
+ "gtk",
  "image",
  "jpeg-decoder",
  "jpeg-encoder",

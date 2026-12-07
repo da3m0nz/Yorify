@@ -163,7 +163,7 @@
         <div><b>{longDuration(stats.duration_ms)}</b><span>{t("settings.ofMusic")}</span></div>
         <div><b>{bytes(stats.size_bytes)}</b><span>{t("settings.onDisk")}</span></div>
       </div>
-      <div class="setting">
+      <div class="setting tools-row">
         <span class="hint">{t("tools.text")}</span>
         <button class="btn" onclick={() => nav.go({ name: "tools" })}>{t("tools.open")}</button>
       </div>
@@ -688,5 +688,17 @@
   }
   .toggle:checked::after {
     transform: translateX(16px);
+  }
+  /* The explanation takes the room; the button keeps its one line. */
+  .tools-row {
+    gap: 24px;
+  }
+  .tools-row .hint {
+    flex: 1;
+    margin: 0;
+  }
+  .tools-row .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
 </style>
