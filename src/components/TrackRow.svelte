@@ -6,6 +6,7 @@
   import Cover from "./Cover.svelte";
   import NowBars from "./NowBars.svelte";
   import Icon from "./Icon.svelte";
+  import { cell, COLUMNS, columnWidths, type Column } from "../lib/columns.svelte";
 
   let {
     track,
@@ -19,6 +20,7 @@
     onmenu,
     ondragstart,
     drop,
+    columns = [],
   }: {
     track: Track;
     num: number | string;
@@ -33,7 +35,14 @@
     ondragstart?: (e: PointerEvent) => void;
     /** Drop target id when this list can be reordered. */
     drop?: string;
+    /** Extra columns (Songs list). */
+    columns?: Column[];
   } = $props();
+  const grid = $derived(
+    columns.length
+      ? `40px minmax(0, 1.4fr)${showAlbum ? " minmax(0, 1fr)" : ""} ${columnWidths(columns)} 36px 56px`
+      : undefined,
+  );
 
   const current = $derived(player.s.track_id === track.id);
 </script>
@@ -44,6 +53,7 @@
   class:selected
   class:current
   class:with-album={showAlbum}
+  style:grid-template-columns={grid}
   ondblclick={onplay}
   onclick={(e) => onselect?.(e)}
   onpointerdown={(e) => ondragstart?.(e)}
@@ -84,6 +94,9 @@
       <bdi class="link" onclick={(e) => { e.stopPropagation(); nav.go({ name: "album", id: track.album_id }); }}>{name(track.album)}</bdi>
     </div>
   {/if}
+  {#each columns as c (c)}
+    <div class="col ellipsis" class:end={COLUMNS.find((k) => k.id === c)?.end} title={c === "path" ? track.path : undefined}>{cell(c, track)}</div>
+  {/each}
   <button
     class="fav"
     class:on={track.favorite}
@@ -163,6 +176,14 @@
   .album {
     color: var(--text-2);
     font-size: 13px;
+  }
+  .col {
+    color: var(--text-2);
+    font-size: 13px;
+    font-variant-numeric: tabular-nums;
+  }
+  .col.end {
+    text-align: end;
   }
   .fav {
     display: grid;

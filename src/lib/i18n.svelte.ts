@@ -69,6 +69,15 @@ const en = {
 
   // sorting
   "sort.label": "Sort by",
+  "column.button": "Columns",
+  "column.track": "Track",
+  "column.year": "Year",
+  "column.format": "Format",
+  "column.quality": "Quality",
+  "column.bitrate": "Bit rate",
+  "column.plays": "Plays",
+  "column.rating": "Rating",
+  "column.path": "File",
   "sort.title": "Title",
   "sort.artist": "Artist",
   "sort.album": "Album",
