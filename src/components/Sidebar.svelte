@@ -9,16 +9,28 @@
   let q = $state("");
   let input = $state<HTMLInputElement>();
 
-  const items: { key: Key; icon: string; route: Route }[] = [
-    { key: "nav.home", icon: "home", route: { name: "home" } },
-    { key: "nav.albums", icon: "album", route: { name: "albums" } },
-    { key: "nav.artists", icon: "artist", route: { name: "artists" } },
-    { key: "nav.songs", icon: "song", route: { name: "songs" } },
-    { key: "nav.genres", icon: "list", route: { name: "genres" } },
-    { key: "nav.browse", icon: "tree", route: { name: "browse" } },
-    { key: "nav.folders", icon: "folder", route: { name: "folders", dir: "" } },
-    { key: "nav.favorites", icon: "heart", route: { name: "favorites" } },
-    { key: "nav.stats", icon: "gauge", route: { name: "stats" } },
+  type Item = { key: Key; icon: string; route: Route };
+  // Grouped like a library: places to start, then the music itself.
+  const sections: { title: Key | null; items: Item[] }[] = [
+    {
+      title: null,
+      items: [
+        { key: "nav.home", icon: "home", route: { name: "home" } },
+        { key: "nav.browse", icon: "tree", route: { name: "browse" } },
+        { key: "nav.stats", icon: "stats", route: { name: "stats" } },
+      ],
+    },
+    {
+      title: "nav.library",
+      items: [
+        { key: "nav.albums", icon: "album", route: { name: "albums" } },
+        { key: "nav.artists", icon: "artist", route: { name: "artists" } },
+        { key: "nav.songs", icon: "song", route: { name: "songs" } },
+        { key: "nav.genres", icon: "list", route: { name: "genres" } },
+        { key: "nav.folders", icon: "folder", route: { name: "folders", dir: "" } },
+        { key: "nav.favorites", icon: "heart", route: { name: "favorites" } },
+      ],
+    },
   ];
 
   const isActive = (r: Route) => {
@@ -103,11 +115,14 @@
   {/if}
 
   <nav>
-    {#each items as it}
-      <button class="item" class:active={isActive(it.route)} aria-current={isActive(it.route) ? "page" : undefined} title={compact() ? t(it.key) : undefined} onclick={() => nav.go(it.route)}>
-        <Icon name={it.icon} size={18} />
-        <span class="label">{t(it.key)}</span>
-      </button>
+    {#each sections as sec}
+      {#if sec.title}<h2 class="section">{t(sec.title)}</h2>{/if}
+      {#each sec.items as it}
+        <button class="item" class:active={isActive(it.route)} aria-current={isActive(it.route) ? "page" : undefined} title={compact() ? t(it.key) : undefined} onclick={() => nav.go(it.route)}>
+          <Icon name={it.icon} size={18} />
+          <span class="label">{t(it.key)}</span>
+        </button>
+      {/each}
     {/each}
   </nav>
 
@@ -253,6 +268,7 @@
   aside.compact .label,
   aside.compact .item.pl .ellipsis,
   aside.compact .group,
+  aside.compact .section,
   aside.compact .hint,
   aside.compact .scan-label,
   aside.compact .link-btn {
@@ -295,10 +311,10 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 36px;
-    padding: 0 12px;
-    margin-bottom: 16px;
-    border-radius: var(--radius-sm);
+    height: 32px;
+    padding: 0 10px;
+    margin-bottom: 8px;
+    border-radius: 8px;
     background: var(--bg-active);
     color: var(--text-3);
     border: 1px solid transparent;
@@ -320,37 +336,51 @@
   .item {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     width: 100%;
-    height: 36px;
-    padding: 0 12px;
-    border-radius: var(--radius-sm);
-    color: var(--text-2);
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 13px;
     font-weight: 500;
     text-align: start;
     transition: background-color 0.12s ease-out, color 0.12s ease-out;
   }
+  /* Accent-coloured symbols, the way a music library sidebar reads at a glance. */
+  .item :global(svg) {
+    color: var(--accent-text);
+    flex-shrink: 0;
+  }
   .item:hover {
     background: var(--bg-hover);
-    color: var(--text);
   }
   .item.active {
     background: var(--bg-active);
-    color: var(--text);
+    font-weight: 600;
   }
-  .item.active :global(svg) {
-    color: var(--accent-text);
+  .section {
+    margin: 16px 0 4px;
+    padding-inline-start: 10px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-3);
+  }
+  nav {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
   }
   .group {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin: 24px 0 4px;
-    padding-inline-start: 12px;
+    margin: 16px 0 4px;
+    padding-inline-start: 10px;
   }
   .group h2 {
     margin: 0;
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 600;
     color: var(--text-3);
   }

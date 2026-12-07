@@ -20,6 +20,8 @@
   import ContextMenu from "./components/ContextMenu.svelte";
   import Dialog from "./components/Dialog.svelte";
   import PlayerBar from "./components/PlayerBar.svelte";
+  import TopBar from "./components/TopBar.svelte";
+  import { followNowPlaying } from "./lib/nowplaying.svelte";
   import { compact, layout } from "./lib/layout.svelte";
   import QueuePanel from "./components/QueuePanel.svelte";
   import LyricsPanel from "./components/LyricsPanel.svelte";
@@ -47,6 +49,8 @@
   import Songs from "./views/Songs.svelte";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
+  // Waveform and artwork colour of the playing song, for every player surface.
+  followNowPlaying();
 
   // The mini player is the same app in a small always-on-top window.
   const mini = location.hash === "#mini";
@@ -147,7 +151,7 @@
   <MiniPlayer />
 {:else}
 
-{#if theme.pref === "glass"}
+{#if theme.style === "glass"}
   <!-- Glass theme: the artwork of the song that is playing, blurred, behind everything. -->
   <div class="backdrop" aria-hidden="true">
     {#if player.track?.has_cover}
@@ -156,41 +160,46 @@
   </div>
 {/if}
 
-<div class="app" class:floating={layout.floating} class:compact={compact()}>
+<div class="app" class:floating={layout.player === "floating"} class:top={layout.player === "top"} class:compact={compact()}>
   <div class="body">
     <Sidebar bind:this={sidebar} />
-    <main>
-      {#key routeKey}
-        {@const r = nav.current}
-        {#if r.name === "home"}<Home />
-        {:else if r.name === "albums"}<Albums />
-        {:else if r.name === "album"}<AlbumView id={r.id} />
-        {:else if r.name === "artists"}<Artists />
-        {:else if r.name === "artist"}<ArtistView artist={r.artist} />
-        {:else if r.name === "songs"}<Songs />
-        {:else if r.name === "search"}<Search q={r.q} />
-        {:else if r.name === "playlist"}<PlaylistView id={r.id} />
-        {:else if r.name === "favorites"}<Favorites />
-        {:else if r.name === "settings"}<Settings />
-        {:else if r.name === "tools"}<Tools />
-        {:else if r.name === "stats"}<Stats />
-        {:else if r.name === "browse"}<Browse />
-        {:else if r.name === "genres"}<Genres />
-        {:else if r.name === "group"}<GroupView kind={r.kind} key={r.key} />
-        {:else if r.name === "folders"}<Folders dir={r.dir} />
-        {:else if r.name === "smart"}<SmartView id={r.id} />
-        {:else if r.name === "now"}<NowPlaying />
+    <div class="column">
+      {#if layout.player === "top"}<TopBar />{/if}
+      <div class="row">
+        <main>
+          {#key routeKey}
+            {@const r = nav.current}
+            {#if r.name === "home"}<Home />
+            {:else if r.name === "albums"}<Albums />
+            {:else if r.name === "album"}<AlbumView id={r.id} />
+            {:else if r.name === "artists"}<Artists />
+            {:else if r.name === "artist"}<ArtistView artist={r.artist} />
+            {:else if r.name === "songs"}<Songs />
+            {:else if r.name === "search"}<Search q={r.q} />
+            {:else if r.name === "playlist"}<PlaylistView id={r.id} />
+            {:else if r.name === "favorites"}<Favorites />
+            {:else if r.name === "settings"}<Settings />
+            {:else if r.name === "tools"}<Tools />
+            {:else if r.name === "stats"}<Stats />
+            {:else if r.name === "browse"}<Browse />
+            {:else if r.name === "genres"}<Genres />
+            {:else if r.name === "group"}<GroupView kind={r.kind} key={r.key} />
+            {:else if r.name === "folders"}<Folders dir={r.dir} />
+            {:else if r.name === "smart"}<SmartView id={r.id} />
+            {:else if r.name === "now"}<NowPlaying />
+            {/if}
+          {/key}
+          {#if layout.player !== "top"}<div class="drag-strip" data-tauri-drag-region></div>{/if}
+          {#if layout.player === "floating"}<PlayerBar floating />{/if}
+        </main>
+        {#if panel.open === "queue"}<QueuePanel />
+        {:else if panel.open === "lyrics"}<LyricsPanel />
+        {:else if panel.open === "eq"}<EqPanel />
         {/if}
-      {/key}
-      <div class="drag-strip" data-tauri-drag-region></div>
-      {#if layout.floating}<PlayerBar floating />{/if}
-    </main>
-    {#if panel.open === "queue"}<QueuePanel />
-    {:else if panel.open === "lyrics"}<LyricsPanel />
-    {:else if panel.open === "eq"}<EqPanel />
-    {/if}
+      </div>
+    </div>
   </div>
-  {#if !layout.floating}<PlayerBar />{/if}
+  {#if layout.player === "bottom"}<PlayerBar />{/if}
 </div>
 
 <ContextMenu />
@@ -236,12 +245,28 @@
     display: flex;
     min-height: 0;
   }
+  .column {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    container: column / inline-size;
+  }
+  .row {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+  }
   main {
     position: relative;
     flex: 1;
     min-width: 0;
     height: 100%;
     container: main / inline-size;
+  }
+  /* The player is at the top: nothing to keep clear at the bottom. */
+  .app.top {
+    --player-h: 0px;
   }
   /* Room under the last rows, so the floating bar never hides them. */
   .app.floating {

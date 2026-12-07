@@ -80,13 +80,23 @@
   color-scheme: dark;
 }
 
-/* Glass theme: dark, with see-through panels over the blurred artwork (theme.svelte.ts). */
+/* Glass: see-through panels over the blurred artwork of the song that is playing,
+   washed in its colour (--art, set by theme.svelte.ts). Dark and light. */
 :root[data-glass] {
   --material: rgba(20, 20, 15, 0.38);
+  --bg-elev: rgba(31, 30, 28, 0.82);
   --bg-hover: rgba(242, 241, 236, 0.08);
   --bg-active: rgba(242, 241, 236, 0.14);
   --border: rgba(242, 241, 236, 0.1);
   --row: rgba(242, 241, 236, 0.045);
+}
+:root[data-glass][data-theme="light"] {
+  --material: rgba(250, 249, 245, 0.52);
+  --bg-elev: rgba(251, 250, 247, 0.86);
+  --bg-hover: rgba(31, 30, 28, 0.06);
+  --bg-active: rgba(31, 30, 28, 0.1);
+  --border: rgba(31, 30, 28, 0.1);
+  --row: rgba(255, 255, 255, 0.34);
 }
 .backdrop {
   position: fixed;
@@ -94,8 +104,8 @@
   overflow: hidden;
   pointer-events: none;
   background:
-    radial-gradient(60% 50% at 70% 10%, rgba(224, 162, 59, 0.28), transparent 70%),
-    radial-gradient(60% 60% at 10% 90%, rgba(59, 79, 210, 0.28), transparent 70%),
+    radial-gradient(60% 50% at 70% 10%, color-mix(in srgb, var(--art, var(--gold)) 34%, transparent), transparent 70%),
+    radial-gradient(60% 60% at 10% 90%, color-mix(in srgb, var(--art, #3b4fd2) 26%, transparent), transparent 70%),
     var(--ink-deep);
 }
 .backdrop img {
@@ -112,6 +122,19 @@
   position: absolute;
   inset: 0;
   background: linear-gradient(to bottom, rgba(20, 20, 15, 0.2), rgba(20, 20, 15, 0.62));
+}
+:root[data-theme="light"] .backdrop {
+  background:
+    radial-gradient(60% 50% at 70% 10%, color-mix(in srgb, var(--art, var(--gold)) 30%, transparent), transparent 70%),
+    radial-gradient(60% 60% at 10% 90%, color-mix(in srgb, var(--art, #3b4fd2) 18%, transparent), transparent 70%),
+    var(--paper);
+}
+:root[data-theme="light"] .backdrop img {
+  filter: blur(90px) saturate(1.5) brightness(1.15);
+  opacity: 0.75;
+}
+:root[data-theme="light"] .backdrop::after {
+  background: linear-gradient(to bottom, rgba(242, 241, 236, 0.4), rgba(242, 241, 236, 0.72));
 }
 :root[data-glass] .page.tinted {
   background: none;

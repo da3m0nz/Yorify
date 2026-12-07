@@ -339,7 +339,8 @@ listen<CheckSummary>("check-done", (e) => {
   fileCheck.progress = null;
   fileCheck.last = e.payload;
   const n = e.payload.problems.length;
-  toast(n ? t("check.doneProblems", { n: e.payload.checked, p: n }) : t("check.done", { n: e.payload.checked }));
+  const text = n ? t("check.doneProblems", { n: e.payload.checked, p: n }) : t("check.done", { n: e.payload.checked });
+  toast(e.payload.hdcd ? `${text} ${t("check.hdcd", { n: e.payload.hdcd })}` : text);
 });
 
 export async function checkFiles(ids: number[] | null) {

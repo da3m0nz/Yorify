@@ -32,6 +32,8 @@ export interface FileProblem {
 }
 export interface CheckSummary {
   checked: number;
+  /** Songs found to be HDCD-encoded. */
+  hdcd: number;
   problems: FileProblem[];
   cancelled: boolean;
 }
@@ -186,6 +188,8 @@ export interface AppSettings {
   /** Action → key combination, like "Ctrl+Alt+KeyP". */
   global_keys: Record<string, string>;
   app_keys: Record<string, string>;
+  hdcd: boolean;
+  mini_hides_main: boolean;
 }
 export interface Group {
   key: string;
@@ -516,5 +520,10 @@ export const api = {
   updateTray: (text: string, playing: boolean, labels: Record<string, string>) =>
     invoke<void>("update_tray", { text, playing, labels }),
   toggleMini: () => invoke<void>("toggle_mini_player"),
+  /** The mini player's shape: "full" or "bar". */
+  setMiniMode: (mode: "full" | "bar") => invoke<void>("set_mini_mode", { mode }),
+  getMiniMode: () => invoke<string>("get_mini_mode"),
+  /** Closes the mini player and brings the main window back. */
+  expandMini: () => invoke<void>("expand_mini"),
   showMain: () => invoke<void>("show_main_window"),
 };
