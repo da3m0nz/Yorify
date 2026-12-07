@@ -26,6 +26,8 @@
 </script>
 
 {#if dialog.open}
+  <!-- A new element for each question, so one asked right after another fades in afresh. -->
+  {#key dialog.resolve}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={() => close(false)}>
     <div
@@ -55,6 +57,7 @@
       </div>
     </div>
   </div>
+  {/key}
 {/if}
 
 <style>
