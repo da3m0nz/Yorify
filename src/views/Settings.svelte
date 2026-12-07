@@ -99,6 +99,9 @@
     saveApp();
   }
   let discordOk = $state(false);
+  // A key built into Yorify: the user's own key is optional then.
+  let acoustidBuiltIn = $state(false);
+  api.acoustidBuiltIn().then((b) => (acoustidBuiltIn = b));
   api.discordAvailable().then((d) => (discordOk = d));
   let platform = $state("");
   let ffmpeg = $state(false);
@@ -632,6 +635,16 @@
       </label>
       <p class="hint">{discordOk ? t("discord.text") : t("discord.unavailable")}</p>
     </section>
+
+    <section>
+      <h2>{t("acoustid.title")}</h2>
+      <p class="hint">{acoustidBuiltIn ? t("acoustid.textBuiltIn") : t("acoustid.text")}</p>
+      <label class="setting">
+        <span>{t("acoustid.key")}</span>
+        <input class="keyfield" dir="ltr" spellcheck="false" autocomplete="off" placeholder={acoustidBuiltIn ? t("acoustid.optional") : ""}
+          bind:value={app.acoustid_key} onchange={saveApp} />
+      </label>
+    </section>
   {/if}
 
   <section>
@@ -807,5 +820,19 @@
     min-width: 0;
     color: var(--text);
     font-weight: 500;
+  }
+  .keyfield {
+    width: 260px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    outline: none;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+  }
+  .keyfield:focus {
+    border-color: var(--accent);
   }
 </style>

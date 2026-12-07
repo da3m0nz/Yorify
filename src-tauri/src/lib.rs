@@ -1,3 +1,4 @@
+pub mod acoustid;
 pub mod backup;
 mod commands;
 pub mod convert;
@@ -318,6 +319,8 @@ pub fn run() {
             commands::get_queue,
             commands::get_lyrics,
             commands::get_eq,
+            commands::acoustid_built_in,
+            commands::identify_track,
             commands::get_correction,
             commands::set_correction,
             commands::correction_curve,

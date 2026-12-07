@@ -193,6 +193,7 @@ export interface AppSettings {
   /** A folder for a weekly backup (null: off). */
   auto_backup_dir: string | null;
   discord: boolean;
+  acoustid_key: string;
 }
 
 export interface Profile {
@@ -584,6 +585,8 @@ export const api = {
   /** Yorify starts again in the other profile. */
   switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
   discordAvailable: () => invoke<boolean>("discord_available"),
+  acoustidBuiltIn: () => invoke<boolean>("acoustid_built_in"),
+  identifyTrack: (id: number) => invoke<TagChoice[]>("identify_track", { id }),
   rememberInterface: (state: Record<string, string>) => invoke<void>("remember_interface", { state }),
   backupFileName: () => invoke<string>("backup_file_name"),
   createBackup: (path: string, iface: Record<string, string>) => invoke<BackupSummary>("create_backup", { path, interface: iface }),

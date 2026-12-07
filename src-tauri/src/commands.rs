@@ -1018,6 +1018,23 @@ pub async fn release_cover(id: String) -> R<String> {
     Ok(path.to_string_lossy().to_string())
 }
 
+/// Whether this build has an AcoustID key of its own.
+#[tauri::command]
+pub fn acoustid_built_in() -> bool {
+    crate::acoustid::key("").is_some()
+}
+
+/// Identifies a song by its sound (AcoustID); the matches as tag choices.
+#[tauri::command]
+pub async fn identify_track(s: State<'_, AppState>, id: i64) -> R<Vec<crate::online::TagChoice>> {
+    let key = crate::acoustid::key(&app_settings(&s.db).acoustid_key)
+        .ok_or("Identifying songs by sound needs an AcoustID key. Add one in Settings.")?;
+    let src = s.db.track_source(id).map_err(e)?.ok_or("Song not found")?;
+    let (fp, secs) = tauri::async_runtime::spawn_blocking(move || crate::acoustid::fingerprint(&src)).await.map_err(e)??;
+    let found = crate::acoustid::lookup(&key, &fp, secs).await?;
+    Ok(found.into_iter().map(|(_, c)| c).collect())
+}
+
 #[tauri::command]
 pub async fn find_tags(title: String, artist: String, album: String) -> R<Vec<crate::online::TagChoice>> {
     crate::online::find_tags(&title, &artist, &album).await
@@ -1202,6 +1219,8 @@ pub struct AppSettings {
     pub auto_backup_dir: Option<String>,
     /// Show the song that is playing on your Discord profile.
     pub discord: bool,
+    /// The user's own AcoustID application key (for identifying songs by sound).
+    pub acoustid_key: String,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1218,6 +1237,7 @@ impl Default for AppSettings {
             mini_hides_main: true,
             auto_backup_dir: None,
             discord: false,
+            acoustid_key: String::new(),
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
