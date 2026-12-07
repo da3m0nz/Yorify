@@ -1147,6 +1147,8 @@ pub struct AppSettings {
     pub mini_hides_main: bool,
     /// A folder for a weekly backup of the library (None: off).
     pub auto_backup_dir: Option<String>,
+    /// Show the song that is playing on your Discord profile.
+    pub discord: bool,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1162,6 +1164,7 @@ impl Default for AppSettings {
             hdcd: true,
             mini_hides_main: true,
             auto_backup_dir: None,
+            discord: false,
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1204,6 +1207,7 @@ pub fn set_app_settings(s: State<AppState>, app: AppHandle, settings: AppSetting
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
     crate::ffmpeg::set_hdcd(settings.hdcd);
+    s.discord.set_enabled(settings.discord);
     let failed = crate::tray::register_shortcuts(&app, settings.global_shortcuts, &settings.global_keys);
     if !failed.is_empty() {
         return Err(format!("Another app already uses {}.", failed.join(", ")));
@@ -1394,4 +1398,10 @@ pub fn switch_profile(s: State<AppState>, app: AppHandle, id: String) -> R<()> {
     // Give the player a moment to write the queue.
     std::thread::sleep(std::time::Duration::from_millis(300));
     app.restart();
+}
+
+/// Whether this build can show songs on Discord (it needs an application id).
+#[tauri::command]
+pub fn discord_available() -> bool {
+    crate::discord::available()
 }

@@ -98,6 +98,8 @@
     }
     saveApp();
   }
+  let discordOk = $state(false);
+  api.discordAvailable().then((d) => (discordOk = d));
   let platform = $state("");
   let ffmpeg = $state(false);
   api.ffmpegFound().then((f) => (ffmpeg = f));
@@ -618,6 +620,17 @@
         </div>
       {/if}
       {#if lastfmError}<p class="hint error-text" role="alert">{lastfmError}</p>{/if}
+    </section>
+  {/if}
+
+  {#if app}
+    <section>
+      <h2>{t("discord.title")}</h2>
+      <label class="setting">
+        <span>{t("discord.show")}</span>
+        <input type="checkbox" class="toggle" disabled={!discordOk} bind:checked={app.discord} onchange={saveApp} />
+      </label>
+      <p class="hint">{discordOk ? t("discord.text") : t("discord.unavailable")}</p>
     </section>
   {/if}
 

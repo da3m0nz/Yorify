@@ -7,6 +7,7 @@ pub mod container;
 pub mod cue;
 pub mod db;
 pub mod decoder;
+pub mod discord;
 pub mod eq;
 pub mod ffmpeg;
 pub mod fx;
@@ -52,6 +53,7 @@ pub struct AppState {
     pub data_dir: PathBuf,
     /// The app's own folder: skins and the list of profiles.
     pub root_dir: PathBuf,
+    pub discord: Arc<discord::Presence>,
     pub scanning: Arc<AtomicBool>,
     pub scan_again: Arc<AtomicBool>,
     pub watcher: watcher::LibraryWatcher,
@@ -156,6 +158,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let session2 = session.clone();
             let scrobbler = lastfm.clone();
+            let presence = discord::Presence::start(db.clone(), commands::app_settings(&db).discord);
+            let presence2 = presence.clone();
             let player = Player::spawn(
                 db.clone(),
                 equalizer.clone(),
@@ -168,6 +172,7 @@ pub fn run() {
                         m.update(state);
                     }
                     scrobbler.on_state(state);
+                    presence2.on_state(state);
                 },
             );
             // Saved sound effects.
@@ -217,6 +222,7 @@ pub fn run() {
                 audio: parking_lot::Mutex::new(audio),
                 lastfm,
                 scheduler: schedule,
+                discord: presence,
             });
             watcher::rewatch(app.handle());
             taskbar::install(app.handle());
@@ -244,6 +250,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::remember_interface,
+            commands::discord_available,
             commands::get_profiles,
             commands::create_profile,
             commands::rename_profile,

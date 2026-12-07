@@ -192,6 +192,7 @@ export interface AppSettings {
   mini_hides_main: boolean;
   /** A folder for a weekly backup (null: off). */
   auto_backup_dir: string | null;
+  discord: boolean;
 }
 
 export interface Profile {
@@ -549,6 +550,7 @@ export const api = {
   deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
   /** Yorify starts again in the other profile. */
   switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
+  discordAvailable: () => invoke<boolean>("discord_available"),
   rememberInterface: (state: Record<string, string>) => invoke<void>("remember_interface", { state }),
   backupFileName: () => invoke<string>("backup_file_name"),
   createBackup: (path: string, iface: Record<string, string>) => invoke<BackupSummary>("create_backup", { path, interface: iface }),
