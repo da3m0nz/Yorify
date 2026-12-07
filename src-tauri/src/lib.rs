@@ -8,6 +8,7 @@ pub mod cue;
 pub mod db;
 pub mod decoder;
 pub mod discord;
+pub mod correction;
 pub mod eq;
 pub mod ffmpeg;
 pub mod fx;
@@ -175,6 +176,19 @@ pub fn run() {
                     presence2.on_state(state);
                 },
             );
+            // Headphone correction and convolution as last saved.
+            if let Some(c) = db
+                .get_setting("correction")
+                .and_then(|v| serde_json::from_str::<correction::CorrectionSettings>(&v).ok())
+            {
+                let corr = player.correction.clone();
+                std::thread::spawn(move || {
+                    if corr.set(c.clone()).is_err() {
+                        log::warn!("impulse response not found: {}", c.ir_path);
+                        let _ = corr.set(correction::CorrectionSettings { convolution_on: false, ..c });
+                    }
+                });
+            }
             // Saved sound effects.
             if let Some(fx) = db.get_setting("fx").and_then(|v| serde_json::from_str::<fx::FxSettings>(&v).ok()) {
                 player.fx.set(fx);
@@ -304,6 +318,12 @@ pub fn run() {
             commands::get_queue,
             commands::get_lyrics,
             commands::get_eq,
+            commands::get_correction,
+            commands::set_correction,
+            commands::correction_curve,
+            commands::import_parametric,
+            commands::autoeq_list,
+            commands::autoeq_profile,
             commands::set_eq,
             commands::eq_presets,
             commands::move_in_queue,

@@ -322,6 +322,31 @@ export interface EqSettings {
   gains: number[];
   preset: string;
 }
+export interface PeqFilter {
+  kind: string;
+  freq: number;
+  gain: number;
+  q: number;
+}
+export interface CorrectionSettings {
+  headphone_on: boolean;
+  headphone: string;
+  preamp: number;
+  filters: PeqFilter[];
+  convolution_on: boolean;
+  ir_path: string;
+  ir_mix: number;
+  ir_gain: number;
+}
+export interface Headphone {
+  name: string;
+  source: string;
+  path: string;
+}
+export interface Parametric {
+  preamp: number;
+  filters: PeqFilter[];
+}
 export interface EqPreset {
   id: string;
   gains: number[];
@@ -481,6 +506,13 @@ export const api = {
   lyrics: (id: number) => invoke<Lyrics | null>("get_lyrics", { id }),
   eq: () => invoke<EqSettings>("get_eq"),
   setEq: (settings: EqSettings) => invoke<void>("set_eq", { settings }),
+  correction: () => invoke<CorrectionSettings>("get_correction"),
+  setCorrection: (settings: CorrectionSettings) => invoke<void>("set_correction", { settings }),
+  correctionCurve: (preamp: number, filters: PeqFilter[], freqs: number[]) =>
+    invoke<number[]>("correction_curve", { preamp, filters, freqs }),
+  importParametric: (path: string) => invoke<Parametric>("import_parametric", { path }),
+  autoeqList: () => invoke<Headphone[]>("autoeq_list"),
+  autoeqProfile: (headphone: Headphone) => invoke<Parametric>("autoeq_profile", { headphone }),
   fx: () => invoke<FxSettings>("get_fx"),
   schedule: () => invoke<ScheduleTask[]>("get_schedule"),
   setSchedule: (tasks: ScheduleTask[]) => invoke<ScheduleTask[]>("set_schedule", { tasks }),

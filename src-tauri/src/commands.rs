@@ -579,6 +579,53 @@ pub fn set_fx(s: State<AppState>, settings: crate::fx::FxSettings) -> R<()> {
 // ---------------- equalizer ----------------
 
 #[tauri::command]
+pub fn get_correction(s: State<AppState>) -> crate::correction::CorrectionSettings {
+    s.player.correction.settings()
+}
+
+/// Applies and saves headphone correction and convolution (loads the IR file).
+#[tauri::command]
+pub async fn set_correction(s: State<'_, AppState>, settings: crate::correction::CorrectionSettings) -> R<()> {
+    let c = s.player.correction.clone();
+    tauri::async_runtime::spawn_blocking(move || c.set(settings)).await.map_err(e)??;
+    let json = serde_json::to_string(&s.player.correction.settings()).map_err(e)?;
+    s.db.set_setting("correction", &json).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct Parametric {
+    pub preamp: f32,
+    pub filters: Vec<crate::correction::Filter>,
+}
+
+/// The correction curve in dB, for drawing.
+#[tauri::command]
+pub fn correction_curve(preamp: f32, filters: Vec<crate::correction::Filter>, freqs: Vec<f32>) -> Vec<f32> {
+    crate::correction::curve(preamp, &filters, &freqs)
+}
+
+/// Reads a parametric EQ file (EqualizerAPO format, as AutoEQ makes them).
+#[tauri::command]
+pub fn import_parametric(path: String) -> R<Parametric> {
+    let text = std::fs::read_to_string(&path).map_err(e)?;
+    let (preamp, filters) = crate::correction::parse_parametric(&text)?;
+    Ok(Parametric { preamp, filters })
+}
+
+/// Every pair of headphones AutoEQ has a profile for.
+#[tauri::command]
+pub async fn autoeq_list(app: AppHandle) -> R<Vec<crate::correction::Headphone>> {
+    let cache = app.path().app_cache_dir().map_err(e)?;
+    crate::correction::index(&cache).await
+}
+
+#[tauri::command]
+pub async fn autoeq_profile(headphone: crate::correction::Headphone) -> R<Parametric> {
+    let (preamp, filters) = crate::correction::profile(&headphone).await?;
+    Ok(Parametric { preamp, filters })
+}
+
+#[tauri::command]
 pub fn get_eq(s: State<AppState>) -> crate::eq::EqSettings {
     s.eq.settings()
 }

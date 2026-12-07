@@ -268,7 +268,7 @@ mod tests {
         FftPlanner::<f32>::new()
             .plan_fft_forward(SIZE)
             .process(&mut buf);
-        let b = to_bands(&buf, rate);
+        let b = to_bands::<BANDS>(&buf, rate);
         let loudest = (0..BANDS).max_by(|&x, &y| b[x].total_cmp(&b[y])).unwrap();
         let f0 = 40f32 * (16_000f32 / 40.0).powf(loudest as f32 / BANDS as f32);
         let f1 = 40f32 * (16_000f32 / 40.0).powf((loudest + 1) as f32 / BANDS as f32);
