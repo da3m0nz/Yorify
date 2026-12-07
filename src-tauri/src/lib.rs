@@ -25,6 +25,7 @@ pub mod skins;
 pub mod spectrum;
 pub mod stereo;
 pub mod tags;
+mod taskbar;
 pub mod tempo;
 mod tray;
 mod watcher;
@@ -206,6 +207,7 @@ pub fn run() {
                 scheduler: schedule,
             });
             watcher::rewatch(app.handle());
+            taskbar::install(app.handle());
             if let Err(e) = tray::create(app.handle()) {
                 log::warn!("tray icon: {e}");
             }
@@ -314,6 +316,9 @@ pub fn run() {
             commands::cancel_check,
             commands::file_problems,
             commands::find_tags,
+            commands::find_releases,
+            commands::release_tracks,
+            commands::release_cover,
             commands::get_chapters,
             commands::set_chapters,
             commands::create_smart_playlist,

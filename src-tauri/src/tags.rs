@@ -31,6 +31,8 @@ pub struct TagEdit {
     pub bpm: Option<String>,
     pub key: Option<String>,
     pub lyrics: Option<String>,
+    /// Other fields by name ("MOOD", "LABEL"…); an empty value removes the field.
+    pub custom: Option<Vec<(String, String)>>,
 }
 
 /// What the tag editor shows for one song.
@@ -52,6 +54,8 @@ pub struct TagFields {
     pub bpm: Option<String>,
     pub key: Option<String>,
     pub lyrics: Option<String>,
+    /// Fields Yorify has no box for, by name.
+    pub custom: Vec<(String, String)>,
     /// DSD files can't be edited (their tags are read-only in Yorify).
     pub editable: bool,
 }
@@ -71,7 +75,7 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
                 .unwrap_or("")
                 .to_ascii_lowercase();
             let editable = !matches!(ext.as_str(), "dsf" | "dff") && !crate::cue::is_virtual(&path);
-            let extra = if editable { read_extra(Path::new(&path)) } else { Default::default() };
+            let (extra, custom) = if editable { read_extra(Path::new(&path)) } else { Default::default() };
             Ok(TagFields {
                 id: r.get(0)?,
                 editable,
@@ -80,6 +84,7 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
                 bpm: extra[2].clone(),
                 key: extra[3].clone(),
                 lyrics: extra[4].clone(),
+                custom,
                 path,
                 title: r.get(2)?,
                 artist: r.get(3)?,
@@ -105,22 +110,49 @@ const EXTRA: [ItemKey; 5] = [
     ItemKey::Lyrics,
 ];
 
-/// Composer, comment, BPM, key and lyrics, straight from the file.
-fn read_extra(path: &Path) -> [Option<String>; 5] {
+const MP4_FREEFORM: &str = "----:com.apple.iTunes:";
+
+/// Fields that are Yorify's own business or the encoder's, not shown as custom fields.
+fn technical(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    n.starts_with("R128") || n.starts_with("ITUN") || n.starts_with("REPLAYGAIN") || matches!(n.as_str(), "PLAY_COUNT" | "RATING" | "ENCODER" | "ENCODED BY" | "ENCODING" | "CUESHEET" | "WAVEFORMATEXTENSIBLE_CHANNEL_MASK")
+}
+
+/// The key a custom field has in a tag of this kind.
+fn custom_key(kind: lofty::tag::TagType, name: &str) -> ItemKey {
+    let name = name.trim().to_uppercase();
+    match kind {
+        lofty::tag::TagType::Mp4Ilst => ItemKey::Unknown(format!("{MP4_FREEFORM}{name}")),
+        _ => ItemKey::Unknown(name),
+    }
+}
+
+/// Composer, comment, BPM, key and lyrics, and the custom fields, straight from the file.
+fn read_extra(path: &Path) -> ([Option<String>; 5], Vec<(String, String)>) {
     let Ok(Ok(file)) = std::panic::catch_unwind(|| Probe::open(path).and_then(|p| p.read())) else {
         return Default::default();
     };
     let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
         return Default::default();
     };
-    EXTRA.map(|k| {
+    let mut custom = vec![];
+    for item in tag.items() {
+        if let (ItemKey::Unknown(k), lofty::tag::ItemValue::Text(v)) = (item.key(), item.value()) {
+            let name = k.strip_prefix(MP4_FREEFORM).unwrap_or(k).to_string();
+            if !technical(&name) && !v.trim().is_empty() && !custom.iter().any(|(n, _): &(String, String)| *n == name) {
+                custom.push((name, v.clone()));
+            }
+        }
+    }
+    let known = EXTRA.map(|k| {
         let v = tag.get_string(&k).or_else(|| {
             (k == ItemKey::Bpm)
                 .then(|| tag.get_string(&ItemKey::IntegerBpm))
                 .flatten()
         });
         v.map(str::to_string).filter(|v| !v.trim().is_empty())
-    })
+    });
+    (known, custom)
 }
 
 /// The last change, so it can be undone: each file's earlier values of the
@@ -162,6 +194,14 @@ fn snapshot(path: &Path, edit: &TagEdit, cover: bool) -> (TagEdit, Option<Option
         bpm: text(&edit.bpm, ItemKey::Bpm),
         key: text(&edit.key, ItemKey::InitialKey),
         lyrics: text(&edit.lyrics, ItemKey::Lyrics),
+        custom: edit.custom.as_ref().map(|c| {
+            c.iter()
+                .map(|(name, _)| {
+                    let k = custom_key(tag.map(|t| t.tag_type()).unwrap_or(file.primary_tag_type()), name);
+                    (name.clone(), tag.and_then(|t| t.get_string(&k)).unwrap_or("").to_string())
+                })
+                .collect()
+        }),
     };
     let old_cover = cover.then(|| {
         tag.and_then(|t| t.get_picture_type(PictureType::CoverFront))
@@ -231,6 +271,16 @@ fn write_file(path: &Path, edit: &TagEdit, cover: Option<&[u8]>) -> Result<(), S
             tag.remove_key(&ItemKey::IntegerBpm);
         }
         apply_text(tag, k, v);
+    }
+    for (name, value) in edit.custom.iter().flatten() {
+        if name.trim().is_empty() {
+            continue;
+        }
+        let k = custom_key(tag.tag_type(), name);
+        tag.remove_key(&k);
+        if !value.trim().is_empty() {
+            tag.insert_unchecked(lofty::tag::TagItem::new(k, lofty::tag::ItemValue::Text(value.trim().to_string())));
+        }
     }
     if cover == Some(&[]) {
         tag.remove_picture_type(PictureType::CoverFront);

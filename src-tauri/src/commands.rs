@@ -945,6 +945,26 @@ pub async fn undo_tags(s: State<'_, AppState>, app: AppHandle) -> R<crate::tags:
 }
 
 #[tauri::command]
+pub async fn find_releases(album: String, artist: String) -> R<Vec<crate::online::ReleaseChoice>> {
+    crate::online::find_releases(&album, &artist).await
+}
+
+#[tauri::command]
+pub async fn release_tracks(id: String) -> R<crate::online::ReleaseDetail> {
+    crate::online::release(&id).await
+}
+
+/// Saves a release's front cover to a temporary file, for the tag editor to write.
+#[tauri::command]
+pub async fn release_cover(id: String) -> R<String> {
+    let bytes = crate::online::release_cover(&id).await?;
+    let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
+    let path = std::env::temp_dir().join(format!("yorify-release-{}.{ext}", id.replace(|c: char| !c.is_ascii_alphanumeric(), "")));
+    std::fs::write(&path, bytes).map_err(e)?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 pub async fn find_tags(title: String, artist: String, album: String) -> R<Vec<crate::online::TagChoice>> {
     crate::online::find_tags(&title, &artist, &album).await
 }

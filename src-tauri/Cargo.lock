@@ -7031,6 +7031,7 @@ dependencies = [
  "vorbis_rs",
  "walkdir",
  "wasapi",
+ "windows 0.62.2",
 ]
 
 [[package]]

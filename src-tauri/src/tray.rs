@@ -230,6 +230,7 @@ fn truncate(s: &str, max: usize) -> String {
 /// Called by the interface when the song, play state or language changes.
 #[tauri::command]
 pub fn update_tray(app: AppHandle, text: String, playing: bool, labels: TrayLabels) {
+    crate::taskbar::set_playing(playing);
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let tip = if text.is_empty() {
             "Yorify".to_string()
