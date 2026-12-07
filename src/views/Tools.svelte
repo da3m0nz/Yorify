@@ -194,6 +194,7 @@
     display: flex;
     gap: 8px;
     flex-shrink: 0;
+    white-space: nowrap;
   }
   .ok {
     color: var(--text-2);

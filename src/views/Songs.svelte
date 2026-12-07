@@ -154,7 +154,7 @@
         {/if}
       {/each}
       <span></span>
-      <button class="end" class:on={sort === "duration"} onclick={() => (sort = "duration")}>{t("sort.duration")}</button>
+      <button class="end" class:on={sort === "duration"} onclick={() => (sort = "duration")}>{t("column.length")}</button>
     </div>
   </div>
   <div class="list" style="height:{total * ROW}px">
