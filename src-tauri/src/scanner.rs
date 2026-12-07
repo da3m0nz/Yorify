@@ -67,6 +67,8 @@ pub struct TrackMeta {
     pub rg: [Option<f64>; 4],
     /// For a CUE track: its range of the file in 1/75 s (end 0: to the end of the file).
     pub cue: Option<(i64, i64)>,
+    /// Rating (0 to 5 stars) and play count from the file's tags.
+    pub stats: (i64, i64),
 }
 
 /// Stable 64-bit FNV-1a hash (must not change between versions: it names cached covers).
@@ -189,7 +191,7 @@ fn dsd_tagged(path: &Path) -> Option<(u32, u16, u64, Option<TaggedFile>)> {
     Some((rate, channels, samples, tags))
 }
 
-fn is_dsd(path: &Path) -> bool {
+pub fn is_dsd(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("dsf") || e.eq_ignore_ascii_case("dff"))
@@ -243,6 +245,7 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
         codec: None,
         album_id: 0,
         rg: [None; 4],
+        stats: (0, 0),
         cue: None,
     };
 
@@ -291,6 +294,12 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
             m.track_no = tag.track().map(|v| v as i64);
             m.disc_no = tag.disk().map(|v| v as i64);
             m.rg = replaygain_tags(tag);
+            m.stats = crate::tags::read_stats(tag);
+            if tag.tag_type() == lofty::tag::TagType::Id3v2 {
+                if let Some(s) = crate::tags::read_popm(path) {
+                    m.stats = s;
+                }
+            }
         }
     }
     if m.album.is_empty() {
@@ -355,6 +364,7 @@ pub fn read_cue_metas(
                     sheet.album_peak.or(base.rg[3]).or(base.rg[1]),
                 ],
                 cue: Some((t.start as i64, end.map(|e| e as i64).unwrap_or(0))),
+                stats: (0, 0),
                 ..base.clone()
             }
         })
@@ -471,8 +481,8 @@ pub fn upsert_tracks(
             "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, genre, year,
                 track_no, disc_no, duration_ms, sample_rate, bit_depth, bitrate, channels, codec,
                 album_id, added_at, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, external,
-                cue_start, cue_end)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
+                cue_start, cue_end, rating, play_count)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)
              ON CONFLICT(path) DO UPDATE SET
                 mtime=excluded.mtime, size=excluded.size, title=excluded.title,
                 artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist,
@@ -482,6 +492,8 @@ pub fn upsert_tracks(
                 bitrate=excluded.bitrate, channels=excluded.channels, codec=excluded.codec,
                 album_id=excluded.album_id,
                 cue_start=excluded.cue_start, cue_end=excluded.cue_end,
+                rating=CASE WHEN rating = 0 THEN excluded.rating ELSE rating END,
+                play_count=MAX(play_count, excluded.play_count),
                 rg_track_gain=COALESCE(excluded.rg_track_gain, rg_track_gain),
                 rg_track_peak=COALESCE(excluded.rg_track_peak, rg_track_peak),
                 rg_album_gain=COALESCE(excluded.rg_album_gain, rg_album_gain),
@@ -514,7 +526,9 @@ pub fn upsert_tracks(
                 m.rg[3],
                 external as i64,
                 m.cue.map(|c| c.0),
-                m.cue.map(|c| c.1)
+                m.cue.map(|c| c.1),
+                m.stats.0,
+                m.stats.1
             ])?;
         }
     }

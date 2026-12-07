@@ -342,7 +342,18 @@ pub fn refresh(
     db: &Db,
     covers_dir: &Path,
     paths: &[String],
+    albums: HashSet<i64>,
+) -> rusqlite::Result<()> {
+    refresh_with(db, covers_dir, paths, albums, true)
+}
+
+/// `rebuild: false` only stores what the files hold now (new dates, same albums and artwork).
+fn refresh_with(
+    db: &Db,
+    covers_dir: &Path,
+    paths: &[String],
     mut albums: HashSet<i64>,
+    rebuild: bool,
 ) -> rusqlite::Result<()> {
     let metas: Vec<_> = paths
         .iter()
@@ -367,6 +378,9 @@ pub fn refresh(
     let (ext, lib): (Vec<_>, Vec<_>) = metas.into_iter().partition(|m| external.contains(&m.path));
     scanner::upsert_tracks(db, &lib, crate::db::now_secs(), false)?;
     scanner::upsert_tracks(db, &ext, crate::db::now_secs(), true)?;
+    if !rebuild {
+        return Ok(());
+    }
     scanner::rebuild_albums(db)?;
     {
         let c = db.conn.lock();
@@ -379,4 +393,243 @@ pub fn refresh(
         }
     }
     scanner::extract_covers(db, covers_dir, &|_| {})
+}
+
+// Ratings, play counts and ReplayGain in the files themselves.
+//
+// ID3v2 (MP3, AIFF, WAV) keeps both in a POPM frame (rating 1–255, the
+// Windows Media Player mapping that most players read). Vorbis comments
+// (FLAC, Ogg, Opus) and APE tags use RATING (1–5 stars, as foobar2000 does)
+// and PLAY_COUNT. MP4 has no common place for them, so only ReplayGain is
+// written there.
+
+const POPM_EMAIL: &str = "Windows Media Player 9 Series";
+const POPM_STARS: [u8; 6] = [0, 1, 64, 128, 196, 255];
+
+fn stars_from_popm(v: u8) -> i64 {
+    match v {
+        0 => 0,
+        1..=31 => 1,
+        32..=95 => 2,
+        96..=159 => 3,
+        160..=223 => 4,
+        _ => 5,
+    }
+}
+
+/// Reads the rating (0–5 stars) and play count a file's tag holds.
+pub fn read_stats(tag: &Tag) -> (i64, i64) {
+    use lofty::tag::ItemValue;
+    let mut rating = 0;
+    let mut plays = 0;
+    let rating_key = ItemKey::Unknown("RATING".into());
+    for item in tag.get_items(&ItemKey::Popularimeter).chain(tag.get_items(&rating_key)) {
+        match item.value() {
+            ItemValue::Binary(b) => {
+                // Email, a zero byte, the rating, then a big-endian play counter.
+                if let Some(nul) = b.iter().position(|&c| c == 0) {
+                    if let Some(&r) = b.get(nul + 1) {
+                        if rating == 0 {
+                            rating = stars_from_popm(r);
+                        }
+                        let counter = b[nul + 2..].iter().take(8).fold(0i64, |n, &c| (n << 8) | c as i64);
+                        plays = plays.max(counter);
+                    }
+                }
+            }
+            ItemValue::Text(t) => {
+                if let Ok(v) = t.trim().parse::<f64>() {
+                    rating = if v <= 5.0 { v.round() as i64 } else { (v / 20.0).round() as i64 }.clamp(0, 5);
+                }
+            }
+            _ => {}
+        }
+    }
+    for k in ["PLAY_COUNT", "PLAYCOUNT", "PLAY_COUNTER"] {
+        if let Some(v) = tag.get_string(&ItemKey::Unknown(k.into())).and_then(|v| v.trim().parse::<i64>().ok()) {
+            plays = plays.max(v);
+        }
+    }
+    (rating, plays)
+}
+
+/// Runs `f` on the ID3v2 tag of an MP3, AIFF or WAV file (other files: None).
+fn with_id3<T>(
+    path: &Path,
+    save: bool,
+    f: impl FnOnce(&mut lofty::id3::v2::Id3v2Tag) -> T,
+) -> Result<Option<T>, String> {
+    use lofty::config::ParseOptions;
+    use lofty::file::FileType;
+    use lofty::id3::v2::Id3v2Tag;
+    use lofty::iff::{aiff::AiffFile, wav::WavFile};
+    use lofty::mpeg::MpegFile;
+    let opts = ParseOptions::new().read_properties(false);
+    let kind = Probe::open(path).map_err(|e| e.to_string())?.guess_file_type().map_err(|e| e.to_string())?.file_type();
+    let mut fh = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    macro_rules! run {
+        ($t:ty) => {{
+            let mut file = <$t>::read_from(&mut fh, opts).map_err(|e| e.to_string())?;
+            drop(fh);
+            if file.id3v2().is_none() {
+                if !save {
+                    return Ok(None);
+                }
+                file.set_id3v2(Id3v2Tag::new());
+            }
+            let out = f(file.id3v2_mut().unwrap());
+            if save {
+                file.save_to_path(path, WriteOptions::default()).map_err(|e| e.to_string())?;
+            }
+            Ok(Some(out))
+        }};
+    }
+    match kind {
+        Some(FileType::Mpeg) => run!(MpegFile),
+        Some(FileType::Aiff) => run!(AiffFile),
+        Some(FileType::Wav) => run!(WavFile),
+        _ => Ok(None),
+    }
+}
+
+/// Rating and play count from an ID3v2 file's POPM frames.
+pub fn read_popm(path: &Path) -> Option<(i64, i64)> {
+    use lofty::id3::v2::Frame;
+    with_id3(path, false, |tag| {
+        let mut rating = 0;
+        let mut plays = 0;
+        for frame in &*tag {
+            if let Frame::Popularimeter(p) = frame {
+                if rating == 0 || p.email == POPM_EMAIL {
+                    rating = stars_from_popm(p.rating);
+                }
+                plays = plays.max(p.counter.min(i64::MAX as u64) as i64);
+            }
+        }
+        (rating, plays)
+    })
+    .ok()
+    .flatten()
+}
+
+fn write_popm(path: &Path, rating: i64, plays: i64) -> Result<(), String> {
+    use lofty::id3::v2::{Frame, PopularimeterFrame};
+    with_id3(path, true, |tag| {
+        tag.retain(|f| !matches!(f, Frame::Popularimeter(p) if p.email == POPM_EMAIL));
+        tag.insert(Frame::Popularimeter(PopularimeterFrame::new(
+            POPM_EMAIL.into(),
+            POPM_STARS[rating.clamp(0, 5) as usize],
+            plays.max(0) as u64,
+        )));
+    })
+    .map(|_| ())
+}
+
+#[derive(Deserialize, Debug, Clone, Copy)]
+pub struct StatsWrite {
+    pub replaygain: bool,
+    pub rating: bool,
+}
+
+/// Writes what the library knows (ReplayGain, rating and play count) into the files.
+pub fn write_stats(
+    db: &Db,
+    covers_dir: &Path,
+    ids: &[i64],
+    what: StatsWrite,
+) -> rusqlite::Result<EditResult> {
+    use lofty::tag::{ItemValue, TagItem, TagType};
+    type Row = (String, i64, i64, Option<f64>, Option<f64>, Option<f64>, Option<f64>, bool);
+    let rows: Vec<(i64, Row)> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare(
+            "SELECT path, rating, play_count, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak,
+                    cue_start IS NOT NULL FROM tracks WHERE id = ?",
+        )?;
+        ids.iter()
+            .filter_map(|id| {
+                st.query_row([id], |r| {
+                    Ok((*id, (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+                })
+                .ok()
+            })
+            .collect()
+    };
+    let mut result = EditResult::default();
+    let mut paths = vec![];
+    for (_, (path, rating, plays, tg, tp, ag, ap, cue)) in rows {
+        let p = Path::new(&path);
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if cue {
+            result.failed.push((name, "songs from a CUE sheet share one file".into()));
+            continue;
+        }
+        if scanner::is_dsd(p) {
+            result.failed.push((name, "DSD files can't be edited".into()));
+            continue;
+        }
+        let write = || -> Result<(), String> {
+            let mut file = Probe::open(p).and_then(|f| f.read()).map_err(|e| e.to_string())?;
+            if file.primary_tag().is_none() {
+                let kind = file.primary_tag_type();
+                file.insert_tag(Tag::new(kind));
+            }
+            let tag = file.primary_tag_mut().ok_or("this file can't hold tags")?;
+            if what.replaygain {
+                let db = |v: Option<f64>| v.map(|g| format!("{g:+.2} dB"));
+                let peak = |v: Option<f64>| v.map(|g| format!("{g:.6}"));
+                for (k, v) in [
+                    (ItemKey::ReplayGainTrackGain, db(tg)),
+                    (ItemKey::ReplayGainTrackPeak, peak(tp)),
+                    (ItemKey::ReplayGainAlbumGain, db(ag)),
+                    (ItemKey::ReplayGainAlbumPeak, peak(ap)),
+                ] {
+                    if let Some(v) = v {
+                        tag.insert_text(k, v);
+                    }
+                }
+            }
+            if what.rating {
+                match tag.tag_type() {
+                    // POPM frames don't pass through lofty's generic tag; see write_popm.
+                    TagType::Id3v2 => {}
+                    TagType::VorbisComments | TagType::Ape => {
+                        // Vorbis comments know RATING; APE tags only take it as a plain key.
+                        let r = if tag.tag_type() == TagType::Ape {
+                            ItemKey::Unknown("RATING".into())
+                        } else {
+                            ItemKey::Popularimeter
+                        };
+                        tag.remove_key(&r);
+                        if rating > 0 {
+                            tag.insert_unchecked(TagItem::new(r, ItemValue::Text(rating.to_string())));
+                        }
+                        let k = ItemKey::Unknown("PLAY_COUNT".into());
+                        tag.remove_key(&k);
+                        if plays > 0 {
+                            // Not a standard key, so lofty only takes it unchecked.
+                            tag.insert_unchecked(TagItem::new(k, ItemValue::Text(plays.to_string())));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let id3 = tag.tag_type() == TagType::Id3v2;
+            file.save_to_path(p, WriteOptions::default()).map_err(|e| e.to_string())?;
+            if what.rating && id3 {
+                write_popm(p, rating, plays)?;
+            }
+            Ok(())
+        };
+        match std::panic::catch_unwind(write) {
+            Ok(Ok(())) => {
+                result.saved += 1;
+                paths.push(path);
+            }
+            Ok(Err(e)) => result.failed.push((name, e)),
+            Err(_) => result.failed.push((name, "the file couldn't be read".into())),
+        }
+    }
+    refresh_with(db, covers_dir, &paths, HashSet::new(), false)?;
+    Ok(result)
 }

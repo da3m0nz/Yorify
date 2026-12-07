@@ -257,6 +257,14 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   };
   const rename: MenuItem = { label: t("action.renameFiles"), action: () => openOrganize(ids) };
   const convert: MenuItem = { label: t("action.convert"), action: () => (modal.convert = ids) };
+  const save: MenuItem = {
+    label: t("stats.write"),
+    submenu: [
+      { label: t("stats.writeAll"), action: () => writeStats(ids, { replaygain: true, rating: true }) },
+      { label: t("stats.writeRating"), action: () => writeStats(ids, { replaygain: false, rating: true }) },
+      { label: t("stats.writeGain"), action: () => writeStats(ids, { replaygain: true, rating: false }) },
+    ],
+  };
   const one = tracks.length === 1 ? tracks[0] : null;
   const items: MenuItem[] = [
     { label: t("action.playNext"), action: () => api.enqueue(ids, true).then(() => toast(t("toast.playingNext"))) },
@@ -299,6 +307,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       },
       rating,
       editInfo,
+      save,
       rename,
       convert,
       { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
@@ -306,9 +315,17 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, rename, convert);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, rename, convert);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
+}
+
+/** Writes ReplayGain, ratings and play counts from the library into the files. */
+export async function writeStats(ids: number[], what: { replaygain: boolean; rating: boolean }) {
+  toast(t("stats.writing", { n: ids.length }));
+  const r = await api.writeStats(ids, what);
+  toast(r.failed.length ? t("stats.writtenSome", { n: r.saved, f: r.failed.length }) : t("stats.written", { n: r.saved }));
+  if (r.failed.length) console.warn("couldn't write", r.failed);
 }
 
 /** Changes one audio setting (speed, balance…) and keeps the rest. */

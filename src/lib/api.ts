@@ -436,6 +436,8 @@ export const api = {
   tagFields: (ids: number[]) => invoke<TagFields[]>("get_tag_fields", { ids }),
   editTagsEach: (edits: [number, TagEdit][]) => invoke<{ saved: number; failed: [string, string][] }>("edit_tags_each", { edits }),
   canUndoTags: () => invoke<boolean>("can_undo_tags"),
+  writeStats: (ids: number[], what: { replaygain: boolean; rating: boolean }) =>
+    invoke<{ saved: number; failed: [string, string][] }>("write_stats", { ids, what }),
   undoTags: () => invoke<{ saved: number; failed: [string, string][] }>("undo_tags"),
   findTags: (title: string, artist: string, album: string) => invoke<TagChoice[]>("find_tags", { title, artist, album }),
   chapters: (id: number) => invoke<Chapter[]>("get_chapters", { id }),

@@ -301,6 +301,7 @@ pub fn run() {
             commands::edit_tags_each,
             commands::can_undo_tags,
             commands::undo_tags,
+            commands::write_stats,
             commands::find_tags,
             commands::get_chapters,
             commands::set_chapters,

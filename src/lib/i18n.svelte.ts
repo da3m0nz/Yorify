@@ -70,6 +70,13 @@ const en = {
   // sorting
   "sort.label": "Sort by",
   "column.button": "Columns",
+  "stats.write": "Save to files",
+  "stats.writeAll": "Rating, play count and ReplayGain",
+  "stats.writeRating": "Rating and play count",
+  "stats.writeGain": "ReplayGain",
+  "stats.writing": "Saving to {n} files…",
+  "stats.written": "Saved to {n} files.",
+  "stats.writtenSome": "Saved to {n} files. {f} couldn't be changed.",
   "column.track": "Track",
   "column.year": "Year",
   "column.format": "Format",

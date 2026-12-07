@@ -1155,3 +1155,20 @@ pub fn platform() -> &'static str {
 pub fn move_in_playlist(s: State<AppState>, id: i64, from: usize, to: usize) -> R<()> {
     s.db.move_in_playlist(id, from, to).map_err(e)
 }
+
+/// Writes ReplayGain, ratings and play counts from the library into the files.
+#[tauri::command]
+pub async fn write_stats(
+    s: State<'_, AppState>,
+    app: AppHandle,
+    ids: Vec<i64>,
+    what: crate::tags::StatsWrite,
+) -> R<crate::tags::EditResult> {
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || crate::tags::write_stats(&db, &covers, &ids, what).map_err(e))
+        .await
+        .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}

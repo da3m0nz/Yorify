@@ -261,3 +261,71 @@ fn scan_recovers_after_a_crash() {
     assert_eq!(std::fs::read_to_string(tmp.join("scan-read-skip.txt")).unwrap(), *bad);
     std::fs::remove_dir_all(&tmp).ok();
 }
+
+#[test]
+fn ratings_and_replaygain_go_into_the_files() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-stats-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    for f in ["Shajarian/Bidad/01.mp3", "Pink Floyd/The Wall/CD1/01.flac", "Comp/B/2.ogg", "Format Test/Formats/01.wv"] {
+        let name = f.replace('/', "_");
+        std::fs::copy(lib.join(f), music.join(name)).unwrap();
+    }
+    let root = music.to_string_lossy().to_string();
+    let scan = |name: &str| {
+        let db = Db::open(&tmp.join(name)).unwrap();
+        db.add_folder(&root).unwrap();
+        scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+        db
+    };
+    let db = scan("a.db");
+    let ids: Vec<i64> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT id FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(ids.len(), 4);
+    db.conn
+        .lock()
+        .execute(
+            "UPDATE tracks SET rating = 4, play_count = 7, rg_track_gain = -3.21, rg_track_peak = 0.5,
+             rg_album_gain = -4.5, rg_album_peak = 0.75",
+            [],
+        )
+        .unwrap();
+    let what = yorify_lib::tags::StatsWrite { replaygain: true, rating: true };
+    let r = yorify_lib::tags::write_stats(&db, &tmp.join("covers"), &ids, what).unwrap();
+    assert_eq!(r.saved, 4, "{:?}", r.failed);
+
+    // A new library reads them back from the files.
+    let db2 = scan("b.db");
+    let c = db2.conn.lock();
+    let mut st = c
+        .prepare("SELECT path, rating, play_count, rg_track_gain, rg_album_peak FROM tracks ORDER BY path")
+        .unwrap();
+    let rows: Vec<(String, i64, i64, Option<f64>, Option<f64>)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for (path, rating, plays, gain, peak) in rows {
+        assert_eq!(rating, 4, "{path}");
+        assert_eq!(plays, 7, "{path}");
+        assert!((gain.unwrap() + 3.21).abs() < 0.01, "{path}");
+        assert!((peak.unwrap() - 0.75).abs() < 0.001, "{path}");
+    }
+    drop(st);
+    drop(c);
+
+    // Editing other tags keeps the rating.
+    let mp3 = music.join("Shajarian_Bidad_01.mp3");
+    let id: i64 = db2.conn.lock().query_row("SELECT id FROM tracks WHERE path = ?", [mp3.to_string_lossy()], |r| r.get(0)).unwrap();
+    let edit = yorify_lib::tags::TagEdit { title: Some("Renamed".into()), ..Default::default() };
+    yorify_lib::tags::edit(&db2, &tmp.join("covers"), &[id], &edit, None).unwrap();
+    assert_eq!(yorify_lib::tags::read_popm(&mp3), Some((4, 7)));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
