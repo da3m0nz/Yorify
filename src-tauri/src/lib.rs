@@ -1,6 +1,7 @@
 mod commands;
 pub mod convert;
 pub mod chapters;
+pub mod check;
 pub mod cue;
 pub mod db;
 pub mod decoder;
@@ -46,6 +47,8 @@ pub struct AppState {
     pub watcher: watcher::LibraryWatcher,
     pub loudness_running: Arc<AtomicBool>,
     pub loudness_cancel: Arc<AtomicBool>,
+    pub checking: Arc<AtomicBool>,
+    pub check_cancel: Arc<AtomicBool>,
     pub converting: Arc<AtomicBool>,
     pub convert_cancel: Arc<AtomicBool>,
     pub eq: Arc<eq::Equalizer>,
@@ -192,6 +195,8 @@ pub fn run() {
                 watcher: watcher::LibraryWatcher::default(),
                 loudness_running: Arc::new(AtomicBool::new(false)),
                 loudness_cancel: Arc::new(AtomicBool::new(false)),
+                checking: Arc::new(AtomicBool::new(false)),
+                check_cancel: Arc::new(AtomicBool::new(false)),
                 converting,
                 convert_cancel: Arc::new(AtomicBool::new(false)),
                 eq: equalizer,
@@ -302,6 +307,9 @@ pub fn run() {
             commands::can_undo_tags,
             commands::undo_tags,
             commands::write_stats,
+            commands::check_files,
+            commands::cancel_check,
+            commands::file_problems,
             commands::find_tags,
             commands::get_chapters,
             commands::set_chapters,

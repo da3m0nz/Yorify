@@ -126,6 +126,8 @@ pub struct Track {
     /// 0 (not rated) to 5 stars.
     pub rating: i64,
     pub bitrate: Option<i64>,
+    /// Dynamic range (DR meter), once the song has been checked.
+    pub dr: Option<f64>,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -233,7 +235,7 @@ impl TrackSource {
 pub const TRACK_COLS: &str =
     "t.id, t.path, t.title, t.artist, t.album, t.album_id, t.year, t.track_no, \
      t.disc_no, t.duration_ms, t.sample_rate, t.bit_depth, t.codec, t.play_count, t.favorite, \
-     COALESCE(a.has_cover, 0), t.rating, t.bitrate";
+     COALESCE(a.has_cover, 0), t.rating, t.bitrate, t.dr";
 
 /// The value a song has at one level of the browser tree, as text.
 fn browse_expr(level: &str) -> Option<&'static str> {
@@ -283,6 +285,7 @@ pub fn row_to_track(r: &rusqlite::Row) -> rusqlite::Result<Track> {
         has_cover: r.get::<_, i64>(15)? != 0,
         rating: r.get(16)?,
         bitrate: r.get(17)?,
+        dr: r.get(18)?,
     })
 }
 
@@ -351,6 +354,9 @@ const MIGRATIONS: &[&str] = &[
          title    TEXT NOT NULL
      );
      CREATE INDEX IF NOT EXISTS idx_chapters_track ON chapters(track_id, start_ms);",
+    // 5: what checking a file found: its dynamic range, and a problem if it has one.
+    "ALTER TABLE tracks ADD COLUMN dr REAL;
+     ALTER TABLE tracks ADD COLUMN problem TEXT;",
 ];
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {

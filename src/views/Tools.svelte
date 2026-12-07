@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, type Track } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import { confirmAction, library, openOrganize, toast } from "../lib/state.svelte";
+  import { checkFiles, confirmAction, fileCheck, library, openOrganize, toast, writeStats } from "../lib/state.svelte";
+  import type { FileProblem } from "../lib/api";
   import TrackList from "../components/TrackList.svelte";
 
   let dups = $state<Track[][] | null>(null);
@@ -38,6 +39,17 @@
 
   async function renameAll() {
     openOrganize(await api.trackIds("title"));
+  }
+
+  let problems = $state<FileProblem[]>([]);
+  $effect(() => {
+    library.version;
+    fileCheck.last;
+    api.fileProblems().then((p) => (problems = p));
+  });
+
+  async function saveAll() {
+    writeStats(await api.trackIds("title"), { replaygain: true, rating: true });
   }
 
   const extra = (tr: Track) => [{ label: t("tools.remove"), danger: true, action: () => remove([tr]) }];
@@ -90,6 +102,49 @@
         {/each}
       </ul>
     {/if}
+  </section>
+
+  <section>
+    <div class="head">
+      <div>
+        <h2>{t("check.title")}</h2>
+        <p class="hint">{t("check.text")}</p>
+      </div>
+      {#if fileCheck.progress}
+        <div class="actions">
+          <span class="hint" role="status">{t("check.progress", { done: fileCheck.progress.done, total: fileCheck.progress.total })}</span>
+          <button class="btn" onclick={() => api.cancelCheck()}>{t("check.cancel")}</button>
+        </div>
+      {:else}
+        <button class="btn" onclick={() => checkFiles(null)}>{t("check.run")}</button>
+      {/if}
+    </div>
+    {#if fileCheck.progress && fileCheck.progress.total}
+      <progress max={fileCheck.progress.total} value={fileCheck.progress.done}></progress>
+    {/if}
+    {#if problems.length}
+      <ul class="paths problems" dir="ltr">
+        {#each problems.slice(0, 500) as p (p.id)}
+          <li title={p.path}>
+            <span class="kind {p.kind}">{t(`check.kind.${p.kind}`)}</span>
+            <bdi class="ellipsis">{p.path}</bdi>
+            <span class="detail">{p.detail}</span>
+          </li>
+        {/each}
+      </ul>
+    {:else if fileCheck.last}
+      <p class="ok" role="status">{t("check.none")}</p>
+    {/if}
+  </section>
+
+  <section>
+    <div class="head">
+      <div>
+        <h2>{t("tools.save")}</h2>
+        <p class="hint">{t("tools.saveText")}</p>
+      </div>
+      <button class="btn" onclick={saveAll}>{t("tools.saveRun")}</button>
+    </div>
   </section>
 
   <section>
@@ -161,5 +216,29 @@
   }
   .paths li {
     padding: 3px 0;
+  }
+  .problems li {
+    display: grid;
+    grid-template-columns: 88px minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: baseline;
+  }
+  .kind {
+    font-weight: 600;
+    color: var(--text);
+  }
+  .kind.damaged,
+  .kind.unreadable {
+    color: var(--danger);
+  }
+  .detail {
+    color: var(--text-3);
+    white-space: nowrap;
+  }
+  progress {
+    width: 100%;
+    height: 4px;
+    margin-bottom: 12px;
+    accent-color: var(--accent);
   }
 </style>

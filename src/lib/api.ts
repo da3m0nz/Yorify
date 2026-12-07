@@ -20,6 +20,20 @@ export interface Track {
   /** 0 (not rated) to 5 stars. */
   rating: number;
   bitrate: number | null;
+  /** Dynamic range, once the song has been checked. */
+  dr: number | null;
+}
+
+export interface FileProblem {
+  id: number;
+  path: string;
+  kind: "unreadable" | "damaged" | "short";
+  detail: string;
+}
+export interface CheckSummary {
+  checked: number;
+  problems: FileProblem[];
+  cancelled: boolean;
 }
 
 export interface Album {
@@ -438,6 +452,9 @@ export const api = {
   canUndoTags: () => invoke<boolean>("can_undo_tags"),
   writeStats: (ids: number[], what: { replaygain: boolean; rating: boolean }) =>
     invoke<{ saved: number; failed: [string, string][] }>("write_stats", { ids, what }),
+  checkFiles: (ids: number[] | null) => invoke<void>("check_files", { ids }),
+  cancelCheck: () => invoke<void>("cancel_check"),
+  fileProblems: () => invoke<FileProblem[]>("file_problems"),
   undoTags: () => invoke<{ saved: number; failed: [string, string][] }>("undo_tags"),
   findTags: (title: string, artist: string, album: string) => invoke<TagChoice[]>("find_tags", { title, artist, album }),
   chapters: (id: number) => invoke<Chapter[]>("get_chapters", { id }),

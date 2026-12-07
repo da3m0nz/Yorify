@@ -3,7 +3,7 @@ import { quality } from "./format";
 import { t, type Key } from "./i18n.svelte";
 
 /** Extra columns the Songs list can show, after title and album. */
-export type Column = "track" | "year" | "format" | "quality" | "bitrate" | "plays" | "rating" | "path";
+export type Column = "track" | "year" | "format" | "quality" | "bitrate" | "dr" | "plays" | "rating" | "path";
 
 export const COLUMNS: { id: Column; width: string; sort?: TrackSort; end?: boolean }[] = [
   { id: "track", width: "48px", end: true },
@@ -11,6 +11,7 @@ export const COLUMNS: { id: Column; width: string; sort?: TrackSort; end?: boole
   { id: "format", width: "64px", sort: "format" },
   { id: "quality", width: "112px", sort: "quality" },
   { id: "bitrate", width: "80px", sort: "bitrate", end: true },
+  { id: "dr", width: "48px", end: true },
   { id: "plays", width: "56px", sort: "plays", end: true },
   { id: "rating", width: "72px", sort: "rating" },
   { id: "path", width: "minmax(0, 1fr)" },
@@ -51,6 +52,8 @@ export function cell(c: Column, tr: Track): string {
       return quality(tr);
     case "bitrate":
       return tr.bitrate ? `${tr.bitrate} kbps` : "";
+    case "dr":
+      return tr.dr != null ? `DR${Math.round(tr.dr)}` : "";
     case "plays":
       return tr.play_count ? String(tr.play_count) : "";
     case "rating":

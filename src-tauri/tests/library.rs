@@ -329,3 +329,43 @@ fn ratings_and_replaygain_go_into_the_files() {
     assert_eq!(yorify_lib::tags::read_popm(&mp3), Some((4, 7)));
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn checking_finds_a_cut_file_and_measures_range() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-check-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let good = music.join("good.flac");
+    std::fs::copy(lib.join("Pink Floyd/The Wall/CD1/01.flac"), &good).unwrap();
+    // The same file cut in half, as an interrupted copy leaves it.
+    let bytes = std::fs::read(&good).unwrap();
+    std::fs::write(music.join("cut.flac"), &bytes[..bytes.len() / 2]).unwrap();
+    std::fs::write(music.join("noise.mp3"), vec![0x55u8; 4096]).unwrap();
+
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let s = yorify_lib::check::check(&db, None, &cancel, &|_| {}).unwrap();
+    println!("{s:?}");
+    let kinds: Vec<(String, String)> = s
+        .problems
+        .iter()
+        .map(|p| (std::path::Path::new(&p.path).file_name().unwrap().to_string_lossy().to_string(), p.kind.clone()))
+        .collect();
+    assert!(kinds.iter().any(|(n, k)| n == "cut.flac" && k == "short"), "{kinds:?}");
+    assert!(!kinds.iter().any(|(n, _)| n == "good.flac"), "{kinds:?}");
+    let dr: Option<f64> = db
+        .conn
+        .lock()
+        .query_row("SELECT dr FROM tracks WHERE path = ?", [good.to_string_lossy()], |r| r.get(0))
+        .unwrap();
+    assert!(dr.is_some());
+    assert_eq!(yorify_lib::check::problems(&db).unwrap(), s.problems);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { api, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
+import { api, type CheckSummary, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
 import { time } from "./format";
 
@@ -257,6 +257,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   };
   const rename: MenuItem = { label: t("action.renameFiles"), action: () => openOrganize(ids) };
   const convert: MenuItem = { label: t("action.convert"), action: () => (modal.convert = ids) };
+  const check: MenuItem = { label: t("check.menu"), action: () => checkFiles(ids) };
   const save: MenuItem = {
     label: t("stats.write"),
     submenu: [
@@ -308,6 +309,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       rating,
       editInfo,
       save,
+      check,
       rename,
       convert,
       { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
@@ -315,9 +317,32 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, rename, convert);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, check, rename, convert);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
+}
+
+/** Checking files for damage and measuring dynamic range (runs in the background). */
+export const fileCheck = $state<{ progress: { done: number; total: number } | null; last: CheckSummary | null }>({
+  progress: null,
+  last: null,
+});
+listen<{ done: number; total: number }>("check-progress", (e) => (fileCheck.progress = e.payload));
+listen<CheckSummary>("check-done", (e) => {
+  fileCheck.progress = null;
+  fileCheck.last = e.payload;
+  const n = e.payload.problems.length;
+  toast(n ? t("check.doneProblems", { n: e.payload.checked, p: n }) : t("check.done", { n: e.payload.checked }));
+});
+
+export async function checkFiles(ids: number[] | null) {
+  try {
+    fileCheck.progress = { done: 0, total: ids?.length ?? 0 };
+    await api.checkFiles(ids);
+  } catch (e) {
+    fileCheck.progress = null;
+    toast(String(e));
+  }
 }
 
 /** Writes ReplayGain, ratings and play counts from the library into the files. */

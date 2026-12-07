@@ -1172,3 +1172,39 @@ pub async fn write_stats(
     let _ = app.emit("library-changed", ());
     Ok(r)
 }
+
+// ---------------- checking files ----------------
+
+/// Decodes songs in the background to find damaged ones and measure dynamic range.
+/// Reports with "check-progress" and "check-done" (a Summary).
+#[tauri::command]
+pub fn check_files(s: State<AppState>, app: AppHandle, ids: Option<Vec<i64>>) -> R<()> {
+    if s.checking.swap(true, Ordering::SeqCst) {
+        return Err("A check is already running.".into());
+    }
+    s.check_cancel.store(false, Ordering::SeqCst);
+    let db = s.db.clone();
+    let running = s.checking.clone();
+    let cancel = s.check_cancel.clone();
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+        let progress = move |p: crate::check::Progress| {
+            let _ = app2.emit("check-progress", p);
+        };
+        let r = crate::check::check(&db, ids, &cancel, &progress).unwrap_or_default();
+        running.store(false, Ordering::SeqCst);
+        let _ = app.emit("check-done", r);
+        let _ = app.emit("library-changed", ());
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_check(s: State<AppState>) {
+    s.check_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn file_problems(s: State<AppState>) -> R<Vec<crate::check::Problem>> {
+    crate::check::problems(&s.db).map_err(e)
+}
