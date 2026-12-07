@@ -75,10 +75,7 @@ pub fn analyze(
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, i64>(1)?,
-                TrackSource {
-                    file: crate::cue::real_path(&path).to_string(),
-                    range: start.map(|s| (s as u64, end.unwrap_or(0) as u64)),
-                },
+                TrackSource::new(&path, start.map(|s| (s as u64, end.unwrap_or(0) as u64))),
             ))
         })?;
         let mut out: Vec<(i64, Vec<(i64, TrackSource)>)> = vec![];

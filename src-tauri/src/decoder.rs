@@ -55,6 +55,18 @@ fn ext(path: &Path) -> String {
 
 impl AudioFile {
     pub fn open(path: &Path) -> Result<Self, String> {
+        let name = path.to_string_lossy();
+        if let Some((file, inner)) = crate::container::split(&name) {
+            return match inner {
+                crate::container::Inner::Zip(entry) => Self::open(&crate::container::unpack(file, entry)?),
+                crate::container::Inner::Sacd(area, n) => match SacdPcm::open(file, area, n) {
+                    Ok(p) => Self::from_pcm(Box::new(p)),
+                    // DST-compressed: through ffmpeg.
+                    Err(e) if e.contains("DST") => Self::open(&crate::container::sacd_dst(file, area, n)?),
+                    Err(e) => Err(e),
+                },
+            };
+        }
         let pcm: Box<dyn Pcm> = match ext(path).as_str() {
             "ape" => Box::new(ApePcm::open(path)?),
             "dsf" => Box::new(DsfPcm::open(path)?),
@@ -62,6 +74,10 @@ impl AudioFile {
             _ if crate::ffmpeg::handles(path) => Box::new(crate::ffmpeg::Stream::open(path)?),
             _ => Box::new(SymPcm::open(path)?),
         };
+        Self::from_pcm(pcm)
+    }
+
+    fn from_pcm(pcm: Box<dyn Pcm>) -> Result<Self, String> {
         let mut f = AudioFile {
             pcm,
             buf: Vec::with_capacity(16384),
@@ -79,7 +95,11 @@ impl AudioFile {
 
     /// Opens a range of a file, given in CUE frames (1/75 s); `end` 0 means the end of the file.
     pub fn open_range(path: &Path, start: u64, end: u64) -> Result<Self, String> {
-        let mut f = Self::open(path)?;
+        Self::open(path)?.with_range(start, end)
+    }
+
+    fn with_range(mut self, start: u64, end: u64) -> Result<Self, String> {
+        let f = &mut self;
         let rate = f.pcm.rate() as u64;
         let first = start * rate / crate::cue::FRAMES_PER_SEC;
         let last = if end > 0 {
@@ -90,10 +110,19 @@ impl AudioFile {
         f.start = first;
         f.len = Some(last.saturating_sub(first));
         f.seek_frame(0).map_err(|e| e.to_string())?;
-        Ok(f)
+        Ok(self)
     }
 
     /// Opens a song: a whole file, or a range for a CUE track.
+    /// Opens an HDCD song through ffmpeg's HDCD decoder.
+    pub fn open_hdcd(path: &Path, range: Option<(u64, u64)>) -> Result<Self, String> {
+        let f = Self::from_pcm(Box::new(crate::ffmpeg::Stream::open_hdcd(path)?))?;
+        match range {
+            Some((start, end)) => f.with_range(start, end),
+            None => Ok(f),
+        }
+    }
+
     pub fn open_track(path: &Path, range: Option<(u64, u64)>) -> Result<Self, String> {
         match range {
             Some((start, end)) => Self::open_range(path, start, end),
@@ -696,6 +725,162 @@ impl Pcm for DffPcm {
     }
 }
 
+
+// ---------------------------------------------------------------- SACD
+
+/// A track of an SACD image, frame by frame, that can seek by time code.
+pub(crate) struct SacdSrc {
+    frames: crate::sacd::Frames,
+    pub(crate) channels: usize,
+    pub(crate) rate: u32,
+    /// Length in frames (1/75 s).
+    total: u64,
+    /// Time code of the track's first frame.
+    tc0: Option<u64>,
+    held: Option<Vec<u8>>,
+}
+
+impl SacdSrc {
+    pub(crate) fn open(file: &str, area: char, n: usize) -> Result<Self, String> {
+        let (disc, a, t) = crate::sacd::track(file, area, n)?;
+        let area = &disc.areas[a];
+        if area.dst {
+            return Err("this SACD area is DST-compressed".into());
+        }
+        let track = &area.tracks[t];
+        let mut s = SacdSrc {
+            frames: crate::sacd::Frames::open(file, track)?,
+            channels: area.channels as usize,
+            rate: area.rate,
+            total: track.frames,
+            tc0: None,
+            held: None,
+        };
+        let (tc, first) = s.frames.next_frame().ok_or("this SACD track has no audio")?;
+        s.tc0 = tc;
+        s.held = Some(first);
+        Ok(s)
+    }
+
+    pub(crate) fn bits_per_frame(&self) -> u64 {
+        self.rate as u64 / crate::sacd::FRAME_RATE
+    }
+
+    pub(crate) fn bytes_per_channel(&self) -> u64 {
+        self.total * self.bits_per_frame() / 8
+    }
+
+    pub(crate) fn next(&mut self) -> Option<Vec<u8>> {
+        self.held.take().or_else(|| self.frames.next_frame().map(|f| f.1))
+    }
+
+    /// Moves to frame `d` of the track; returns the frame it landed on (d, or
+    /// earlier when the disc has no time codes).
+    pub(crate) fn seek(&mut self, d: u64) -> Result<u64, String> {
+        let d = d.min(self.total.saturating_sub(1));
+        let (start, end) = self.frames.sectors();
+        let per = |frames: u64| frames * (end - start) / self.total.max(1);
+        let mut lsn = start + per(d);
+        for _ in 0..8 {
+            self.frames.goto(lsn)?;
+            let Some((tc, f)) = self.frames.next_frame() else {
+                lsn = lsn.saturating_sub(4).max(start);
+                continue;
+            };
+            let (Some(tc), Some(tc0)) = (tc, self.tc0) else {
+                // No time codes: trust the estimate.
+                self.held = Some(f);
+                return Ok((lsn - start) * self.total / (end - start).max(1));
+            };
+            let at = tc.saturating_sub(tc0);
+            if at > d {
+                lsn = lsn.saturating_sub(per(at - d) + 2).max(start);
+                if lsn == start {
+                    self.frames.goto(start)?;
+                    self.held = None;
+                    return Ok(0);
+                }
+                continue;
+            }
+            // Read forward to the frame itself.
+            let mut at = at;
+            let mut f = f;
+            while at < d {
+                match self.frames.next_frame() {
+                    Some((_, next)) => {
+                        f = next;
+                        at += 1;
+                    }
+                    None => break,
+                }
+            }
+            self.held = Some(f);
+            return Ok(at);
+        }
+        self.frames.goto(start)?;
+        self.held = None;
+        Ok(0)
+    }
+}
+
+struct SacdPcm {
+    src: SacdSrc,
+    dec: dsd_pcm::Decimator,
+    tmp: Vec<f64>,
+    finished: bool,
+}
+
+impl SacdPcm {
+    fn open(file: &str, area: char, n: usize) -> Result<Self, String> {
+        let src = SacdSrc::open(file, area, n)?;
+        let dec = dsd_pcm::Decimator::new(src.rate, src.channels).map_err(|e| format!("{e:?}"))?;
+        Ok(SacdPcm { src, dec, tmp: Vec::new(), finished: false })
+    }
+}
+
+impl Pcm for SacdPcm {
+    fn channels(&self) -> u16 {
+        self.src.channels as u16
+    }
+    fn rate(&self) -> u32 {
+        self.dec.output_rate()
+    }
+    fn total_frames(&self) -> Option<u64> {
+        Some(self.dec.output_frames(self.src.total * self.src.bits_per_frame()))
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        if self.finished {
+            return false;
+        }
+        self.tmp.clear();
+        match self.src.next() {
+            Some(bytes) => {
+                let whole = bytes.len() - bytes.len() % self.src.channels;
+                if self.dec.process_interleaved(&bytes[..whole], &mut self.tmp).is_err() {
+                    return false;
+                }
+            }
+            None => {
+                self.finished = true;
+                self.dec.finish(&mut self.tmp);
+                if self.tmp.is_empty() {
+                    return false;
+                }
+            }
+        }
+        out.extend(self.tmp.iter().map(|&s| s as f32 * DSD_GAIN));
+        true
+    }
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        let bits = self.src.bits_per_frame();
+        let d = frame * self.dec.factor() as u64 / bits;
+        let landed = self.src.seek(d)?;
+        self.finished = false;
+        self.dec.reset();
+        Ok(frame.saturating_sub(self.dec.output_frames(landed * bits)))
+    }
+}
+
 // ---------------------------------------------------------------- DoP
 
 /// DSD over PCM (DoP 1.1): the 1-bit stream itself, unchanged, packed for a DAC.
@@ -717,6 +902,7 @@ enum DsdBytes {
         reader: dsd_file::DsdReader<BufReader<File>>,
         bytes_per_channel: u64,
     },
+    Sacd(SacdSrc),
 }
 
 pub(crate) struct DopPcm {
@@ -734,6 +920,19 @@ pub const DOP_MARKERS: [u8; 2] = [0x05, 0xFA];
 
 impl DopPcm {
     pub(crate) fn open(path: &Path) -> Result<Self, String> {
+        let name = path.to_string_lossy();
+        if let Some((file, crate::container::Inner::Sacd(area, n))) = crate::container::split(&name) {
+            let src = SacdSrc::open(file, area, n)?;
+            let (channels, dsd_rate) = (src.channels, src.rate);
+            return Ok(DopPcm {
+                src: DsdBytes::Sacd(src),
+                channels,
+                dsd_rate,
+                pending: vec![std::collections::VecDeque::new(); channels],
+                marker_05: true,
+                finished: false,
+            });
+        }
         let f = BufReader::with_capacity(256 * 1024, File::open(path).map_err(|e| e.to_string())?);
         let (src, channels, dsd_rate) = if ext(path) == "dsf" {
             let mut f = f;
@@ -789,6 +988,7 @@ impl DopPcm {
             | DsdBytes::Dff {
                 bytes_per_channel, ..
             } => *bytes_per_channel,
+            DsdBytes::Sacd(src) => src.bytes_per_channel(),
         }
     }
 
@@ -835,6 +1035,16 @@ impl DopPcm {
                     true
                 }
                 _ => false,
+            },
+            DsdBytes::Sacd(src) => match src.next() {
+                // SACD interleaves like DSDIFF.
+                Some(bytes) => {
+                    for (i, b) in bytes.iter().enumerate() {
+                        self.pending[i % channels].push_back(*b);
+                    }
+                    true
+                }
+                None => false,
             },
         }
     }
@@ -910,13 +1120,26 @@ impl Pcm for DopPcm {
                 *self = DopPcm::open(&p)?;
                 Ok(frame)
             }
+            DsdBytes::Sacd(src) => {
+                // A DoP frame carries 16 bits of each channel.
+                let bits = src.bits_per_frame();
+                let landed = src.seek(frame * 16 / bits)?;
+                Ok(frame.saturating_sub(landed * bits / 16))
+            }
         }
     }
 }
 
-/// True for DSD files (DSF, DFF).
+/// True for DSD files (DSF, DFF) and plain-DSD SACD tracks.
 pub fn is_dsd(path: &Path) -> bool {
-    matches!(ext(path).as_str(), "dsf" | "dff")
+    let name = path.to_string_lossy();
+    match crate::container::split(&name) {
+        Some((file, crate::container::Inner::Sacd(area, n))) => crate::sacd::track(file, area, n)
+            .map(|(d, a, _)| !d.areas[a].dst)
+            .unwrap_or(false),
+        Some(_) => false,
+        None => matches!(ext(path).as_str(), "dsf" | "dff"),
+    }
 }
 
 impl AudioFile {

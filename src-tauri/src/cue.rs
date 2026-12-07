@@ -182,8 +182,19 @@ pub fn track_path(audio: &Path, number: i64) -> String {
     format!("{}#{}", audio.to_string_lossy(), number)
 }
 
-/// The real file behind a path: `album.flac#3` → `album.flac`; other paths are unchanged.
+/// The real file on disk behind a path: `album.flac#3` → `album.flac`,
+/// `music.zip#zip:01.flac` → `music.zip`, `disc.iso#sacd:2/3` → `disc.iso`;
+/// other paths are unchanged.
 pub fn real_path(path: &str) -> &str {
+    match crate::container::split(path) {
+        Some((file, _)) => file,
+        None => audio_path(path),
+    }
+}
+
+/// The path to decode: only a CUE song's number is taken off (`album.flac#3` →
+/// `album.flac`); songs inside ZIP archives and SACD images keep their full path.
+pub fn audio_path(path: &str) -> &str {
     match path.rsplit_once('#') {
         Some((file, n))
             if !n.is_empty()
