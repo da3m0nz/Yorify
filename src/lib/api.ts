@@ -194,6 +194,15 @@ export interface AppSettings {
   auto_backup_dir: string | null;
 }
 
+export interface Profile {
+  id: string;
+  name: string;
+}
+export interface Profiles {
+  current: string;
+  list: Profile[];
+}
+
 export interface BackupSummary {
   songs: number;
   playlists: number;
@@ -534,6 +543,12 @@ export const api = {
   getMiniMode: () => invoke<string>("get_mini_mode"),
   /** Closes the mini player and brings the main window back. */
   expandMini: () => invoke<void>("expand_mini"),
+  profiles: () => invoke<Profiles>("get_profiles"),
+  createProfile: (name: string) => invoke<Profile>("create_profile", { name }),
+  renameProfile: (id: string, name: string) => invoke<void>("rename_profile", { id, name }),
+  deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
+  /** Yorify starts again in the other profile. */
+  switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
   rememberInterface: (state: Record<string, string>) => invoke<void>("remember_interface", { state }),
   backupFileName: () => invoke<string>("backup_file_name"),
   createBackup: (path: string, iface: Record<string, string>) => invoke<BackupSummary>("create_backup", { path, interface: iface }),

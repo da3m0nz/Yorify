@@ -5,6 +5,9 @@
   import { ask, confirmAction, conversion, drag, library, modal, nav, openMenu, toast, type Route } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
   import { compact } from "../lib/layout.svelte";
+  import { loadProfiles, newProfile, profiles, switchProfile } from "../lib/profiles.svelte";
+
+  loadProfiles();
 
   let q = $state("");
   let input = $state<HTMLInputElement>();
@@ -247,6 +250,26 @@
         <button class="link-btn" onclick={() => conversion.result && api.openFolder(conversion.result.folder)}>{t("convert.show")}</button>
         <button class="link-btn" onclick={() => (conversion.result = null)}>{t("action.close")}</button>
       </div>
+    {/if}
+    {#if profiles.p && profiles.p.list.length > 1}
+      {@const cur = profiles.p.list.find((x) => x.id === profiles.p?.current)}
+      <button
+        class="item"
+        title={compact() ? t("profiles.menu", { name: cur?.name ?? "" }) : undefined}
+        aria-label={t("profiles.menu", { name: cur?.name ?? "" })}
+        onclick={(e) =>
+          openMenu(e, [
+            ...(profiles.p?.list ?? []).map((x) => ({
+              label: x.name,
+              checked: x.id === profiles.p?.current,
+              action: () => switchProfile(x.id),
+            })),
+            { label: t("profiles.newButton"), action: newProfile },
+          ])}
+      >
+        <Icon name="profile" size={18} />
+        <span class="label ellipsis"><bdi>{cur?.name}</bdi></span>
+      </button>
     {/if}
     <button class="item" class:active={nav.current.name === "settings"} title={compact() ? t("nav.settings") : undefined} onclick={() => nav.go({ name: "settings" })}>
       <Icon name="settings" size={18} />

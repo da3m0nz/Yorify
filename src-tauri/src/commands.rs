@@ -518,13 +518,13 @@ pub async fn save_lyrics(s: State<'_, AppState>, id: i64, text: String) -> R<Str
 
 #[tauri::command]
 pub async fn list_skins(s: State<'_, AppState>) -> R<crate::skins::Skins> {
-    Ok(crate::skins::list(&s.data_dir.join("skins")))
+    Ok(crate::skins::list(&s.root_dir.join("skins")))
 }
 
 #[tauri::command]
 pub fn open_skins_folder(s: State<AppState>, app: AppHandle) -> R<()> {
     use tauri_plugin_opener::OpenerExt;
-    let dir = s.data_dir.join("skins");
+    let dir = s.root_dir.join("skins");
     std::fs::create_dir_all(&dir).map_err(e)?;
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
@@ -1362,4 +1362,36 @@ pub fn auto_backup(app: &AppHandle) {
         Ok(None) => {}
         Err(err) => log::warn!("automatic backup failed: {err}"),
     });
+}
+
+// ---- Profiles ----
+
+#[tauri::command]
+pub fn get_profiles(s: State<AppState>) -> crate::profiles::Profiles {
+    crate::profiles::load(&s.root_dir)
+}
+
+#[tauri::command]
+pub fn create_profile(s: State<AppState>, name: String) -> R<crate::profiles::Profile> {
+    crate::profiles::create(&s.root_dir, &name)
+}
+
+#[tauri::command]
+pub fn rename_profile(s: State<AppState>, id: String, name: String) -> R<()> {
+    crate::profiles::rename(&s.root_dir, &id, &name)
+}
+
+#[tauri::command]
+pub fn delete_profile(s: State<AppState>, id: String) -> R<()> {
+    crate::profiles::delete(&s.root_dir, &id)
+}
+
+/// Switches to another profile: Yorify saves the queue and starts again.
+#[tauri::command]
+pub fn switch_profile(s: State<AppState>, app: AppHandle, id: String) -> R<()> {
+    crate::profiles::set_current(&s.root_dir, &id)?;
+    s.player.send(crate::player::Cmd::Save);
+    // Give the player a moment to write the queue.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.restart();
 }

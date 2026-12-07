@@ -20,6 +20,7 @@ pub mod online;
 pub mod organize;
 pub mod output;
 pub mod player;
+pub mod profiles;
 pub mod query;
 pub mod rules;
 pub mod sacd;
@@ -47,7 +48,10 @@ pub struct AppState {
     pub db: Arc<Db>,
     pub player: Player,
     pub covers_dir: PathBuf,
+    /// The profile's folder: its library, artwork and lyrics.
     pub data_dir: PathBuf,
+    /// The app's own folder: skins and the list of profiles.
+    pub root_dir: PathBuf,
     pub scanning: Arc<AtomicBool>,
     pub scan_again: Arc<AtomicBool>,
     pub watcher: watcher::LibraryWatcher,
@@ -122,7 +126,9 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            let data = app.path().app_data_dir()?;
+            let root = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&root)?;
+            let data = profiles::current_dir(&root);
             std::fs::create_dir_all(&data)?;
             let db = Arc::new(Db::open(&data.join("library.db"))?);
             let volume = db
@@ -197,6 +203,7 @@ pub fn run() {
                 player,
                 covers_dir,
                 data_dir: data.clone(),
+                root_dir: root.clone(),
                 scanning: Arc::new(AtomicBool::new(false)),
                 scan_again: Arc::new(AtomicBool::new(false)),
                 watcher: watcher::LibraryWatcher::default(),
@@ -237,6 +244,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::remember_interface,
+            commands::get_profiles,
+            commands::create_profile,
+            commands::rename_profile,
+            commands::delete_profile,
+            commands::switch_profile,
             commands::backup_file_name,
             commands::create_backup,
             commands::restore_backup,

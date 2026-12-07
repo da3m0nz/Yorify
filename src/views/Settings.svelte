@@ -32,6 +32,7 @@
   import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
   import Icon from "../components/Icon.svelte";
   import { createBackup, rememberInterface, restoreBackup } from "../lib/backup";
+  import { deleteProfile, loadProfiles, newProfile, profiles, renameProfile, switchProfile } from "../lib/profiles.svelte";
 
   let folders = $state<string[]>([]);
   let stats = $state<Stats | null>(null);
@@ -85,6 +86,7 @@
   const saveApp = () => app && api.setAppSettings($state.snapshot(app));
   // Automatic backups keep the interface's choices as they are now.
   rememberInterface();
+  loadProfiles();
   async function chooseBackupDir(on: boolean) {
     if (!app) return;
     if (!on) {
@@ -182,6 +184,35 @@
         <button class="btn" onclick={() => nav.go({ name: "tools" })}>{t("tools.open")}</button>
       </div>
       <p class="hint">{ffmpeg ? t("settings.ffmpegFound") : t("settings.ffmpegMissing")}</p>
+    </section>
+  {/if}
+
+  {#if profiles.p}
+    <section>
+      <h2>{t("profiles.title")}</h2>
+      <p class="hint">{t("profiles.text")}</p>
+      <ul class="profiles">
+        {#each profiles.p.list as p (p.id)}
+          <li>
+            <Icon name="folder" size={16} />
+            <span class="pname ellipsis"><bdi>{p.name}</bdi></span>
+            {#if p.id === profiles.p.current}
+              <span class="badge">{t("profiles.current")}</span>
+            {:else}
+              <button class="btn" onclick={() => switchProfile(p.id)}>{t("profiles.switch")}</button>
+            {/if}
+            <button class="icon-btn" aria-label={t("action.rename")} title={t("action.rename")} onclick={() => renameProfile(p.id, p.name)}>
+              <Icon name="pencil" size={16} />
+            </button>
+            {#if p.id !== "main" && p.id !== profiles.p.current}
+              <button class="icon-btn" aria-label={t("action.delete")} title={t("action.delete")} onclick={() => deleteProfile(p.id, p.name)}>
+                <Icon name="trash" size={16} />
+              </button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+      <div class="row"><button class="btn" onclick={newProfile}><Icon name="plus" size={16} />{t("profiles.newButton")}</button></div>
     </section>
   {/if}
 
@@ -739,5 +770,29 @@
   }
   .path {
     overflow-wrap: anywhere;
+  }
+  .profiles {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .profiles li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 8px 0 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-hover);
+    color: var(--text-2);
+  }
+  .pname {
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
+    font-weight: 500;
   }
 </style>
