@@ -157,7 +157,7 @@
 
 {#if theme.style === "glass"}
   <!-- Glass theme: the artwork of the song that is playing, blurred, behind everything. -->
-  <div class="backdrop" aria-hidden="true">
+  <div class="app-backdrop" aria-hidden="true">
     {#if player.track?.has_cover}
       {#key player.track.album_id}<img src={coverUrl(player.track.album_id)} alt="" />{/key}
     {/if}
