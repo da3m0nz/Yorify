@@ -1,3 +1,4 @@
+pub mod backup;
 mod commands;
 pub mod convert;
 pub mod chapters;
@@ -216,6 +217,7 @@ pub fn run() {
                 log::warn!("tray icon: {e}");
             }
             tray::register_shortcuts(app.handle(), settings.global_shortcuts, &settings.global_keys);
+            commands::auto_backup(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -234,6 +236,10 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::remember_interface,
+            commands::backup_file_name,
+            commands::create_backup,
+            commands::restore_backup,
             commands::library_stats,
             commands::get_folders,
             commands::add_folder,

@@ -31,6 +31,7 @@
   import { miniPrefs, setMiniFade } from "../lib/mini.svelte";
   import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
   import Icon from "../components/Icon.svelte";
+  import { createBackup, rememberInterface, restoreBackup } from "../lib/backup";
 
   let folders = $state<string[]>([]);
   let stats = $state<Stats | null>(null);
@@ -82,6 +83,19 @@
   let app = $state<AppSettings | null>(null);
   api.appSettings().then((a) => (app = a));
   const saveApp = () => app && api.setAppSettings($state.snapshot(app));
+  // Automatic backups keep the interface's choices as they are now.
+  rememberInterface();
+  async function chooseBackupDir(on: boolean) {
+    if (!app) return;
+    if (!on) {
+      app.auto_backup_dir = null;
+    } else {
+      const dir = await open({ directory: true, multiple: false });
+      if (typeof dir !== "string") return;
+      app.auto_backup_dir = dir;
+    }
+    saveApp();
+  }
   let platform = $state("");
   let ffmpeg = $state(false);
   api.ffmpegFound().then((f) => (ffmpeg = f));
@@ -170,6 +184,28 @@
       <p class="hint">{ffmpeg ? t("settings.ffmpegFound") : t("settings.ffmpegMissing")}</p>
     </section>
   {/if}
+
+  <section>
+    <h2>{t("backup.title")}</h2>
+    <p class="hint">{t("backup.text")}</p>
+    <div class="row">
+      <button class="btn" onclick={createBackup}>{t("backup.create")}</button>
+      <button class="btn" onclick={restoreBackup}>{t("backup.restore")}</button>
+    </div>
+    {#if app}
+      <label class="setting">
+        <span>{t("backup.auto")}</span>
+        <input type="checkbox" class="toggle" checked={!!app.auto_backup_dir} onchange={(e) => chooseBackupDir((e.target as HTMLInputElement).checked)} />
+      </label>
+      {#if app.auto_backup_dir}
+        <div class="setting tools-row">
+          <span class="hint path" dir="ltr">{app.auto_backup_dir}</span>
+          <button class="btn" onclick={() => chooseBackupDir(true)}>{t("backup.change")}</button>
+        </div>
+        <p class="hint">{t("backup.autoText")}</p>
+      {/if}
+    {/if}
+  </section>
 
   <section>
     <h2>{t("settings.appearance")}</h2>
@@ -700,5 +736,8 @@
   .tools-row .btn {
     flex-shrink: 0;
     white-space: nowrap;
+  }
+  .path {
+    overflow-wrap: anywhere;
   }
 </style>

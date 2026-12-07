@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { followBackups } from "./lib/backup";
   import { appAction, keyState, loadKeys, runAction } from "./lib/keys.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
@@ -61,6 +62,7 @@
     loadSkins();
     player.init();
     if (mini) return;
+    followBackups();
     library.init();
     // Look for a new version quietly, a little after start.
     const timer = setTimeout(() => checkForUpdate(true), 8000);

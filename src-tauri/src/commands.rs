@@ -79,6 +79,12 @@ pub fn spawn_scan(app: &AppHandle) {
         match result {
             Ok(summary) => {
                 log::info!("scan finished: {summary:?}");
+                // Songs from a restored backup that this scan found.
+                let lyrics = app.state::<AppState>().data_dir.join("lyrics");
+                let found = crate::backup::apply_pending(&db, &lyrics);
+                if found > 0 {
+                    let _ = app.emit("backup-matched", found);
+                }
                 let _ = app.emit("scan-done", summary);
             }
             Err(err) => {
@@ -1139,6 +1145,8 @@ pub struct AppSettings {
     pub hdcd: bool,
     /// Opening the mini player hides the main window; closing it shows it again.
     pub mini_hides_main: bool,
+    /// A folder for a weekly backup of the library (None: off).
+    pub auto_backup_dir: Option<String>,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1153,6 +1161,7 @@ impl Default for AppSettings {
             global_shortcuts: true,
             hdcd: true,
             mini_hides_main: true,
+            auto_backup_dir: None,
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1284,4 +1293,73 @@ pub async fn waveform(s: State<'_, AppState>, id: i64) -> R<Option<Vec<u8>>> {
 #[tauri::command]
 pub fn ffmpeg_found() -> bool {
     crate::ffmpeg::tools().is_some()
+}
+
+// ---- Backups ----
+
+/// The interface's own choices (theme, layout…), kept for automatic backups.
+#[tauri::command]
+pub fn remember_interface(s: State<AppState>, state: std::collections::HashMap<String, String>) -> R<()> {
+    s.db.set_setting("interfaceState", &serde_json::to_string(&state).map_err(e)?).map_err(e)
+}
+
+/// A name for a new backup file, in local time.
+#[tauri::command]
+pub fn backup_file_name() -> String {
+    crate::backup::file_name()
+}
+
+#[tauri::command]
+pub async fn create_backup(
+    s: State<'_, AppState>,
+    path: String,
+    interface: std::collections::HashMap<String, String>,
+) -> R<crate::backup::Summary> {
+    let db = s.db.clone();
+    let lyrics = s.data_dir.join("lyrics");
+    tauri::async_runtime::spawn_blocking(move || crate::backup::write(&db, &lyrics, interface, std::path::Path::new(&path)))
+        .await
+        .map_err(e)?
+}
+
+#[derive(Serialize)]
+pub struct Restored {
+    pub summary: crate::backup::Summary,
+    /// The interface's choices from the backup, for the window to put back.
+    pub interface: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+pub async fn restore_backup(s: State<'_, AppState>, app: AppHandle, path: String, settings: bool) -> R<Restored> {
+    let db = s.db.clone();
+    let lyrics = s.data_dir.join("lyrics");
+    let (summary, interface) = tauri::async_runtime::spawn_blocking(move || {
+        crate::backup::restore(&db, &lyrics, std::path::Path::new(&path), settings)
+    })
+    .await
+    .map_err(e)??;
+    if settings {
+        // New folders and settings take effect now.
+        let a = app_settings(&s.db);
+        crate::ffmpeg::set_hdcd(a.hdcd);
+        crate::tray::register_shortcuts(&app, a.global_shortcuts, &a.global_keys);
+        crate::watcher::rewatch(&app);
+    }
+    if summary.waiting > 0 || settings {
+        spawn_scan(&app);
+    }
+    Ok(Restored { summary, interface })
+}
+
+/// The weekly backup, when it's on and due. Runs in the background at start.
+pub fn auto_backup(app: &AppHandle) {
+    let s = app.state::<AppState>();
+    let Some(dir) = app_settings(&s.db).auto_backup_dir else { return };
+    let db = s.db.clone();
+    let lyrics = s.data_dir.join("lyrics");
+    std::thread::spawn(move || match crate::backup::auto_backup(&db, &lyrics, std::path::Path::new(&dir), 8) {
+        Ok(Some(p)) => log::info!("backup written: {}", p.display()),
+        Ok(None) => {}
+        Err(err) => log::warn!("automatic backup failed: {err}"),
+    });
 }

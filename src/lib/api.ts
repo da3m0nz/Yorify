@@ -190,6 +190,15 @@ export interface AppSettings {
   app_keys: Record<string, string>;
   hdcd: boolean;
   mini_hides_main: boolean;
+  /** A folder for a weekly backup (null: off). */
+  auto_backup_dir: string | null;
+}
+
+export interface BackupSummary {
+  songs: number;
+  playlists: number;
+  matched: number;
+  waiting: number;
 }
 export interface Group {
   key: string;
@@ -525,5 +534,10 @@ export const api = {
   getMiniMode: () => invoke<string>("get_mini_mode"),
   /** Closes the mini player and brings the main window back. */
   expandMini: () => invoke<void>("expand_mini"),
+  rememberInterface: (state: Record<string, string>) => invoke<void>("remember_interface", { state }),
+  backupFileName: () => invoke<string>("backup_file_name"),
+  createBackup: (path: string, iface: Record<string, string>) => invoke<BackupSummary>("create_backup", { path, interface: iface }),
+  restoreBackup: (path: string, settings: boolean) =>
+    invoke<{ summary: BackupSummary; interface: Record<string, string> }>("restore_backup", { path, settings }),
   showMain: () => invoke<void>("show_main_window"),
 };
