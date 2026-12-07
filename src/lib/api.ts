@@ -463,6 +463,7 @@ export const api = {
   cancelConvert: () => invoke<void>("cancel_convert"),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   setSpectrum: (on: boolean) => invoke<void>("set_spectrum", { on }),
+  setVisualizer: (on: boolean) => invoke<void>("set_visualizer", { on }),
   setStopAfter: (on: boolean) => invoke<void>("set_stop_after", { on }),
   next: () => invoke<void>("next"),
   prev: () => invoke<void>("prev"),

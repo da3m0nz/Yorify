@@ -4,7 +4,8 @@
 //! into a small ring buffer, but only while the spectrum is on screen; the
 //! rest of the time it costs one flag check. A separate thread turns the
 //! latest 2048 samples into 24 bands (40 Hz to 16 kHz, spaced like hearing)
-//! about 30 times a second.
+//! about 30 times a second. The full-screen visualizer also asks for
+//! detail: 64 bands, the wave itself and the loudness.
 
 use parking_lot::Mutex;
 use rodio::source::SeekError;
@@ -15,11 +16,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub const BANDS: usize = 24;
+/// Bands for the full-screen visualizer.
+pub const FINE: usize = 64;
+/// Points of the wave drawn by the visualizer.
+pub const WAVE: usize = 256;
+
+/// What the full-screen visualizer draws, from 0 to 1 (the wave from -1 to 1).
+#[derive(serde::Serialize, Clone)]
+pub struct Visual {
+    pub bands: Vec<f32>,
+    pub wave: Vec<f32>,
+    pub level: f32,
+}
 const SIZE: usize = 2048;
 
 #[derive(Default)]
 pub struct Analyzer {
     on: AtomicBool,
+    detail: AtomicBool,
     rate: AtomicU32,
     /// Samples written so far; tells the thread whether anything new arrived.
     written: AtomicU64,
@@ -38,6 +52,15 @@ impl Analyzer {
         self.on.store(on, Ordering::Relaxed);
     }
 
+    /// The full-screen visualizer is open: also measure `Visual`.
+    pub fn set_detail(&self, on: bool) {
+        self.detail.store(on, Ordering::Relaxed);
+    }
+
+    fn active(&self) -> bool {
+        self.on.load(Ordering::Relaxed) || self.detail.load(Ordering::Relaxed)
+    }
+
     fn push(&self, samples: &[f32], rate: u32) {
         let w = self.written.load(Ordering::Relaxed);
         // Never wait on the audio thread: skip this block if the reader holds the lock.
@@ -52,8 +75,9 @@ impl Analyzer {
         }
     }
 
-    /// Runs the analysis thread; `emit` gets the bands (0 to 1) while the spectrum is on.
-    pub fn run(self: Arc<Self>, emit: impl Fn(&[f32; BANDS]) + Send + 'static) {
+    /// Runs the analysis thread; `emit` gets the bands (0 to 1) while the spectrum
+    /// is on, and the detail while the visualizer is open.
+    pub fn run(self: Arc<Self>, emit: impl Fn(&[f32; BANDS], Option<&Visual>) + Send + 'static) {
         std::thread::Builder::new()
             .name("spectrum".into())
             .spawn(move || {
@@ -63,11 +87,15 @@ impl Analyzer {
                     .collect();
                 let mut buf = vec![Complex::new(0.0, 0.0); SIZE];
                 let mut bands = [0f32; BANDS];
+                let mut fine = vec![0f32; FINE];
+                let mut wave = vec![0f32; WAVE];
+                let mut level = 0f32;
                 let mut last = 0u64;
                 let mut idle = 0;
                 loop {
-                    if !self.on.load(Ordering::Relaxed) {
+                    if !self.active() {
                         bands = [0.0; BANDS];
+                        fine.iter_mut().for_each(|b| *b = 0.0);
                         std::thread::sleep(Duration::from_millis(200));
                         continue;
                     }
@@ -75,28 +103,48 @@ impl Analyzer {
                     let written = self.written.load(Ordering::Relaxed);
                     let fresh = written != last;
                     last = written;
+                    let detail = self.detail.load(Ordering::Relaxed);
                     let mut target = [0f32; BANDS];
+                    let mut fine_target = vec![0f32; FINE];
+                    let mut level_target = 0f32;
                     if fresh {
                         idle = 0;
+                        let mut raw = vec![0f32; SIZE];
                         {
                             let ring = self.ring.lock();
                             let start = written as usize % SIZE;
-                            for i in 0..SIZE {
-                                buf[i] = Complex::new(ring[(start + i) % SIZE] * window[i], 0.0);
+                            for (i, r) in raw.iter_mut().enumerate() {
+                                *r = ring[(start + i) % SIZE];
                             }
+                        }
+                        for i in 0..SIZE {
+                            buf[i] = Complex::new(raw[i] * window[i], 0.0);
                         }
                         fft.process(&mut buf);
                         let rate = self.rate.load(Ordering::Relaxed).max(1) as f32;
-                        target = to_bands(&buf, rate);
+                        target = to_bands::<BANDS>(&buf, rate);
+                        if detail {
+                            fine_target = to_bands::<FINE>(&buf, rate).to_vec();
+                            wave = wave_of(&raw);
+                            let rms = (raw.iter().map(|x| x * x).sum::<f32>() / SIZE as f32).sqrt();
+                            level_target = ((20.0 * rms.max(1e-9).log10() + 50.0) / 50.0).clamp(0.0, 1.0);
+                        }
                     } else {
                         idle += 1;
+                        wave.iter_mut().for_each(|w| *w *= 0.8);
                     }
                     // Bars rise at once and fall smoothly; when playback stops they settle to zero.
+                    let fall = |b: &mut f32, t: f32| *b = if t > *b { t } else { (*b * 0.82).max(t) };
                     for (b, t) in bands.iter_mut().zip(target) {
-                        *b = if t > *b { t } else { (*b * 0.82).max(t) };
+                        fall(b, t);
                     }
-                    if idle < 60 || bands.iter().any(|b| *b > 0.001) {
-                        emit(&bands);
+                    for (b, t) in fine.iter_mut().zip(fine_target) {
+                        fall(b, t);
+                    }
+                    fall(&mut level, level_target);
+                    if idle < 60 || bands.iter().any(|b| *b > 0.001) || level > 0.001 {
+                        let visual = detail.then(|| Visual { bands: fine.clone(), wave: wave.clone(), level });
+                        emit(&bands, visual.as_ref());
                     }
                 }
             })
@@ -104,14 +152,23 @@ impl Analyzer {
     }
 }
 
+/// The newest part of the wave, starting where it rises through zero so the
+/// picture holds still for a steady tone.
+fn wave_of(raw: &[f32]) -> Vec<f32> {
+    let span = SIZE / 2;
+    let search = SIZE - span;
+    let start = (1..search).rev().find(|&i| raw[i - 1] <= 0.0 && raw[i] > 0.0).unwrap_or(search);
+    (0..WAVE).map(|i| raw[start + i * span / WAVE].clamp(-1.0, 1.0)).collect()
+}
+
 /// Spectrum to bands: the loudest bin in each band, from -70 dB (0) to 0 dB (1).
-fn to_bands(spec: &[Complex<f32>], rate: f32) -> [f32; BANDS] {
-    let mut out = [0f32; BANDS];
+fn to_bands<const N: usize>(spec: &[Complex<f32>], rate: f32) -> [f32; N] {
+    let mut out = [0f32; N];
     let (lo, hi) = (40f32, 16_000f32.min(rate / 2.0));
     let bin_hz = rate / SIZE as f32;
     for (i, o) in out.iter_mut().enumerate() {
-        let f0 = lo * (hi / lo).powf(i as f32 / BANDS as f32);
-        let f1 = lo * (hi / lo).powf((i + 1) as f32 / BANDS as f32);
+        let f0 = lo * (hi / lo).powf(i as f32 / N as f32);
+        let f1 = lo * (hi / lo).powf((i + 1) as f32 / N as f32);
         let (b0, b1) = (
             (f0 / bin_hz) as usize,
             ((f1 / bin_hz) as usize).max(f0 as usize / bin_hz as usize + 1),

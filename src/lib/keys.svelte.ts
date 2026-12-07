@@ -1,6 +1,6 @@
 import { api } from "./api";
 import { t, type Key } from "./i18n.svelte";
-import { nav, player, toggleFavorite } from "./state.svelte";
+import { modal, nav, player, toggleFavorite } from "./state.svelte";
 
 /** Things a key can do. `app`: inside the window; `global`: system-wide. */
 export const ACTIONS: { id: string; app: boolean; global: boolean }[] = [
@@ -19,6 +19,7 @@ export const ACTIONS: { id: string; app: boolean; global: boolean }[] = [
   { id: "showApp", app: false, global: true },
   { id: "search", app: true, global: false },
   { id: "nowPlaying", app: true, global: false },
+  { id: "visualizer", app: true, global: false },
 ];
 
 export const actionLabel = (id: string) => t(`keys.${id}` as Key);
@@ -125,5 +126,7 @@ export function runAction(id: string) {
       return api.showMain();
     case "nowPlaying":
       return nav.go({ name: "now" });
+    case "visualizer":
+      return void (modal.visualizer = !modal.visualizer);
   }
 }

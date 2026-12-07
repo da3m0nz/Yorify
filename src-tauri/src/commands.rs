@@ -402,6 +402,12 @@ pub fn set_spectrum(s: State<AppState>, on: bool) {
     s.player.analyzer.set_on(on);
 }
 
+/// The full-screen visualizer is open: send "visual" events.
+#[tauri::command]
+pub fn set_visualizer(s: State<AppState>, on: bool) {
+    s.player.analyzer.set_detail(on);
+}
+
 /// Sleep timer in seconds; `None` turns it off.
 #[tauri::command]
 pub fn set_sleep(s: State<AppState>, secs: Option<u64>) {

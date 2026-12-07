@@ -182,8 +182,11 @@ pub fn run() {
             }
             // The spectrum in Now Playing.
             let spectrum_handle = app.handle().clone();
-            player.analyzer.clone().run(move |bands| {
+            player.analyzer.clone().run(move |bands, visual| {
                 let _ = spectrum_handle.emit("spectrum", bands);
+                if let Some(v) = visual {
+                    let _ = spectrum_handle.emit("visual", v);
+                }
             });
             let _ = session.set(media::MediaSession::start(
                 app.handle(),
@@ -250,6 +253,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::remember_interface,
+            commands::set_visualizer,
             commands::discord_available,
             commands::get_profiles,
             commands::create_profile,

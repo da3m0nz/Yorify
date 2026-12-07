@@ -48,6 +48,7 @@
   import ChapterEditor from "./components/ChapterEditor.svelte";
   import Scheduler from "./components/Scheduler.svelte";
   import Songs from "./views/Songs.svelte";
+  import Visualizer from "./components/Visualizer.svelte";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
   // Waveform and artwork colour of the playing song, for every player surface.
@@ -222,6 +223,7 @@
 {#if modal.convert}{#key modal.convert}<Convert ids={modal.convert} />{/key}{/if}
 {#if modal.smart != null}{#key modal.smart}<SmartEditor id={modal.smart} />{/key}{/if}
 {#if modal.bookmarks}<Bookmarks />{/if}
+{#if modal.visualizer}<Visualizer />{/if}
 {#if modal.schedule}<Scheduler />{/if}
 {#if modal.chapters != null}{#key modal.chapters}<ChapterEditor id={modal.chapters} />{/key}{/if}
 {#if modal.organize}{#key modal.organize}<Organize ids={modal.organize} />{/key}{/if}

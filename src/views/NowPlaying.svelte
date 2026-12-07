@@ -2,7 +2,7 @@
   import { api, coverUrl } from "../lib/api";
   import { isHiRes, quality } from "../lib/format";
   import { name, t } from "../lib/i18n.svelte";
-  import { nav, player, setRating } from "../lib/state.svelte";
+  import { modal, nav, player, setRating } from "../lib/state.svelte";
   import Stars from "../components/Stars.svelte";
   import Spectrum from "../components/Spectrum.svelte";
   import Cover from "../components/Cover.svelte";
@@ -59,6 +59,12 @@
             aria-label={t("now.spectrum")}
             title={t("now.spectrum")}
             onclick={toggleSpectrum}><Icon name="gauge" size={16} /></button
+          >
+          <button
+            class="icon-btn sm"
+            aria-label={t("viz.open")}
+            title={t("viz.open")}
+            onclick={() => (modal.visualizer = true)}><Icon name="fullscreen" size={16} /></button
           >
         </div>
         {#if showSpectrum && player.s.playing}
