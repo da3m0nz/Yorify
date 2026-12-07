@@ -369,3 +369,22 @@ fn checking_finds_a_cut_file_and_measures_range() {
     assert_eq!(yorify_lib::check::problems(&db).unwrap(), s.problems);
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn waveform_is_measured_and_cached() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-wave-{}", std::process::id()));
+    let src = yorify_lib::db::TrackSource {
+        file: lib.join("Pink Floyd/The Wall/CD1/01.flac").to_string_lossy().to_string(),
+        range: None,
+    };
+    let w = yorify_lib::waveform::waveform(&src, &tmp).unwrap();
+    assert_eq!(w.len(), yorify_lib::waveform::POINTS);
+    assert_eq!(*w.iter().max().unwrap(), 255);
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 1);
+    assert_eq!(yorify_lib::waveform::waveform(&src, &tmp).unwrap(), w);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

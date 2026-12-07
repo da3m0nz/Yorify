@@ -322,6 +322,13 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   return items;
 }
 
+/** Small interface preferences kept in this window's storage. */
+export const prefs = $state({ wave: localStorage.getItem("waveSeek") !== "0" });
+export function setWave(on: boolean) {
+  prefs.wave = on;
+  localStorage.setItem("waveSeek", on ? "1" : "0");
+}
+
 /** Checking files for damage and measuring dynamic range (runs in the background). */
 export const fileCheck = $state<{ progress: { done: number; total: number } | null; last: CheckSummary | null }>({
   progress: null,

@@ -23,7 +23,7 @@
   import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { num, t } from "../lib/i18n.svelte";
-  import { checkForUpdate, confirmAction, nav, player, RELEASES_URL, updates } from "../lib/state.svelte";
+  import { checkForUpdate, confirmAction, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
   import { layout, setFloating, setSidebar } from "../lib/layout.svelte";
   import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
@@ -204,6 +204,10 @@
           localStorage.setItem("tintNow", tintNow ? "1" : "0");
         }}
       />
+    </label>
+    <label class="setting">
+      <span>{t("settings.wave")}</span>
+      <input type="checkbox" class="toggle" checked={prefs.wave} onchange={(e) => setWave((e.target as HTMLInputElement).checked)} />
     </label>
   </section>
 

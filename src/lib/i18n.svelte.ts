@@ -86,6 +86,7 @@ const en = {
   "column.rating": "Rating",
   "column.path": "File",
   "column.dr": "DR",
+  "settings.wave": "Show the song's waveform in the seek bar",
   "check.menu": "Check files and measure DR",
   "check.title": "Check files",
   "check.text": "Plays every song through silently to find damaged or cut-off files, and measures each song's dynamic range (DR) on the way.",

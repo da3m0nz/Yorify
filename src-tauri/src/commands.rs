@@ -1208,3 +1208,17 @@ pub fn cancel_check(s: State<AppState>) {
 pub fn file_problems(s: State<AppState>) -> R<Vec<crate::check::Problem>> {
     crate::check::problems(&s.db).map_err(e)
 }
+
+/// The seek bar's waveform for a song (see waveform.rs).
+#[tauri::command]
+pub async fn waveform(s: State<'_, AppState>, id: i64) -> R<Option<Vec<u8>>> {
+    let Some(src) = s.db.track_source(id).map_err(e)? else {
+        return Ok(None);
+    };
+    let dir = s.covers_dir.parent().map(|p| p.join("waves")).unwrap_or_else(|| s.covers_dir.join("waves"));
+    tauri::async_runtime::spawn_blocking(move || {
+        std::panic::catch_unwind(|| crate::waveform::waveform(&src, &dir)).ok().flatten()
+    })
+    .await
+    .map_err(e)
+}

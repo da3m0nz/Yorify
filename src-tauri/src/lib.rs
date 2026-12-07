@@ -28,6 +28,7 @@ pub mod tags;
 pub mod tempo;
 mod tray;
 mod watcher;
+pub mod waveform;
 
 use db::Db;
 use player::Player;
@@ -308,6 +309,7 @@ pub fn run() {
             commands::undo_tags,
             commands::write_stats,
             commands::check_files,
+            commands::waveform,
             commands::cancel_check,
             commands::file_problems,
             commands::find_tags,
