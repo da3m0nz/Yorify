@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { appAction, keyState, loadKeys, runAction } from "./lib/keys.svelte";
+  import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { loadSkins } from "./lib/skins.svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -112,28 +114,25 @@
       }
       return;
     }
+    if (keyState.recording) return;
     const typing = (e.target as HTMLElement)?.closest("input, textarea, select");
-    const mod = e.metaKey || e.ctrlKey;
-    if (mod && e.key.toLowerCase() === "f") {
+    const action = appAction(e);
+    if (action === "search") {
       e.preventDefault();
       sidebar?.focusSearch();
     } else if (typing) {
       return;
-    } else if (e.code === "Space") {
+    } else if (action) {
       e.preventDefault();
-      player.toggle();
-    } else if (mod && e.key === "ArrowRight") player.next();
-    else if (mod && e.key === "ArrowLeft") player.prev();
-    else if (mod && e.key === "ArrowUp") {
-      e.preventDefault();
-      player.setVolume(Math.min(1, player.s.volume + 0.05));
-    } else if (mod && e.key === "ArrowDown") {
-      e.preventDefault();
-      player.setVolume(Math.max(0, player.s.volume - 0.05));
-    } else if (e.shiftKey && e.key === "ArrowRight") player.seek(Math.min(player.s.duration_ms, player.position + 10000));
-    else if (e.shiftKey && e.key === "ArrowLeft") player.seek(Math.max(0, player.position - 10000));
-    else if (e.altKey && e.key === "ArrowLeft") nav.back();
+      runAction(action);
+    } else if (e.altKey && e.key === "ArrowLeft") nav.back();
     else if (e.key === "Backspace" && nav.canBack) nav.back();
+  }
+
+  // Keys set in Settings; system-wide keys that need the window arrive as "shortcut".
+  if (!mini) {
+    loadKeys();
+    listen<string>("shortcut", (e) => runAction(e.payload));
   }
 </script>
 

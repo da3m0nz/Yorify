@@ -209,7 +209,7 @@ pub fn run() {
             if let Err(e) = tray::create(app.handle()) {
                 log::warn!("tray icon: {e}");
             }
-            tray::register_shortcuts(app.handle(), settings.global_shortcuts);
+            tray::register_shortcuts(app.handle(), settings.global_shortcuts, &settings.global_keys);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -295,6 +295,7 @@ pub fn run() {
             commands::lastfm_complete_auth,
             commands::lastfm_logout,
             commands::get_app_settings,
+            commands::default_app_settings,
             commands::set_app_settings,
             commands::platform,
             commands::move_in_playlist,

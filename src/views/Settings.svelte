@@ -17,6 +17,7 @@
 </script>
 
 <script lang="ts">
+  import KeyEditor from "../components/KeyEditor.svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "../lib/open";
@@ -83,7 +84,6 @@
   const saveApp = () => app && api.setAppSettings($state.snapshot(app));
   let platform = $state("");
   api.platform().then((p) => (platform = p));
-  const mods = $derived(platform === "macos" ? ["⌘", "⌥"] : ["Ctrl", "Alt"]);
 
   // ---- Last.fm
   let lastfm = $state<{ available: boolean; user: string | null } | null>(null);
@@ -462,27 +462,12 @@
         <span>{t("settings.globalShortcuts")}</span>
         <input type="checkbox" class="toggle" bind:checked={app.global_shortcuts} onchange={saveApp} />
       </label>
-      {#if app.global_shortcuts}
-        <p class="hint">{t("settings.globalShortcutsText")}</p>
-        <dl class="keys">
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>P</kbd></dt><dd>{t("key.playPause")}</dd>
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.nextPrev")}</dd>
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>Y</kbd></dt><dd>{t("key.showApp")}</dd>
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>M</kbd></dt><dd>{t("key.mini")}</dd>
-        </dl>
-      {/if}
     </section>
   {/if}
 
   <section>
     <h2>{t("settings.shortcuts")}</h2>
-    <dl class="keys">
-      <dt><kbd>Space</kbd></dt><dd>{t("key.playPause")}</dd>
-      <dt><kbd>⌘/Ctrl</kbd> <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.nextPrev")}</dd>
-      <dt><kbd>⇧</kbd> <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.seek")}</dd>
-      <dt><kbd>⌘/Ctrl</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>{t("key.volume")}</dd>
-      <dt><kbd>⌘/Ctrl</kbd> <kbd>F</kbd></dt><dd>{t("key.search")}</dd>
-    </dl>
+    {#if app}<KeyEditor bind:app />{/if}
   </section>
 
   <section>
@@ -663,32 +648,5 @@
   }
   .toggle:checked::after {
     transform: translateX(16px);
-  }
-  .keys {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 8px 24px;
-    margin: 8px 0 0;
-    color: var(--text-2);
-    font-size: 13px;
-  }
-  .keys dt {
-    direction: ltr;
-    text-align: start;
-  }
-  .keys dd {
-    margin: 0;
-  }
-  kbd {
-    display: inline-block;
-    min-width: 24px;
-    padding: 1px 6px;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    font-family: inherit;
-    font-size: 12px;
-    text-align: center;
-    color: var(--text);
   }
 </style>

@@ -183,6 +183,9 @@ export interface Devices {
 export interface AppSettings {
   close_to_tray: boolean;
   global_shortcuts: boolean;
+  /** Action → key combination, like "Ctrl+Alt+KeyP". */
+  global_keys: Record<string, string>;
+  app_keys: Record<string, string>;
 }
 export interface Group {
   key: string;
@@ -475,6 +478,7 @@ export const api = {
   lastfmLogout: () => invoke<void>("lastfm_logout"),
 
   appSettings: () => invoke<AppSettings>("get_app_settings"),
+  defaultAppSettings: () => invoke<AppSettings>("default_app_settings"),
   setAppSettings: (settings: AppSettings) => invoke<void>("set_app_settings", { settings }),
   platform: () => invoke<string>("platform"),
   updateTray: (text: string, playing: boolean, labels: Record<string, string>) =>

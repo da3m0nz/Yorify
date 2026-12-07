@@ -1115,13 +1115,40 @@ pub struct AppSettings {
     /// Closing the window keeps Yorify playing in the menu bar / tray.
     pub close_to_tray: bool,
     pub global_shortcuts: bool,
+    /// Action → key combination ("Ctrl+Alt+KeyP", key names as in KeyboardEvent.code).
+    /// System-wide keys work while Yorify is in the background.
+    pub global_keys: std::collections::BTreeMap<String, String>,
+    /// Keys inside the Yorify window.
+    pub app_keys: std::collections::BTreeMap<String, String>,
+}
+
+fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    pairs.iter().map(|(a, k)| (a.to_string(), k.to_string())).collect()
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
+        let (m, cmd) = if cfg!(target_os = "macos") { ("Super+Alt", "Super") } else { ("Ctrl+Alt", "Ctrl") };
         AppSettings {
             close_to_tray: true,
             global_shortcuts: true,
+            global_keys: keys(&[
+                ("playPause", &format!("{m}+KeyP")),
+                ("next", &format!("{m}+ArrowRight")),
+                ("prev", &format!("{m}+ArrowLeft")),
+                ("showApp", &format!("{m}+KeyY")),
+                ("mini", &format!("{m}+KeyM")),
+            ]),
+            app_keys: keys(&[
+                ("playPause", "Space"),
+                ("next", &format!("{cmd}+ArrowRight")),
+                ("prev", &format!("{cmd}+ArrowLeft")),
+                ("volumeUp", &format!("{cmd}+ArrowUp")),
+                ("volumeDown", &format!("{cmd}+ArrowDown")),
+                ("seekForward", "Shift+ArrowRight"),
+                ("seekBack", "Shift+ArrowLeft"),
+                ("search", &format!("{cmd}+KeyF")),
+            ]),
         }
     }
 }
@@ -1133,6 +1160,11 @@ pub fn app_settings(db: &crate::db::Db) -> AppSettings {
 }
 
 #[tauri::command]
+pub fn default_app_settings() -> AppSettings {
+    AppSettings::default()
+}
+
+#[tauri::command]
 pub fn get_app_settings(s: State<AppState>) -> AppSettings {
     app_settings(&s.db)
 }
@@ -1141,7 +1173,10 @@ pub fn get_app_settings(s: State<AppState>) -> AppSettings {
 pub fn set_app_settings(s: State<AppState>, app: AppHandle, settings: AppSettings) -> R<()> {
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
-    crate::tray::register_shortcuts(&app, settings.global_shortcuts);
+    let failed = crate::tray::register_shortcuts(&app, settings.global_shortcuts, &settings.global_keys);
+    if !failed.is_empty() {
+        return Err(format!("Another app already uses {}.", failed.join(", ")));
+    }
     Ok(())
 }
 

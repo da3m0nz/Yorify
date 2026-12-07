@@ -8,7 +8,7 @@ use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 const TRAY_ID: &str = "yorify";
 
@@ -260,47 +260,87 @@ pub fn show_main_window(app: AppHandle) {
     show_main(&app);
 }
 
-/// System-wide shortcuts (⌘⌥ on macOS, Ctrl+Alt elsewhere), the same keys as YoRHa FM:
-/// P play/pause, → next, ← previous, Y show Yorify, M mini player.
+/// Which action each registered system-wide shortcut runs (by shortcut id).
+static KEYMAP: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// Runs an action from a system-wide shortcut. Playback goes straight to the
+/// player; the rest (volume, favorite…) is done by the main window.
+fn run_action(app: &AppHandle, action: &str) {
+    match action {
+        "playPause" => send(app, Cmd::Toggle),
+        "next" => send(app, Cmd::Next),
+        "prev" => send(app, Cmd::Prev),
+        "seekForward" => send(app, Cmd::SeekBy(10_000)),
+        "seekBack" => send(app, Cmd::SeekBy(-10_000)),
+        "showApp" => show_main(app),
+        "mini" => toggle_mini(app),
+        other => {
+            let _ = tauri::Emitter::emit_to(app, "main", "shortcut", other);
+        }
+    }
+}
+
+/// System-wide shortcuts. The defaults (⌘⌥ on macOS, Ctrl+Alt elsewhere) are the
+/// same keys as YoRHa FM: P play/pause, → next, ← previous, Y show Yorify, M mini player.
 pub fn shortcuts_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
                 return;
             }
-            match shortcut.key {
-                Code::KeyP => send(app, Cmd::Toggle),
-                Code::ArrowRight => send(app, Cmd::Next),
-                Code::ArrowLeft => send(app, Cmd::Prev),
-                Code::KeyY => show_main(app),
-                Code::KeyM => toggle_mini(app),
-                _ => {}
+            let action = KEYMAP
+                .lock()
+                .ok()
+                .and_then(|m| m.iter().find(|(id, _)| *id == shortcut.id()).map(|(_, a)| a.clone()));
+            if let Some(a) = action {
+                run_action(app, &a);
             }
         })
         .build()
 }
 
-pub fn register_shortcuts(app: &AppHandle, on: bool) {
+/// Registers the system-wide keys; returns the combinations another app already holds.
+pub fn register_shortcuts(app: &AppHandle, on: bool, keys: &std::collections::BTreeMap<String, String>) -> Vec<String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
+    let mut map = KEYMAP.lock().unwrap_or_else(|e| e.into_inner());
+    map.clear();
+    let mut failed = vec![];
     if !on {
-        return;
+        return failed;
     }
-    let mods = if cfg!(target_os = "macos") {
-        Modifiers::SUPER | Modifiers::ALT
-    } else {
-        Modifiers::CONTROL | Modifiers::ALT
-    };
-    for code in [
-        Code::KeyP,
-        Code::ArrowRight,
-        Code::ArrowLeft,
-        Code::KeyY,
-        Code::KeyM,
-    ] {
+    for (action, combo) in keys {
+        if combo.is_empty() {
+            continue;
+        }
+        let Ok(sc) = combo.parse::<Shortcut>() else {
+            log::warn!("global shortcut {combo}: not a key combination");
+            continue;
+        };
         // Another app may already use a combination; the others still work.
-        if let Err(e) = gs.register(Shortcut::new(Some(mods), code)) {
-            log::warn!("global shortcut {code:?}: {e}");
+        match gs.register(sc) {
+            Ok(()) => map.push((sc.id(), action.clone())),
+            Err(e) => {
+                log::warn!("global shortcut {combo}: {e}");
+                failed.push(combo.clone());
+            }
+        }
+    }
+    failed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shortcut;
+
+    #[test]
+    fn default_keys_parse() {
+        let s = crate::commands::default_app_settings();
+        for combo in s.global_keys.values().chain(s.app_keys.values()) {
+            assert!(combo.parse::<Shortcut>().is_ok(), "{combo}");
+        }
+        for combo in ["Super+Alt+KeyP", "Ctrl+Shift+Digit1", "Alt+Space", "Ctrl+Alt+MediaPlayPause", "Shift+F5"] {
+            assert!(combo.parse::<Shortcut>().is_ok(), "{combo}");
         }
     }
 }
