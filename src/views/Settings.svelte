@@ -83,6 +83,8 @@
   api.appSettings().then((a) => (app = a));
   const saveApp = () => app && api.setAppSettings($state.snapshot(app));
   let platform = $state("");
+  let ffmpeg = $state(false);
+  api.ffmpegFound().then((f) => (ffmpeg = f));
   api.platform().then((p) => (platform = p));
 
   // ---- Last.fm
@@ -165,6 +167,7 @@
         <span class="hint">{t("tools.text")}</span>
         <button class="btn" onclick={() => nav.go({ name: "tools" })}>{t("tools.open")}</button>
       </div>
+      <p class="hint">{ffmpeg ? t("settings.ffmpegFound") : t("settings.ffmpegMissing")}</p>
     </section>
   {/if}
 

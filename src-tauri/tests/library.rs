@@ -494,3 +494,51 @@ fn a_cue_sheet_inside_the_tags_splits_the_file() {
     assert!(p[0].0.ends_with("whole.flac"), "{p:?}");
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn formats_through_ffmpeg() {
+    if yorify_lib::ffmpeg::tools().is_none() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("yorify-ffmpeg-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    for (name, codec) in [("a.tta", "tta"), ("b.wma", "wmav2"), ("c.ac3", "ac3"), ("d.mka", "flac")] {
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=5:sample_rate=44100"])
+            .args(["-ac", "2", "-c:a", codec, "-metadata", "title=Tone", "-metadata", "artist=Tester", "-metadata", "album=Formats"])
+            .arg(music.join(name))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "{name}");
+    }
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    let s = scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    assert_eq!(s.found, 4);
+    let rows: Vec<(String, String, String, i64, String)> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT path, title, artist, duration_ms, codec FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(Result::unwrap).collect()
+    };
+    println!("{rows:?}");
+    for (path, title, artist, ms, _) in &rows {
+        // Raw AC3 has no tags; the others do.
+        if !path.ends_with(".ac3") {
+            assert_eq!((title.as_str(), artist.as_str()), ("Tone", "Tester"), "{path}");
+        }
+        assert!((*ms - 5000).abs() < 200, "{path}: {ms}");
+        // Decodes to the end, and seeks.
+        let mut f = AudioFile::open(std::path::Path::new(path)).unwrap();
+        let rate = f.sample_rate() as usize;
+        let n = (&mut f).count() / f.channels() as usize;
+        assert!((n as i64 - 5 * rate as i64).abs() < rate as i64 / 5, "{path}: {n}");
+        f.try_seek(std::time::Duration::from_secs(4)).unwrap();
+        let rest = (&mut f).count() / f.channels() as usize;
+        assert!((rest as i64 - rate as i64).abs() < rate as i64 / 5, "{path}: {rest}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

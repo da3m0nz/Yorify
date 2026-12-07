@@ -483,6 +483,7 @@ export const api = {
   canUndoTags: () => invoke<boolean>("can_undo_tags"),
   writeStats: (ids: number[], what: { replaygain: boolean; rating: boolean }) =>
     invoke<{ saved: number; failed: [string, string][] }>("write_stats", { ids, what }),
+  ffmpegFound: () => invoke<boolean>("ffmpeg_found"),
   waveform: (id: number) => invoke<number[] | null>("waveform", { id }),
   checkFiles: (ids: number[] | null) => invoke<void>("check_files", { ids }),
   cancelCheck: () => invoke<void>("cancel_check"),

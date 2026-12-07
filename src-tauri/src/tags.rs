@@ -74,7 +74,10 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let editable = !matches!(ext.as_str(), "dsf" | "dff") && !crate::cue::is_virtual(&path);
+            // DSD tags, CUE songs and files only ffmpeg reads are left alone.
+            let editable = !matches!(ext.as_str(), "dsf" | "dff")
+                && !crate::cue::is_virtual(&path)
+                && !crate::ffmpeg::handles(Path::new(&path));
             let (extra, custom) = if editable { read_extra(Path::new(&path)) } else { Default::default() };
             Ok(TagFields {
                 id: r.get(0)?,
@@ -446,7 +449,7 @@ pub fn edit_each(
         if !f.editable {
             result
                 .failed
-                .push((name, "DSD files can't be edited".into()));
+                .push((name, "Yorify can't change this kind of file".into()));
             continue;
         }
         if let Some((album, _, _)) = db.album_pos(f.id) {
@@ -701,8 +704,8 @@ pub fn write_stats(
             result.failed.push((name, "songs from a CUE sheet share one file".into()));
             continue;
         }
-        if scanner::is_dsd(p) {
-            result.failed.push((name, "DSD files can't be edited".into()));
+        if scanner::is_dsd(p) || crate::ffmpeg::handles(p) {
+            result.failed.push((name, "Yorify can't change this kind of file".into()));
             continue;
         }
         let write = || -> Result<(), String> {

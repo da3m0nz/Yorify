@@ -59,6 +59,7 @@ impl AudioFile {
             "ape" => Box::new(ApePcm::open(path)?),
             "dsf" => Box::new(DsfPcm::open(path)?),
             "dff" => Box::new(DffPcm::open(path)?),
+            _ if crate::ffmpeg::handles(path) => Box::new(crate::ffmpeg::Stream::open(path)?),
             _ => Box::new(SymPcm::open(path)?),
         };
         let mut f = AudioFile {
@@ -599,6 +600,24 @@ impl Pcm for DsfPcm {
         self.dec.reset();
         let landed = self.dec.output_frames(block * self.block as u64 * 8);
         Ok(frame - landed)
+    }
+}
+
+impl Pcm for crate::ffmpeg::Stream {
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn total_frames(&self) -> Option<u64> {
+        self.total
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        crate::ffmpeg::Stream::read(self, out)
+    }
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        crate::ffmpeg::Stream::seek(self, frame)
     }
 }
 

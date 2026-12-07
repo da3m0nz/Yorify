@@ -252,6 +252,10 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
         cuesheet: None,
     };
 
+    if read_tags && crate::ffmpeg::handles(path) {
+        ffmpeg_meta(path, &mut m);
+        return finish_meta(path, m);
+    }
     let dsd = read_tags && is_dsd(path);
     let parsed = if dsd {
         match dsd_tagged(path) {
@@ -310,6 +314,10 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
             }
         }
     }
+    finish_meta(path, m)
+}
+
+fn finish_meta(path: &Path, mut m: TrackMeta) -> TrackMeta {
     if m.album.is_empty() {
         // Fall back to the folder name, which is usually the album name.
         m.album = album_dir(path)
@@ -319,6 +327,39 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
     }
     m.album_id = album_key(path, &m.album, m.album_artist.as_deref());
     m
+}
+
+/// Properties and tags of a file only ffmpeg can read.
+fn ffmpeg_meta(path: &Path, m: &mut TrackMeta) {
+    let Some(info) = crate::ffmpeg::probe(path) else { return };
+    m.duration_ms = info.duration_ms;
+    m.sample_rate = Some(info.sample_rate as i64);
+    m.channels = Some(info.channels as i64);
+    m.bit_depth = info.bit_depth;
+    m.bitrate = info.bitrate;
+    m.codec = Some(info.codec.clone());
+    let tag = |keys: &[&str]| keys.iter().find_map(|k| info.tags.get(*k)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let number = |keys: &[&str]| tag(keys).and_then(|v| v.split('/').next().and_then(|n| n.trim().parse::<i64>().ok()));
+    if let Some(t) = tag(&["title"]) {
+        m.title = t;
+    }
+    if let Some(a) = tag(&["artist", "author"]) {
+        m.artist = a;
+    }
+    m.album = tag(&["album", "wm/albumtitle"]).unwrap_or_default();
+    m.album_artist = tag(&["album_artist", "albumartist", "album artist", "wm/albumartist"]);
+    m.genre = tag(&["genre", "wm/genre"]);
+    m.year = tag(&["date", "year", "wm/year"]).and_then(|d| d.get(..4).and_then(|y| y.parse().ok())).filter(|y: &i64| *y > 0);
+    m.track_no = number(&["track", "tracknumber", "wm/tracknumber"]);
+    m.disc_no = number(&["disc", "discnumber", "wm/partofset"]);
+    let gain = |k: &str| tag(&[k]).and_then(|v| v.trim_end_matches("dB").trim().parse::<f64>().ok());
+    m.rg = [
+        gain("replaygain_track_gain"),
+        gain("replaygain_track_peak"),
+        gain("replaygain_album_gain"),
+        gain("replaygain_album_peak"),
+    ];
+    m.cuesheet = tag(&["cuesheet"]).filter(|c| c.contains("TRACK"));
 }
 
 /// Songs of a CUE sheet: the file's own properties and tags, with titles,
@@ -432,11 +473,12 @@ fn cue_items(
     out
 }
 
-fn is_audio(path: &Path) -> bool {
+pub fn is_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(|e| AUDIO_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
+        || (crate::ffmpeg::handles(path) && crate::ffmpeg::tools().is_some())
 }
 
 fn file_stamp(md: &std::fs::Metadata) -> (i64, i64) {

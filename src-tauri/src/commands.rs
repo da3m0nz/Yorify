@@ -827,12 +827,7 @@ pub async fn add_paths(s: State<'_, AppState>, app: AppHandle, paths: Vec<String
             if path.is_dir() {
                 db.add_folder(p).map_err(e)?;
                 folders += 1;
-            } else if path
-                .extension()
-                .and_then(|x| x.to_str())
-                .map(|x| scanner::AUDIO_EXTS.contains(&x.to_ascii_lowercase().as_str()))
-                .unwrap_or(false)
-            {
+            } else if scanner::is_audio(path) {
                 files.push(p.clone());
             }
         }
@@ -1276,4 +1271,10 @@ pub async fn waveform(s: State<'_, AppState>, id: i64) -> R<Option<Vec<u8>>> {
     })
     .await
     .map_err(e)
+}
+
+/// Whether ffmpeg is installed (for the formats Yorify can't decode itself).
+#[tauri::command]
+pub fn ffmpeg_found() -> bool {
+    crate::ffmpeg::tools().is_some()
 }

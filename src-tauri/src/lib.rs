@@ -6,6 +6,7 @@ pub mod cue;
 pub mod db;
 pub mod decoder;
 pub mod eq;
+pub mod ffmpeg;
 pub mod fx;
 pub mod lastfm;
 pub mod listening;
@@ -313,6 +314,7 @@ pub fn run() {
             commands::write_stats,
             commands::check_files,
             commands::waveform,
+            commands::ffmpeg_found,
             commands::cancel_check,
             commands::file_problems,
             commands::find_tags,
