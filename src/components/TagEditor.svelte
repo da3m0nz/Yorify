@@ -6,6 +6,8 @@
   import { library, modal, nav, player, toast } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
   import Modal from "./Modal.svelte";
+  import BulkTagger from "./BulkTagger.svelte";
+  import AlbumLookup from "./AlbumLookup.svelte";
 
   let { ids }: { ids: number[] } = $props();
 
@@ -28,6 +30,13 @@
   // Fill from file names.
   let fillOpen = $state(false);
   let pattern = $state(localStorage.getItem("fillPattern") || "{track} - {artist} - {title}");
+  // Batch changes and whole-album lookup.
+  let bulkOpen = $state(false);
+  let albumOpen = $state(false);
+  // Custom fields: name → value (mixed when the songs differ); edited ones are saved.
+  let customs = $state<{ name: string; value: string; mixed: boolean }[]>([]);
+  let customTouched = $state<Set<string>>(new Set());
+  let newField = $state("");
   // Online lookup.
   let choices = $state<TagChoice[] | null>(null);
   let searching = $state(false);
@@ -40,6 +49,11 @@
         mixed[f] = vals.size > 1;
         values[f] = vals.size === 1 ? [...vals][0] : "";
       }
+      const names = [...new Set(r.flatMap((x) => x.custom.map(([k]) => k.toUpperCase())))].sort();
+      customs = names.map((name) => {
+        const vals = new Set(r.map((x) => x.custom.find(([k]) => k.toUpperCase() === name)?.[1] ?? ""));
+        return { name, value: vals.size === 1 ? [...vals][0] : "", mixed: vals.size > 1 };
+      });
     });
     api.canUndoTags().then((u) => (canUndo = u));
   });
@@ -78,8 +92,47 @@
       // Untouched fields keep each file's own value.
       edit[f] = touched.has(f) ? values[f] : null;
     }
+    if (customTouched.size) edit.custom = customs.filter((c) => customTouched.has(c.name)).map((c) => [c.name, c.value]);
     try {
       await after(await api.editTags(ids, edit, cover));
+    } finally {
+      saving = false;
+    }
+  }
+
+  function setCustom(name: string, value: string) {
+    const c = customs.find((x) => x.name === name);
+    if (c) c.value = value;
+    customTouched = new Set(customTouched).add(name);
+  }
+
+  function addField() {
+    const name = newField.trim().toUpperCase().replace(/[^A-Z0-9_ ]/g, "");
+    if (!name || customs.some((c) => c.name === name)) return;
+    customs.push({ name, value: "", mixed: false });
+    newField = "";
+  }
+
+  async function applyEach(edits: [number, TagEdit][]) {
+    if (!edits.length) return;
+    saving = true;
+    try {
+      await after(await api.editTagsEach(edits));
+    } finally {
+      saving = false;
+    }
+  }
+
+  async function applyAlbum(edits: [number, TagEdit][], coverPath: string | null) {
+    if (!edits.length) return;
+    saving = true;
+    try {
+      const r = await api.editTagsEach(edits);
+      if (coverPath) {
+        await api.editTags(edits.map((e) => e[0]), {}, coverPath);
+        cover = coverPath;
+      }
+      await after(r);
     } finally {
       saving = false;
     }
@@ -170,11 +223,22 @@
   const hasDsd = $derived(rows.some((r) => !r.editable));
 </script>
 
-<Modal title={many ? t("tags.titleMany", { n: rows.length }) : t("tags.title")} wide={fillOpen || !!choices} onclose={() => (modal.tags = null)}>
+<Modal title={many ? t("tags.titleMany", { n: rows.length }) : t("tags.title")} wide={fillOpen || bulkOpen || albumOpen || !!choices} onclose={() => (modal.tags = null)}>
   <div class="tools">
     <button class="btn" disabled={searching} onclick={lookup}><Icon name="search" size={15} /> {searching ? t("tags.searching") : t("tags.findOnline")}</button>
     <button class="btn" aria-pressed={fillOpen} onclick={() => (fillOpen = !fillOpen)}>{t("tags.fromNames")}</button>
+    {#if many}
+      <button class="btn" aria-pressed={bulkOpen} onclick={() => (bulkOpen = !bulkOpen)}>{t("bulk.button")}</button>
+      <button class="btn" aria-pressed={albumOpen} onclick={() => (albumOpen = !albumOpen)}>{t("album.button")}</button>
+    {/if}
   </div>
+
+  {#if bulkOpen}
+    <BulkTagger {rows} busy={saving} onapply={applyEach} />
+  {/if}
+  {#if albumOpen}
+    <AlbumLookup {rows} album={values.album || rows[0]?.album || ""} artist={values.album_artist || values.artist || rows[0]?.artist || ""} busy={saving} onapply={applyAlbum} />
+  {/if}
 
   {#if choices}
     <div class="choices">
@@ -235,6 +299,17 @@
         </label>
       {/if}
     {/each}
+    {#each customs as c (c.name)}
+      <label class="half">
+        <span dir="ltr">{c.name}</span>
+        <input dir="auto" value={c.value} placeholder={c.mixed ? t("tags.mixed") : ""} oninput={(e) => setCustom(c.name, (e.target as HTMLInputElement).value)} />
+      </label>
+    {/each}
+    <div class="add-field">
+      <input dir="ltr" bind:value={newField} placeholder={t("tags.newField")} aria-label={t("tags.newField")} spellcheck="false"
+        onkeydown={(e) => { if (e.key === "Enter") { e.preventDefault(); addField(); } }} />
+      <button type="button" class="btn" disabled={!newField.trim()} onclick={addField}>{t("tags.addField")}</button>
+    </div>
     <div class="cover-row">
       <span>{t("tags.cover")}</span>
       <button type="button" class="btn" onclick={chooseCover}><Icon name="folder" size={16} /> {t("tags.chooseCover")}</button>
@@ -246,13 +321,22 @@
   {#snippet footer()}
     {#if canUndo}<button class="btn undo" disabled={saving} onclick={undo}>{t("tags.undo")}</button>{/if}
     <button class="btn" onclick={() => (modal.tags = null)}>{t("action.cancel")}</button>
-    <button class="btn primary" disabled={saving || (!touched.size && !cover)} onclick={save}>{t("action.save")}</button>
+    <button class="btn primary" disabled={saving || (!touched.size && !customTouched.size && !cover)} onclick={save}>{t("action.save")}</button>
   {/snippet}
 </Modal>
 
 <style>
+  .add-field {
+    grid-column: span 10;
+    display: flex;
+    gap: 8px;
+  }
+  .add-field input {
+    flex: 1;
+  }
   .tools {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 16px;
   }

@@ -4,6 +4,7 @@
   import { library, openMenu, player, startDrag, trackMenu } from "../lib/state.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackRow from "../components/TrackRow.svelte";
+  import { columnLabel, columns, COLUMNS, columnWidths, toggleColumn } from "../lib/columns.svelte";
 
   // Virtualised and paged: only ~30 rows exist in the DOM and pages of 200 rows
   // are fetched on demand, so 100k songs cost the same as 100.
@@ -110,6 +111,13 @@
           <option value="bitrate">{t("sort.bitrate")}</option>
           <option value="format">{t("sort.format")}</option>
         </select>
+        <button
+          class="btn"
+          aria-haspopup="menu"
+          onclick={(e) =>
+            openMenu(e, COLUMNS.map((c) => ({ label: columnLabel(c.id), checked: columns.list.includes(c.id), action: () => toggleColumn(c.id) })))}
+          ><Icon name="sliders" size={16} /> {t("column.button")}</button
+        >
       </div>
     </div>
     <div class="filters" role="group" aria-label={t("filter.label")}>
@@ -133,6 +141,21 @@
       <button class="chip" class:on={filter.favorites} aria-pressed={!!filter.favorites} onclick={() => toggle("favorites")}>{t("filter.favorites")}</button>
       {#if filtered}<button class="chip clear" onclick={() => (filter = {})}>{t("filter.clear")}</button>{/if}
     </div>
+    <div class="head-row" role="presentation" style:grid-template-columns="40px minmax(0, 1.4fr) minmax(0, 1fr) {columnWidths(columns.list)} 36px 56px">
+      <span class="end">#</span>
+      <button class:on={sort === "title"} onclick={() => (sort = "title")}>{t("sort.title")}</button>
+      <button class:on={sort === "album"} onclick={() => (sort = "album")}>{t("sort.album")}</button>
+      {#each columns.list as c (c)}
+        {@const k = COLUMNS.find((x) => x.id === c)!}
+        {#if k.sort}
+          <button class:end={k.end} class:on={sort === k.sort} onclick={() => (sort = k.sort!)}>{columnLabel(c)}</button>
+        {:else}
+          <span class:end={k.end}>{columnLabel(c)}</span>
+        {/if}
+      {/each}
+      <span></span>
+      <button class="end" class:on={sort === "duration"} onclick={() => (sort = "duration")}>{t("column.length")}</button>
+    </div>
   </div>
   <div class="list" style="height:{total * ROW}px">
     {#each rows as r (r.i)}
@@ -143,6 +166,7 @@
             track={t}
             num={r.i + 1}
             showCover
+            columns={columns.list}
             selected={selected.has(r.i)}
             onplay={() => playFrom(r.i)}
             onselect={(e) => select(r.i, e)}
@@ -210,6 +234,36 @@
   }
   .chip-select.on {
     border-color: var(--accent);
+  }
+  .head-row {
+    display: grid;
+    align-items: center;
+    gap: 12px;
+    height: 32px;
+    margin: 0 20px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border, var(--bg-active));
+    font-size: 12px;
+    color: var(--text-3);
+  }
+  .head-row > * {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: start;
+    font-size: 12px;
+    color: inherit;
+  }
+  .head-row button:hover,
+  .head-row .on {
+    color: var(--text);
+  }
+  .head-row .on {
+    font-weight: 600;
+  }
+  .head-row .end {
+    text-align: end;
   }
   .list {
     position: relative;

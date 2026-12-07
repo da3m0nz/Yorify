@@ -226,16 +226,49 @@ pub struct SearchResult {
     tracks: Vec<Track>,
     albums: Vec<Album>,
     artists: Vec<Artist>,
+    /// The query was an expression ("genre is jazz and year > 1990").
+    expression: bool,
 }
 
 #[tauri::command]
 pub fn search(s: State<AppState>, q: String) -> R<SearchResult> {
+    if let Some((filter, args)) = crate::query::parse(&q, crate::db::now_secs()) {
+        let (tracks, albums) = s.db.query_tracks(&filter, args).map_err(e)?;
+        return Ok(SearchResult {
+            tracks,
+            albums,
+            artists: vec![],
+            expression: true,
+        });
+    }
     let (tracks, albums, artists) = s.db.search(&q).map_err(e)?;
     Ok(SearchResult {
         tracks,
         albums,
         artists,
+        expression: false,
     })
+}
+
+#[derive(Serialize)]
+pub struct BrowseNode {
+    value: String,
+    count: i64,
+}
+
+#[tauri::command]
+pub fn browse_children(s: State<AppState>, levels: Vec<String>, path: Vec<String>) -> R<Vec<BrowseNode>> {
+    Ok(s.db
+        .browse_children(&levels, &path)
+        .map_err(e)?
+        .into_iter()
+        .map(|(value, count)| BrowseNode { value, count })
+        .collect())
+}
+
+#[tauri::command]
+pub fn browse_tracks(s: State<AppState>, levels: Vec<String>, path: Vec<String>) -> R<Vec<Track>> {
+    s.db.browse_tracks(&levels, &path).map_err(e)
 }
 
 #[tauri::command]
@@ -794,12 +827,7 @@ pub async fn add_paths(s: State<'_, AppState>, app: AppHandle, paths: Vec<String
             if path.is_dir() {
                 db.add_folder(p).map_err(e)?;
                 folders += 1;
-            } else if path
-                .extension()
-                .and_then(|x| x.to_str())
-                .map(|x| scanner::AUDIO_EXTS.contains(&x.to_ascii_lowercase().as_str()))
-                .unwrap_or(false)
-            {
+            } else if scanner::is_audio(path) {
                 files.push(p.clone());
             }
         }
@@ -909,6 +937,26 @@ pub async fn undo_tags(s: State<'_, AppState>, app: AppHandle) -> R<crate::tags:
         .map_err(e)??;
     let _ = app.emit("library-changed", ());
     Ok(r)
+}
+
+#[tauri::command]
+pub async fn find_releases(album: String, artist: String) -> R<Vec<crate::online::ReleaseChoice>> {
+    crate::online::find_releases(&album, &artist).await
+}
+
+#[tauri::command]
+pub async fn release_tracks(id: String) -> R<crate::online::ReleaseDetail> {
+    crate::online::release(&id).await
+}
+
+/// Saves a release's front cover to a temporary file, for the tag editor to write.
+#[tauri::command]
+pub async fn release_cover(id: String) -> R<String> {
+    let bytes = crate::online::release_cover(&id).await?;
+    let ext = if bytes.starts_with(&[0x89, b'P', b'N', b'G']) { "png" } else { "jpg" };
+    let path = std::env::temp_dir().join(format!("yorify-release-{}.{ext}", id.replace(|c: char| !c.is_ascii_alphanumeric(), "")));
+    std::fs::write(&path, bytes).map_err(e)?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[tauri::command]
@@ -1082,13 +1130,40 @@ pub struct AppSettings {
     /// Closing the window keeps Yorify playing in the menu bar / tray.
     pub close_to_tray: bool,
     pub global_shortcuts: bool,
+    /// Action → key combination ("Ctrl+Alt+KeyP", key names as in KeyboardEvent.code).
+    /// System-wide keys work while Yorify is in the background.
+    pub global_keys: std::collections::BTreeMap<String, String>,
+    /// Keys inside the Yorify window.
+    pub app_keys: std::collections::BTreeMap<String, String>,
+}
+
+fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    pairs.iter().map(|(a, k)| (a.to_string(), k.to_string())).collect()
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
+        let (m, cmd) = if cfg!(target_os = "macos") { ("Super+Alt", "Super") } else { ("Ctrl+Alt", "Ctrl") };
         AppSettings {
             close_to_tray: true,
             global_shortcuts: true,
+            global_keys: keys(&[
+                ("playPause", &format!("{m}+KeyP")),
+                ("next", &format!("{m}+ArrowRight")),
+                ("prev", &format!("{m}+ArrowLeft")),
+                ("showApp", &format!("{m}+KeyY")),
+                ("mini", &format!("{m}+KeyM")),
+            ]),
+            app_keys: keys(&[
+                ("playPause", "Space"),
+                ("next", &format!("{cmd}+ArrowRight")),
+                ("prev", &format!("{cmd}+ArrowLeft")),
+                ("volumeUp", &format!("{cmd}+ArrowUp")),
+                ("volumeDown", &format!("{cmd}+ArrowDown")),
+                ("seekForward", "Shift+ArrowRight"),
+                ("seekBack", "Shift+ArrowLeft"),
+                ("search", &format!("{cmd}+KeyF")),
+            ]),
         }
     }
 }
@@ -1100,6 +1175,11 @@ pub fn app_settings(db: &crate::db::Db) -> AppSettings {
 }
 
 #[tauri::command]
+pub fn default_app_settings() -> AppSettings {
+    AppSettings::default()
+}
+
+#[tauri::command]
 pub fn get_app_settings(s: State<AppState>) -> AppSettings {
     app_settings(&s.db)
 }
@@ -1108,7 +1188,10 @@ pub fn get_app_settings(s: State<AppState>) -> AppSettings {
 pub fn set_app_settings(s: State<AppState>, app: AppHandle, settings: AppSettings) -> R<()> {
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
-    crate::tray::register_shortcuts(&app, settings.global_shortcuts);
+    let failed = crate::tray::register_shortcuts(&app, settings.global_shortcuts, &settings.global_keys);
+    if !failed.is_empty() {
+        return Err(format!("Another app already uses {}.", failed.join(", ")));
+    }
     Ok(())
 }
 
@@ -1121,4 +1204,77 @@ pub fn platform() -> &'static str {
 #[tauri::command]
 pub fn move_in_playlist(s: State<AppState>, id: i64, from: usize, to: usize) -> R<()> {
     s.db.move_in_playlist(id, from, to).map_err(e)
+}
+
+/// Writes ReplayGain, ratings and play counts from the library into the files.
+#[tauri::command]
+pub async fn write_stats(
+    s: State<'_, AppState>,
+    app: AppHandle,
+    ids: Vec<i64>,
+    what: crate::tags::StatsWrite,
+) -> R<crate::tags::EditResult> {
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || crate::tags::write_stats(&db, &covers, &ids, what).map_err(e))
+        .await
+        .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}
+
+// ---------------- checking files ----------------
+
+/// Decodes songs in the background to find damaged ones and measure dynamic range.
+/// Reports with "check-progress" and "check-done" (a Summary).
+#[tauri::command]
+pub fn check_files(s: State<AppState>, app: AppHandle, ids: Option<Vec<i64>>) -> R<()> {
+    if s.checking.swap(true, Ordering::SeqCst) {
+        return Err("A check is already running.".into());
+    }
+    s.check_cancel.store(false, Ordering::SeqCst);
+    let db = s.db.clone();
+    let running = s.checking.clone();
+    let cancel = s.check_cancel.clone();
+    std::thread::spawn(move || {
+        let app2 = app.clone();
+        let progress = move |p: crate::check::Progress| {
+            let _ = app2.emit("check-progress", p);
+        };
+        let r = crate::check::check(&db, ids, &cancel, &progress).unwrap_or_default();
+        running.store(false, Ordering::SeqCst);
+        let _ = app.emit("check-done", r);
+        let _ = app.emit("library-changed", ());
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn cancel_check(s: State<AppState>) {
+    s.check_cancel.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn file_problems(s: State<AppState>) -> R<Vec<crate::check::Problem>> {
+    crate::check::problems(&s.db).map_err(e)
+}
+
+/// The seek bar's waveform for a song (see waveform.rs).
+#[tauri::command]
+pub async fn waveform(s: State<'_, AppState>, id: i64) -> R<Option<Vec<u8>>> {
+    let Some(src) = s.db.track_source(id).map_err(e)? else {
+        return Ok(None);
+    };
+    let dir = s.covers_dir.parent().map(|p| p.join("waves")).unwrap_or_else(|| s.covers_dir.join("waves"));
+    tauri::async_runtime::spawn_blocking(move || {
+        std::panic::catch_unwind(|| crate::waveform::waveform(&src, &dir)).ok().flatten()
+    })
+    .await
+    .map_err(e)
+}
+
+/// Whether ffmpeg is installed (for the formats Yorify can't decode itself).
+#[tauri::command]
+pub fn ffmpeg_found() -> bool {
+    crate::ffmpeg::tools().is_some()
 }

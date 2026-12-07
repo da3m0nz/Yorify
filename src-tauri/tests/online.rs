@@ -55,3 +55,17 @@ fn lyrics_and_artwork() {
             .is_err());
     });
 }
+
+#[test]
+#[ignore]
+fn album_from_musicbrainz() {
+    tauri::async_runtime::block_on(async {
+        let found = online::find_releases("The Dark Side of the Moon", "Pink Floyd").await.unwrap();
+        println!("{} releases, first: {:?}", found.len(), found.first());
+        let r = found.iter().find(|r| r.tracks == 10).expect("a 10-song edition");
+        let d = online::release(&r.id).await.unwrap();
+        println!("{} songs, genre {:?}, first {:?}", d.tracks.len(), d.genre, d.tracks.first());
+        assert_eq!(d.tracks.len(), 10);
+        assert!(d.tracks.iter().any(|t| t.title.contains("Money")));
+    });
+}

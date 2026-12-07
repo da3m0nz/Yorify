@@ -2,7 +2,7 @@
   import { api } from "../lib/api";
   import { isHiRes, quality, time } from "../lib/format";
   import { name, num, t } from "../lib/i18n.svelte";
-  import { nav, openMenu, panel, playbackMenu, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
+  import { nav, openMenu, panel, playbackMenu, player, prefs, togglePanel, toggleFavorite } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import Slider from "./Slider.svelte";
@@ -11,6 +11,20 @@
   const tr = $derived(player.track);
   const s = $derived(player.s);
   let lastVolume = 0.8;
+  // The seek bar's waveform, fetched once per song.
+  let wave = $state<number[] | null>(null);
+  $effect(() => {
+    const id = tr?.id;
+    wave = null;
+    if (id == null || !prefs.wave) return;
+    // Wait a moment: skipping through songs shouldn't decode each one.
+    const timer = setTimeout(() => {
+      api.waveform(id).then((w) => {
+        if (player.track?.id === id) wave = w;
+      });
+    }, 400);
+    return () => clearTimeout(timer);
+  });
   const pillLabel = $derived(
     [
       s.stop_after ? t("sleep.endOfSong") : s.sleep_ms ? t("sleep.left", { n: Math.ceil(s.sleep_ms / 60000) }) : "",
@@ -87,6 +101,7 @@
         value={player.position}
         max={s.duration_ms || 1}
         step={5000}
+        {wave}
         onstart={() => (player.scrubbing = true)}
         oninput={(v) => (player.position = v)}
         onchange={(v) => {

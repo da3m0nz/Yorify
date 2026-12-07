@@ -67,6 +67,10 @@ pub struct TrackMeta {
     pub rg: [Option<f64>; 4],
     /// For a CUE track: its range of the file in 1/75 s (end 0: to the end of the file).
     pub cue: Option<(i64, i64)>,
+    /// Rating (0 to 5 stars) and play count from the file's tags.
+    pub stats: (i64, i64),
+    /// A CUE sheet inside the file's tags (CUESHEET), which splits it into songs.
+    pub cuesheet: Option<String>,
 }
 
 /// Stable 64-bit FNV-1a hash (must not change between versions: it names cached covers).
@@ -189,7 +193,7 @@ fn dsd_tagged(path: &Path) -> Option<(u32, u16, u64, Option<TaggedFile>)> {
     Some((rate, channels, samples, tags))
 }
 
-fn is_dsd(path: &Path) -> bool {
+pub fn is_dsd(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(|e| e.eq_ignore_ascii_case("dsf") || e.eq_ignore_ascii_case("dff"))
@@ -243,9 +247,15 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
         codec: None,
         album_id: 0,
         rg: [None; 4],
+        stats: (0, 0),
         cue: None,
+        cuesheet: None,
     };
 
+    if read_tags && crate::ffmpeg::handles(path) {
+        ffmpeg_meta(path, &mut m);
+        return finish_meta(path, m);
+    }
     let dsd = read_tags && is_dsd(path);
     let parsed = if dsd {
         match dsd_tagged(path) {
@@ -291,8 +301,23 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
             m.track_no = tag.track().map(|v| v as i64);
             m.disc_no = tag.disk().map(|v| v as i64);
             m.rg = replaygain_tags(tag);
+            m.stats = crate::tags::read_stats(tag);
+            m.cuesheet = ["CUESHEET", "Cuesheet"]
+                .iter()
+                .find_map(|k| tag.get_string(&ItemKey::Unknown(k.to_string())))
+                .filter(|c| c.contains("TRACK"))
+                .map(str::to_string);
+            if tag.tag_type() == lofty::tag::TagType::Id3v2 {
+                if let Some(s) = crate::tags::read_popm(path) {
+                    m.stats = s;
+                }
+            }
         }
     }
+    finish_meta(path, m)
+}
+
+fn finish_meta(path: &Path, mut m: TrackMeta) -> TrackMeta {
     if m.album.is_empty() {
         // Fall back to the folder name, which is usually the album name.
         m.album = album_dir(path)
@@ -302,6 +327,39 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
     }
     m.album_id = album_key(path, &m.album, m.album_artist.as_deref());
     m
+}
+
+/// Properties and tags of a file only ffmpeg can read.
+fn ffmpeg_meta(path: &Path, m: &mut TrackMeta) {
+    let Some(info) = crate::ffmpeg::probe(path) else { return };
+    m.duration_ms = info.duration_ms;
+    m.sample_rate = Some(info.sample_rate as i64);
+    m.channels = Some(info.channels as i64);
+    m.bit_depth = info.bit_depth;
+    m.bitrate = info.bitrate;
+    m.codec = Some(info.codec.clone());
+    let tag = |keys: &[&str]| keys.iter().find_map(|k| info.tags.get(*k)).map(|v| v.trim().to_string()).filter(|v| !v.is_empty());
+    let number = |keys: &[&str]| tag(keys).and_then(|v| v.split('/').next().and_then(|n| n.trim().parse::<i64>().ok()));
+    if let Some(t) = tag(&["title"]) {
+        m.title = t;
+    }
+    if let Some(a) = tag(&["artist", "author"]) {
+        m.artist = a;
+    }
+    m.album = tag(&["album", "wm/albumtitle"]).unwrap_or_default();
+    m.album_artist = tag(&["album_artist", "albumartist", "album artist", "wm/albumartist"]);
+    m.genre = tag(&["genre", "wm/genre"]);
+    m.year = tag(&["date", "year", "wm/year"]).and_then(|d| d.get(..4).and_then(|y| y.parse().ok())).filter(|y: &i64| *y > 0);
+    m.track_no = number(&["track", "tracknumber", "wm/tracknumber"]);
+    m.disc_no = number(&["disc", "discnumber", "wm/partofset"]);
+    let gain = |k: &str| tag(&[k]).and_then(|v| v.trim_end_matches("dB").trim().parse::<f64>().ok());
+    m.rg = [
+        gain("replaygain_track_gain"),
+        gain("replaygain_track_peak"),
+        gain("replaygain_album_gain"),
+        gain("replaygain_album_peak"),
+    ];
+    m.cuesheet = tag(&["cuesheet"]).filter(|c| c.contains("TRACK"));
 }
 
 /// Songs of a CUE sheet: the file's own properties and tags, with titles,
@@ -355,6 +413,8 @@ pub fn read_cue_metas(
                     sheet.album_peak.or(base.rg[3]).or(base.rg[1]),
                 ],
                 cue: Some((t.start as i64, end.map(|e| e as i64).unwrap_or(0))),
+                stats: (0, 0),
+                cuesheet: None,
                 ..base.clone()
             }
         })
@@ -413,11 +473,12 @@ fn cue_items(
     out
 }
 
-fn is_audio(path: &Path) -> bool {
+pub fn is_audio(path: &Path) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .map(|e| AUDIO_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         .unwrap_or(false)
+        || (crate::ffmpeg::handles(path) && crate::ffmpeg::tools().is_some())
 }
 
 fn file_stamp(md: &std::fs::Metadata) -> (i64, i64) {
@@ -471,8 +532,8 @@ pub fn upsert_tracks(
             "INSERT INTO tracks (path, mtime, size, title, artist, album, album_artist, genre, year,
                 track_no, disc_no, duration_ms, sample_rate, bit_depth, bitrate, channels, codec,
                 album_id, added_at, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, external,
-                cue_start, cue_end)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
+                cue_start, cue_end, rating, play_count)
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28)
              ON CONFLICT(path) DO UPDATE SET
                 mtime=excluded.mtime, size=excluded.size, title=excluded.title,
                 artist=excluded.artist, album=excluded.album, album_artist=excluded.album_artist,
@@ -482,6 +543,8 @@ pub fn upsert_tracks(
                 bitrate=excluded.bitrate, channels=excluded.channels, codec=excluded.codec,
                 album_id=excluded.album_id,
                 cue_start=excluded.cue_start, cue_end=excluded.cue_end,
+                rating=CASE WHEN rating = 0 THEN excluded.rating ELSE rating END,
+                play_count=MAX(play_count, excluded.play_count),
                 rg_track_gain=COALESCE(excluded.rg_track_gain, rg_track_gain),
                 rg_track_peak=COALESCE(excluded.rg_track_peak, rg_track_peak),
                 rg_album_gain=COALESCE(excluded.rg_album_gain, rg_album_gain),
@@ -514,7 +577,9 @@ pub fn upsert_tracks(
                 m.rg[3],
                 external as i64,
                 m.cue.map(|c| c.0),
-                m.cue.map(|c| c.1)
+                m.cue.map(|c| c.1),
+                m.stats.0,
+                m.stats.1
             ])?;
         }
     }
@@ -664,7 +729,10 @@ pub fn scan(
     let seen: HashSet<String> = items.iter().map(|(k, ..)| k.clone()).collect();
     let changed: Vec<&(String, i64, i64, Item)> = items
         .iter()
-        .filter(|(k, m, s, _)| existing.get(k) != Some(&(*m, *s)))
+        .filter(|(k, m, s, _)| {
+            // A file split by its own CUE sheet is indexed as file#1, file#2…
+            existing.get(k) != Some(&(*m, *s)) && existing.get(&format!("{k}#1")) != Some(&(*m, *s))
+        })
         .collect();
 
     // Tracks that disappeared. A root that is currently missing (e.g. an unplugged
@@ -673,6 +741,8 @@ pub fn scan(
     let removed: Vec<&String> = existing
         .keys()
         .filter(|p| !seen.contains(*p))
+        // Songs of a file with its own CUE sheet: kept while the file is (see tidy_split_files).
+        .filter(|p| !(crate::cue::is_virtual(p) && seen.contains(crate::cue::real_path(p))))
         .filter(|p| !external.contains(*p) || !Path::new(crate::cue::real_path(p)).exists())
         .filter(|p| {
             external.contains(*p) || {
@@ -693,18 +763,26 @@ pub fn scan(
     let now = now_secs();
     let journal = Journal::new(covers_dir.parent().unwrap_or(covers_dir), "read");
     let (suspects, skip) = journal.recover();
-    let read = |(k, m, s, item): &&(String, i64, i64, Item)| -> Option<TrackMeta> {
+    // A file gives one song, or several when it carries its own CUE sheet.
+    let read = |(k, m, s, item): &&(String, i64, i64, Item)| -> Option<Vec<TrackMeta>> {
         if skip.contains(k) {
             return match item {
-                Item::File(p) => Some(blank_meta(p, *m, *s)),
+                Item::File(p) => Some(vec![blank_meta(p, *m, *s)]),
                 Item::Cue(..) => None,
             };
         }
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match item {
-            Item::File(p) => Some(read_meta(p, *m, *s)),
+            Item::File(p) => {
+                let meta = read_meta(p, *m, *s);
+                let sheet = meta.cuesheet.as_deref().and_then(crate::cue::parse).filter(|s| s.tracks.len() > 1);
+                Some(match sheet {
+                    Some(sheet) => read_cue_metas(p, &sheet, *m, *s),
+                    None => vec![meta],
+                })
+            }
             Item::Cue(audio, sheet, i) => {
                 let mut metas = read_cue_metas(audio, sheet, *m, *s);
-                (*i < metas.len()).then(|| metas.swap_remove(*i))
+                (*i < metas.len()).then(|| vec![metas.swap_remove(*i)])
             }
         }))
         .unwrap_or_else(|_| {
@@ -720,9 +798,10 @@ pub fn scan(
         let meta = pool().install(|| read(&item));
         journal.end_one();
         match meta {
-            Some(meta) => {
-                upsert_tracks(db, std::slice::from_ref(&meta), now, false)?;
-                summary.updated += 1;
+            Some(metas) => {
+                upsert_tracks(db, &metas, now, false)?;
+                tidy_split_files(db, std::slice::from_ref(item), &metas)?;
+                summary.updated += metas.len();
             }
             None => summary.errors += 1,
         }
@@ -730,9 +809,11 @@ pub fn scan(
     }
     for chunk in changed.chunks(BATCH) {
         journal.begin_batch(chunk.iter().map(|(k, ..)| k.as_str()));
-        let metas: Vec<TrackMeta> = pool().install(|| chunk.par_iter().filter_map(read).collect());
-        summary.errors += chunk.len() - metas.len();
+        let read_ok: Vec<Vec<TrackMeta>> = pool().install(|| chunk.par_iter().filter_map(read).collect());
+        summary.errors += chunk.len() - read_ok.len();
+        let metas: Vec<TrackMeta> = read_ok.into_iter().flatten().collect();
         upsert_tracks(db, &metas, now, false)?;
+        tidy_split_files(db, chunk, &metas)?;
         journal.end_batch();
         summary.updated += metas.len();
         done += chunk.len();
@@ -774,6 +855,31 @@ pub fn scan(
         total: summary.found,
     });
     Ok(summary)
+}
+
+/// After reading files: drops the rows a file no longer gives, as when a CUE
+/// sheet was added to its tags (the whole-file row goes) or taken out (its songs go).
+fn tidy_split_files(db: &Db, items: &[&(String, i64, i64, Item)], metas: &[TrackMeta]) -> rusqlite::Result<()> {
+    let made: HashSet<&str> = metas.iter().map(|m| m.path.as_str()).collect();
+    let mut c = db.conn.lock();
+    let tx = c.transaction()?;
+    {
+        // Paths "file#…" sort between "file#" and "file$".
+        let mut st = tx.prepare_cached("SELECT path FROM tracks WHERE path = ?1 OR (path > ?1 || '#' AND path < ?1 || '$')")?;
+        let mut del = tx.prepare_cached("DELETE FROM tracks WHERE path = ?")?;
+        for (k, _, _, item) in items {
+            if !matches!(item, Item::File(_)) {
+                continue;
+            }
+            let rows: Vec<String> = st.query_map([k], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            for p in rows {
+                if !made.contains(p.as_str()) {
+                    del.execute([&p])?;
+                }
+            }
+        }
+    }
+    tx.commit()
 }
 
 pub fn rebuild_albums(db: &Db) -> rusqlite::Result<()> {

@@ -19,7 +19,7 @@ fn relevant(path: &Path) -> bool {
     match path.extension().and_then(|e| e.to_str()) {
         Some(ext) => {
             let ext = ext.to_ascii_lowercase();
-            ext == "cue" || AUDIO_EXTS.contains(&ext.as_str())
+            ext == "cue" || AUDIO_EXTS.contains(&ext.as_str()) || crate::scanner::is_audio(path)
         }
         None => true,
     }

@@ -64,21 +64,23 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Your library, instantly.** Yorify reads your folders once (about 20,000 songs in under 10 seconds), then opens in a fraction of a second. It watches the folders, so new or changed songs appear on their own.
 - **Fast everywhere.** Search answers in a few milliseconds, and the album grid and song list stay smooth with tens of thousands of items.
 - **Albums done right.** Multi-disc albums in `CD1`/`Disc 2` folders are merged, compilations stay together, and artwork comes from the file or from `cover.jpg` in the folder.
-- **Browse your way:** albums, artists, songs, genres, decades and your folders, plus smart playlists (most played this month, recently added, never played, forgotten favorites, hi-res, most played).
-- **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF). Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback. DSD can go to your DAC unchanged as DoP.
-- **CUE sheets.** A whole CD in one FLAC, APE or WavPack file with a `.cue` sheet shows as separate songs, and still plays gapless.
+- **Browse your way:** albums, artists, songs, genres, decades and your folders, a tree browser you arrange yourself (genre › artist › album, year › album, format, quality, rating…), plus smart playlists (most played this month, recently added, never played, forgotten favorites, hi-res, most played). Choose which columns the song list shows, and shuffle by song, by album or by folder.
+- **Search like a pro.** Type words to search everything, or ask exact questions: `genre is jazz and year > 1990`, `rating >= 4 and not artist has live`, `added within 30`, `format is flac and bitdepth >= 24`.
+- **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF); with [ffmpeg](https://ffmpeg.org) installed, also Musepack, TAK, TTA, WMA, AC3, DTS, Matroska audio and Speex. Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback. DSD can go to your DAC unchanged as DoP.
+- **CUE sheets.** A whole CD in one FLAC, APE or WavPack file with a `.cue` sheet, or with the sheet inside its tags, shows as separate songs, and still plays gapless.
 - **Even loudness.** ReplayGain by song or by album (Automatic keeps an album's own dynamics), and Yorify can measure songs that don't have it (EBU R128). Optional crossfade, which never touches the gaps inside an album.
 - **Playback your way.** Speed from 0.5× to 2× without changing the pitch, a sleep timer that fades out, "Stop after this song", and long files (audiobooks, podcasts, mixes) that continue where you left off. Balance, mono and headphone crossfeed; with all of them off, playback stays bit-perfect.
 - **Synced lyrics.** From a `.lrc` file next to the song or from its tags, or found online on request (LRCLIB). The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too. Write or fix lyrics in Yorify and sync them by tapping along.
 - **Equalizer.** Ten bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
 - **Effects and sound options.** Reverb, echo, chorus, flanger, bass boost, enhancer, voice remover (karaoke) and pitch shift without a speed change. Fades on pause and seek, a gap between songs, skipping silence, surround mixed to stereo, a fixed output sample rate, and peak normalization.
-- **Now Playing, mini player and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a small always-on-top player, controls in the menu bar or tray, and global shortcuts that work while Yorify is in the background.
+- **Now Playing, mini player and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a small always-on-top player, controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and the song's waveform in the seek bar.
+- **Your keys.** Change every shortcut, inside Yorify and system-wide (they work while Yorify is in the background).
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
 - **Picks up where you left off.** The queue and position are restored when you open Yorify again.
 - **Drag and drop.** Drop files or folders onto the window to play them, drag songs onto a playlist, and drag to reorder playlists and the queue. Select many songs with ⌘/Ctrl and ⇧.
-- **Edit your music.** Change titles, artists, albums, genres, years, composer, BPM, key, comments, lyrics and covers for one song or many; find tags online (MusicBrainz) and album artwork (iTunes), fill tags from file names, and undo the last change. Add chapters to long files.
+- **Edit your music.** Change titles, artists, albums, genres, years, composer, BPM, key, comments, lyrics, any custom field and covers for one song or many; find tags online (MusicBrainz), tag a whole album from its MusicBrainz release, and find album artwork (iTunes). Batch changes: find and replace, capitals, build a field from others, number tracks, remove a field. Fill tags from file names, and undo the last change. Add chapters to long files.
 - **Playlists your way.** Smart playlists you build from rules, tabs for the playlists you have open, grouping by album, bookmarks anywhere in a song, ratings from how often you listen, and M3U, PLS and XSPF import and export.
-- **Keep it tidy.** Star ratings, filters and sorting by format, quality, bitrate, year and rating, duplicate songs, missing files, and renaming files into folders from their tags, with a preview first.
+- **Keep it tidy.** Star ratings, filters and sorting by format, quality, bitrate, year and rating, duplicate songs, missing files, and renaming files into folders from their tags, with a preview first. Check every file for damage, see each song's and album's dynamic range (DR), and save ratings, play counts and ReplayGain into the files so other players see them too.
 - **Convert for your phone.** MP3 (LAME: V0, 320 or 192 kbps), Opus, Ogg Vorbis, FLAC or WAV, or any command-line encoder you have, with tags and artwork. Normalize loudness on the way, or merge songs into one file with a CUE sheet. Your originals stay as they are.
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly.
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
@@ -88,6 +90,8 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 
 
 ### Keyboard shortcuts
+
+These are the defaults; change any of them in Settings → Keyboard shortcuts.
 
 | Keys | Action |
 |---|---|

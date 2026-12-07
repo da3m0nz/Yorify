@@ -27,6 +27,10 @@ trait Pcm: Send {
     fn read(&mut self, out: &mut Vec<f32>) -> bool;
     /// Moves near `frame`; returns how many frames must still be skipped.
     fn seek(&mut self, frame: u64) -> Result<u64, String>;
+    /// Damaged packets or frames skipped so far.
+    fn errors(&self) -> usize {
+        0
+    }
 }
 
 pub struct AudioFile {
@@ -55,6 +59,7 @@ impl AudioFile {
             "ape" => Box::new(ApePcm::open(path)?),
             "dsf" => Box::new(DsfPcm::open(path)?),
             "dff" => Box::new(DffPcm::open(path)?),
+            _ if crate::ffmpeg::handles(path) => Box::new(crate::ffmpeg::Stream::open(path)?),
             _ => Box::new(SymPcm::open(path)?),
         };
         let mut f = AudioFile {
@@ -94,6 +99,16 @@ impl AudioFile {
             Some((start, end)) => Self::open_range(path, start, end),
             None => Self::open(path),
         }
+    }
+
+    /// Damaged packets or frames skipped so far.
+    pub fn errors(&self) -> usize {
+        self.pcm.errors()
+    }
+
+    /// The song's length in frames, when the file says.
+    pub fn expected_frames(&self) -> Option<u64> {
+        self.len.or_else(|| self.pcm.total_frames())
     }
 
     /// Seeks to a frame counted from the start of the song.
@@ -229,6 +244,7 @@ struct SymPcm {
     channels: u16,
     rate: u32,
     total: Option<u64>,
+    errors: usize,
 }
 
 impl SymPcm {
@@ -282,11 +298,15 @@ impl SymPcm {
             total,
             format,
             decoder,
+            errors: 0,
         })
     }
 }
 
 impl Pcm for SymPcm {
+    fn errors(&self) -> usize {
+        self.errors
+    }
     fn channels(&self) -> u16 {
         self.channels
     }
@@ -310,7 +330,11 @@ impl Pcm for SymPcm {
                     continue;
                 }
                 Err(SymError::IoError(_)) => return false,
-                Err(_) => continue, // damaged container data: try the next packet
+                Err(_) => {
+                    // Damaged container data: try the next packet.
+                    self.errors += 1;
+                    continue;
+                }
             };
             if packet.track_id != self.track_id {
                 continue;
@@ -330,7 +354,10 @@ impl Pcm for SymPcm {
                     return true;
                 }
                 // A corrupt packet: skip it and keep playing.
-                Err(SymError::DecodeError(_)) | Err(SymError::IoError(_)) => continue,
+                Err(SymError::DecodeError(_)) | Err(SymError::IoError(_)) => {
+                    self.errors += 1;
+                    continue;
+                }
                 Err(_) => return false,
             }
         }
@@ -384,6 +411,7 @@ struct ApePcm {
     float: bool,
     signed8: bool,
     total: u64,
+    errors: usize,
 }
 
 impl ApePcm {
@@ -404,11 +432,15 @@ impl ApePcm {
             total: i.total_samples,
             next_frame: 0,
             dec,
+            errors: 0,
         })
     }
 }
 
 impl Pcm for ApePcm {
+    fn errors(&self) -> usize {
+        self.errors
+    }
     fn channels(&self) -> u16 {
         self.channels
     }
@@ -424,8 +456,10 @@ impl Pcm for ApePcm {
             let idx = self.next_frame;
             self.next_frame += 1;
             let Ok(bytes) = self.dec.decode_frame(idx) else {
+                // Skip a damaged frame.
+                self.errors += 1;
                 continue;
-            }; // skip a damaged frame
+            };
             match (self.bits, self.float) {
                 (8, _) => out.extend(bytes.iter().map(|&b| {
                     if self.signed8 {
@@ -566,6 +600,24 @@ impl Pcm for DsfPcm {
         self.dec.reset();
         let landed = self.dec.output_frames(block * self.block as u64 * 8);
         Ok(frame - landed)
+    }
+}
+
+impl Pcm for crate::ffmpeg::Stream {
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn rate(&self) -> u32 {
+        self.rate
+    }
+    fn total_frames(&self) -> Option<u64> {
+        self.total
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        crate::ffmpeg::Stream::read(self, out)
+    }
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        crate::ffmpeg::Stream::seek(self, frame)
     }
 }
 

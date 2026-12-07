@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { api, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
+import { api, type CheckSummary, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
 import { time } from "./format";
 
@@ -22,7 +22,8 @@ export type Route =
   | { name: "smart"; id: string }
   | { name: "now" }
   | { name: "tools" }
-  | { name: "stats" };
+  | { name: "stats" }
+  | { name: "browse" };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);
@@ -256,6 +257,15 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   };
   const rename: MenuItem = { label: t("action.renameFiles"), action: () => openOrganize(ids) };
   const convert: MenuItem = { label: t("action.convert"), action: () => (modal.convert = ids) };
+  const check: MenuItem = { label: t("check.menu"), action: () => checkFiles(ids) };
+  const save: MenuItem = {
+    label: t("stats.write"),
+    submenu: [
+      { label: t("stats.writeAll"), action: () => writeStats(ids, { replaygain: true, rating: true }) },
+      { label: t("stats.writeRating"), action: () => writeStats(ids, { replaygain: false, rating: true }) },
+      { label: t("stats.writeGain"), action: () => writeStats(ids, { replaygain: true, rating: false }) },
+    ],
+  };
   const one = tracks.length === 1 ? tracks[0] : null;
   const items: MenuItem[] = [
     { label: t("action.playNext"), action: () => api.enqueue(ids, true).then(() => toast(t("toast.playingNext"))) },
@@ -298,6 +308,8 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       },
       rating,
       editInfo,
+      save,
+      check,
       rename,
       convert,
       { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
@@ -305,9 +317,47 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, rename, convert);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, check, rename, convert);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
+}
+
+/** Small interface preferences kept in this window's storage. */
+export const prefs = $state({ wave: localStorage.getItem("waveSeek") !== "0" });
+export function setWave(on: boolean) {
+  prefs.wave = on;
+  localStorage.setItem("waveSeek", on ? "1" : "0");
+}
+
+/** Checking files for damage and measuring dynamic range (runs in the background). */
+export const fileCheck = $state<{ progress: { done: number; total: number } | null; last: CheckSummary | null }>({
+  progress: null,
+  last: null,
+});
+listen<{ done: number; total: number }>("check-progress", (e) => (fileCheck.progress = e.payload));
+listen<CheckSummary>("check-done", (e) => {
+  fileCheck.progress = null;
+  fileCheck.last = e.payload;
+  const n = e.payload.problems.length;
+  toast(n ? t("check.doneProblems", { n: e.payload.checked, p: n }) : t("check.done", { n: e.payload.checked }));
+});
+
+export async function checkFiles(ids: number[] | null) {
+  try {
+    fileCheck.progress = { done: 0, total: ids?.length ?? 0 };
+    await api.checkFiles(ids);
+  } catch (e) {
+    fileCheck.progress = null;
+    toast(String(e));
+  }
+}
+
+/** Writes ReplayGain, ratings and play counts from the library into the files. */
+export async function writeStats(ids: number[], what: { replaygain: boolean; rating: boolean }) {
+  toast(t("stats.writing", { n: ids.length }));
+  const r = await api.writeStats(ids, what);
+  toast(r.failed.length ? t("stats.writtenSome", { n: r.saved, f: r.failed.length }) : t("stats.written", { n: r.saved }));
+  if (r.failed.length) console.warn("couldn't write", r.failed);
 }
 
 /** Changes one audio setting (speed, balance…) and keeps the rest. */

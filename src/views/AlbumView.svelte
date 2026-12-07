@@ -26,6 +26,8 @@
   // Artists that differ from the album artist are shown per track (compilations).
   const tint = localStorage.getItem("tintNow") !== "0";
   const mixed = $derived(new Set(tracks.map((tr) => tr.artist.toLowerCase())).size > 1);
+  // Album DR: the rounded mean of its songs, once they have all been checked.
+  const dr = $derived(tracks.length && tracks.every((tr) => tr.dr != null) ? Math.round(tracks.reduce((a, tr) => a + tr.dr!, 0) / tracks.length) : null);
   const hires = $derived(tracks.some((tr) => (tr.bit_depth ?? 0) > 16 || (tr.sample_rate ?? 0) > 48000));
 </script>
 
@@ -47,6 +49,9 @@
           {/each}
           {#if album.best_format}
             <span class="badge" class:hires>{album.best_format}</span>
+          {/if}
+          {#if dr != null}
+            <span class="badge" title={t("check.albumDr")}>DR{dr}</span>
           {/if}
         </div>
         <div class="buttons">

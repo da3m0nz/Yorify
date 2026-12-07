@@ -15,6 +15,7 @@
     { key: "nav.artists", icon: "artist", route: { name: "artists" } },
     { key: "nav.songs", icon: "song", route: { name: "songs" } },
     { key: "nav.genres", icon: "list", route: { name: "genres" } },
+    { key: "nav.browse", icon: "tree", route: { name: "browse" } },
     { key: "nav.folders", icon: "folder", route: { name: "folders", dir: "" } },
     { key: "nav.favorites", icon: "heart", route: { name: "favorites" } },
     { key: "nav.stats", icon: "gauge", route: { name: "stats" } },

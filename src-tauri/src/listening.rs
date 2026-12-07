@@ -69,7 +69,7 @@ pub fn listening(db: &Db, from: i64, to: i64, utc_offset: i64) -> rusqlite::Resu
              ORDER BY x.n DESC"
         ))?;
         let rows = st.query_map(params![from, to], |r| {
-            Ok((row_to_track(r)?, r.get::<_, i64>(18)?))
+            Ok((row_to_track(r)?, r.get::<_, i64>(19)?))
         })?;
         out.top_songs = rows.collect::<Result<_, _>>()?;
     }

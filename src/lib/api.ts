@@ -20,6 +20,20 @@ export interface Track {
   /** 0 (not rated) to 5 stars. */
   rating: number;
   bitrate: number | null;
+  /** Dynamic range, once the song has been checked. */
+  dr: number | null;
+}
+
+export interface FileProblem {
+  id: number;
+  path: string;
+  kind: "unreadable" | "damaged" | "short";
+  detail: string;
+}
+export interface CheckSummary {
+  checked: number;
+  problems: FileProblem[];
+  cancelled: boolean;
 }
 
 export interface Album {
@@ -147,6 +161,7 @@ export interface AudioSettings {
   trim_silence: boolean;
   downmix: boolean;
   output_rate: number | null;
+  shuffle_by: "songs" | "albums" | "folders";
 }
 export interface FxSettings {
   enabled: boolean;
@@ -168,6 +183,9 @@ export interface Devices {
 export interface AppSettings {
   close_to_tray: boolean;
   global_shortcuts: boolean;
+  /** Action → key combination, like "Ctrl+Alt+KeyP". */
+  global_keys: Record<string, string>;
+  app_keys: Record<string, string>;
 }
 export interface Group {
   key: string;
@@ -191,6 +209,8 @@ export interface TagFields {
   bpm: string | null;
   key: string | null;
   lyrics: string | null;
+  /** Fields with no box of their own, by name. */
+  custom: [string, string][];
   editable: boolean;
 }
 export interface TagChoice {
@@ -202,6 +222,30 @@ export interface TagChoice {
   track: number | null;
   disc: number | null;
   genre: string | null;
+}
+export interface ReleaseChoice {
+  id: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  country: string | null;
+  format: string;
+  tracks: number;
+}
+export interface ReleaseTrack {
+  disc: number;
+  number: number;
+  title: string;
+  artist: string;
+  length_ms: number | null;
+}
+export interface ReleaseDetail {
+  id: string;
+  title: string;
+  artist: string;
+  year: number | null;
+  genre: string | null;
+  tracks: ReleaseTrack[];
 }
 export interface ScheduleTask {
   id: number;
@@ -237,6 +281,8 @@ export interface TagEdit {
   bpm?: string | null;
   key?: string | null;
   lyrics?: string | null;
+  /** Other fields by name; an empty value removes the field. */
+  custom?: [string, string][] | null;
 }
 export interface ArtworkChoice {
   title: string;
@@ -356,8 +402,11 @@ export const api = {
   organizeApply: (ids: number[], pattern: string) =>
     invoke<{ moved: number; failed: [string, string][] }>("organize_apply", { ids, pattern }),
   tracks: (ids: number[]) => invoke<Track[]>("get_tracks", { ids }),
-  search: (q: string) => invoke<{ tracks: Track[]; albums: Album[]; artists: Artist[] }>("search", { q }),
+  search: (q: string) => invoke<{ tracks: Track[]; albums: Album[]; artists: Artist[]; expression: boolean }>("search", { q }),
   favorites: () => invoke<Track[]>("get_favorites"),
+  browseChildren: (levels: string[], path: string[]) =>
+    invoke<{ value: string; count: number }[]>("browse_children", { levels, path }),
+  browseTracks: (levels: string[], path: string[]) => invoke<Track[]>("browse_tracks", { levels, path }),
   setFavorite: (id: number, favorite: boolean) => invoke<void>("set_favorite", { id, favorite }),
 
   playlists: () => invoke<Playlist[]>("get_playlists"),
@@ -432,8 +481,18 @@ export const api = {
   tagFields: (ids: number[]) => invoke<TagFields[]>("get_tag_fields", { ids }),
   editTagsEach: (edits: [number, TagEdit][]) => invoke<{ saved: number; failed: [string, string][] }>("edit_tags_each", { edits }),
   canUndoTags: () => invoke<boolean>("can_undo_tags"),
+  writeStats: (ids: number[], what: { replaygain: boolean; rating: boolean }) =>
+    invoke<{ saved: number; failed: [string, string][] }>("write_stats", { ids, what }),
+  ffmpegFound: () => invoke<boolean>("ffmpeg_found"),
+  waveform: (id: number) => invoke<number[] | null>("waveform", { id }),
+  checkFiles: (ids: number[] | null) => invoke<void>("check_files", { ids }),
+  cancelCheck: () => invoke<void>("cancel_check"),
+  fileProblems: () => invoke<FileProblem[]>("file_problems"),
   undoTags: () => invoke<{ saved: number; failed: [string, string][] }>("undo_tags"),
   findTags: (title: string, artist: string, album: string) => invoke<TagChoice[]>("find_tags", { title, artist, album }),
+  findReleases: (album: string, artist: string) => invoke<ReleaseChoice[]>("find_releases", { album, artist }),
+  releaseTracks: (id: string) => invoke<ReleaseDetail>("release_tracks", { id }),
+  releaseCover: (id: string) => invoke<string>("release_cover", { id }),
   chapters: (id: number) => invoke<Chapter[]>("get_chapters", { id }),
   setChapters: (id: number, chapters: Chapter[]) => invoke<void>("set_chapters", { id, chapters }),
   editTags: (ids: number[], edit: TagEdit, coverPath: string | null) =>
@@ -451,6 +510,7 @@ export const api = {
   lastfmLogout: () => invoke<void>("lastfm_logout"),
 
   appSettings: () => invoke<AppSettings>("get_app_settings"),
+  defaultAppSettings: () => invoke<AppSettings>("default_app_settings"),
   setAppSettings: (settings: AppSettings) => invoke<void>("set_app_settings", { settings }),
   platform: () => invoke<string>("platform"),
   updateTray: (text: string, playing: boolean, labels: Record<string, string>) =>

@@ -1,10 +1,12 @@
 mod commands;
 pub mod convert;
 pub mod chapters;
+pub mod check;
 pub mod cue;
 pub mod db;
 pub mod decoder;
 pub mod eq;
+pub mod ffmpeg;
 pub mod fx;
 pub mod lastfm;
 pub mod listening;
@@ -16,6 +18,7 @@ pub mod online;
 pub mod organize;
 pub mod output;
 pub mod player;
+pub mod query;
 pub mod rules;
 pub mod scanner;
 pub mod scheduler;
@@ -23,9 +26,11 @@ pub mod skins;
 pub mod spectrum;
 pub mod stereo;
 pub mod tags;
+mod taskbar;
 pub mod tempo;
 mod tray;
 mod watcher;
+pub mod waveform;
 
 use db::Db;
 use player::Player;
@@ -45,6 +50,8 @@ pub struct AppState {
     pub watcher: watcher::LibraryWatcher,
     pub loudness_running: Arc<AtomicBool>,
     pub loudness_cancel: Arc<AtomicBool>,
+    pub checking: Arc<AtomicBool>,
+    pub check_cancel: Arc<AtomicBool>,
     pub converting: Arc<AtomicBool>,
     pub convert_cancel: Arc<AtomicBool>,
     pub eq: Arc<eq::Equalizer>,
@@ -191,6 +198,8 @@ pub fn run() {
                 watcher: watcher::LibraryWatcher::default(),
                 loudness_running: Arc::new(AtomicBool::new(false)),
                 loudness_cancel: Arc::new(AtomicBool::new(false)),
+                checking: Arc::new(AtomicBool::new(false)),
+                check_cancel: Arc::new(AtomicBool::new(false)),
                 converting,
                 convert_cancel: Arc::new(AtomicBool::new(false)),
                 eq: equalizer,
@@ -199,10 +208,11 @@ pub fn run() {
                 scheduler: schedule,
             });
             watcher::rewatch(app.handle());
+            taskbar::install(app.handle());
             if let Err(e) = tray::create(app.handle()) {
                 log::warn!("tray icon: {e}");
             }
-            tray::register_shortcuts(app.handle(), settings.global_shortcuts);
+            tray::register_shortcuts(app.handle(), settings.global_shortcuts, &settings.global_keys);
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -288,6 +298,7 @@ pub fn run() {
             commands::lastfm_complete_auth,
             commands::lastfm_logout,
             commands::get_app_settings,
+            commands::default_app_settings,
             commands::set_app_settings,
             commands::platform,
             commands::move_in_playlist,
@@ -300,7 +311,16 @@ pub fn run() {
             commands::edit_tags_each,
             commands::can_undo_tags,
             commands::undo_tags,
+            commands::write_stats,
+            commands::check_files,
+            commands::waveform,
+            commands::ffmpeg_found,
+            commands::cancel_check,
+            commands::file_problems,
             commands::find_tags,
+            commands::find_releases,
+            commands::release_tracks,
+            commands::release_cover,
             commands::get_chapters,
             commands::set_chapters,
             commands::create_smart_playlist,
@@ -319,6 +339,8 @@ pub fn run() {
             commands::list_skins,
             commands::open_skins_folder,
             commands::open_log_folder,
+            commands::browse_children,
+            commands::browse_tracks,
             commands::set_spectrum,
             commands::set_stop_after,
             commands::set_rating,

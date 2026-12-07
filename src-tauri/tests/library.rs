@@ -261,3 +261,284 @@ fn scan_recovers_after_a_crash() {
     assert_eq!(std::fs::read_to_string(tmp.join("scan-read-skip.txt")).unwrap(), *bad);
     std::fs::remove_dir_all(&tmp).ok();
 }
+
+#[test]
+fn ratings_and_replaygain_go_into_the_files() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-stats-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    for f in ["Shajarian/Bidad/01.mp3", "Pink Floyd/The Wall/CD1/01.flac", "Comp/B/2.ogg", "Format Test/Formats/01.wv"] {
+        let name = f.replace('/', "_");
+        std::fs::copy(lib.join(f), music.join(name)).unwrap();
+    }
+    let root = music.to_string_lossy().to_string();
+    let scan = |name: &str| {
+        let db = Db::open(&tmp.join(name)).unwrap();
+        db.add_folder(&root).unwrap();
+        scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+        db
+    };
+    let db = scan("a.db");
+    let ids: Vec<i64> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT id FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(ids.len(), 4);
+    db.conn
+        .lock()
+        .execute(
+            "UPDATE tracks SET rating = 4, play_count = 7, rg_track_gain = -3.21, rg_track_peak = 0.5,
+             rg_album_gain = -4.5, rg_album_peak = 0.75",
+            [],
+        )
+        .unwrap();
+    let what = yorify_lib::tags::StatsWrite { replaygain: true, rating: true };
+    let r = yorify_lib::tags::write_stats(&db, &tmp.join("covers"), &ids, what).unwrap();
+    assert_eq!(r.saved, 4, "{:?}", r.failed);
+
+    // A new library reads them back from the files.
+    let db2 = scan("b.db");
+    let c = db2.conn.lock();
+    let mut st = c
+        .prepare("SELECT path, rating, play_count, rg_track_gain, rg_album_peak FROM tracks ORDER BY path")
+        .unwrap();
+    let rows: Vec<(String, i64, i64, Option<f64>, Option<f64>)> = st
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    for (path, rating, plays, gain, peak) in rows {
+        assert_eq!(rating, 4, "{path}");
+        assert_eq!(plays, 7, "{path}");
+        assert!((gain.unwrap() + 3.21).abs() < 0.01, "{path}");
+        assert!((peak.unwrap() - 0.75).abs() < 0.001, "{path}");
+    }
+    drop(st);
+    drop(c);
+
+    // Editing other tags keeps the rating.
+    let mp3 = music.join("Shajarian_Bidad_01.mp3");
+    let id: i64 = db2.conn.lock().query_row("SELECT id FROM tracks WHERE path = ?", [mp3.to_string_lossy()], |r| r.get(0)).unwrap();
+    let edit = yorify_lib::tags::TagEdit { title: Some("Renamed".into()), ..Default::default() };
+    yorify_lib::tags::edit(&db2, &tmp.join("covers"), &[id], &edit, None).unwrap();
+    assert_eq!(yorify_lib::tags::read_popm(&mp3), Some((4, 7)));
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn checking_finds_a_cut_file_and_measures_range() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-check-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let good = music.join("good.flac");
+    std::fs::copy(lib.join("Pink Floyd/The Wall/CD1/01.flac"), &good).unwrap();
+    // The same file cut in half, as an interrupted copy leaves it.
+    let bytes = std::fs::read(&good).unwrap();
+    std::fs::write(music.join("cut.flac"), &bytes[..bytes.len() / 2]).unwrap();
+    std::fs::write(music.join("noise.mp3"), vec![0x55u8; 4096]).unwrap();
+
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let s = yorify_lib::check::check(&db, None, &cancel, &|_| {}).unwrap();
+    println!("{s:?}");
+    let kinds: Vec<(String, String)> = s
+        .problems
+        .iter()
+        .map(|p| (std::path::Path::new(&p.path).file_name().unwrap().to_string_lossy().to_string(), p.kind.clone()))
+        .collect();
+    assert!(kinds.iter().any(|(n, k)| n == "cut.flac" && k == "short"), "{kinds:?}");
+    assert!(!kinds.iter().any(|(n, _)| n == "good.flac"), "{kinds:?}");
+    let dr: Option<f64> = db
+        .conn
+        .lock()
+        .query_row("SELECT dr FROM tracks WHERE path = ?", [good.to_string_lossy()], |r| r.get(0))
+        .unwrap();
+    assert!(dr.is_some());
+    assert_eq!(yorify_lib::check::problems(&db).unwrap(), s.problems);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn waveform_is_measured_and_cached() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-wave-{}", std::process::id()));
+    let src = yorify_lib::db::TrackSource {
+        file: lib.join("Pink Floyd/The Wall/CD1/01.flac").to_string_lossy().to_string(),
+        range: None,
+    };
+    let w = yorify_lib::waveform::waveform(&src, &tmp).unwrap();
+    assert_eq!(w.len(), yorify_lib::waveform::POINTS);
+    assert_eq!(*w.iter().max().unwrap(), 255);
+    assert_eq!(std::fs::read_dir(&tmp).unwrap().count(), 1);
+    assert_eq!(yorify_lib::waveform::waveform(&src, &tmp).unwrap(), w);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn custom_fields_are_written_and_read() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-custom-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    for f in ["Shajarian/Bidad/01.mp3", "Pink Floyd/The Wall/CD1/01.flac", "Comp/A/1.m4a", "Format Test/Formats/01.wv"] {
+        std::fs::copy(lib.join(f), music.join(f.replace('/', "_"))).unwrap();
+    }
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let ids: Vec<i64> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT id FROM tracks").unwrap();
+        st.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    };
+    assert_eq!(ids.len(), 4);
+    let edit = yorify_lib::tags::TagEdit { custom: Some(vec![("Mood".into(), "Calm".into())]), ..Default::default() };
+    let r = yorify_lib::tags::edit(&db, &tmp.join("covers"), &ids, &edit, None).unwrap();
+    assert_eq!(r.saved, 4, "{:?}", r.failed);
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(f.custom.contains(&("MOOD".to_string(), "Calm".to_string())), "{}: {:?}", f.path, f.custom);
+    }
+    // Other edits keep it.
+    let edit = yorify_lib::tags::TagEdit { genre: Some("Ambient".into()), ..Default::default() };
+    let r = yorify_lib::tags::edit(&db, &tmp.join("covers"), &ids, &edit, None).unwrap();
+    assert_eq!(r.saved, 4, "{:?}", r.failed);
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(f.custom.contains(&("MOOD".to_string(), "Calm".to_string())), "{}: {:?}", f.path, f.custom);
+    }
+    let edit = yorify_lib::tags::TagEdit { custom: Some(vec![("Mood".into(), "".into())]), ..Default::default() };
+    yorify_lib::tags::edit(&db, &tmp.join("covers"), &ids, &edit, None).unwrap();
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(!f.custom.iter().any(|(k, _)| k == "MOOD"), "{}: {:?}", f.path, f.custom);
+    }
+    // Undo brings it back.
+    yorify_lib::tags::undo(&db, &tmp.join("covers")).unwrap();
+    for f in yorify_lib::tags::fields(&db, &ids).unwrap() {
+        assert!(f.custom.contains(&("MOOD".to_string(), "Calm".to_string())), "{}: {:?}", f.path, f.custom);
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn a_cue_sheet_inside_the_tags_splits_the_file() {
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::tag::{ItemKey, ItemValue, TagItem};
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-embedded-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let file = music.join("whole.flac");
+    std::fs::copy(lib.join("Pink Floyd/The Wall/CD1/01.flac"), &file).unwrap();
+    let set_sheet = |sheet: Option<&str>| {
+        let mut f = lofty::probe::Probe::open(&file).unwrap().read().unwrap();
+        let tag = f.primary_tag_mut().unwrap();
+        let k = ItemKey::Unknown("CUESHEET".into());
+        tag.remove_key(&k);
+        if let Some(s) = sheet {
+            tag.insert_unchecked(TagItem::new(k, ItemValue::Text(s.into())));
+        }
+        f.save_to_path(&file, lofty::config::WriteOptions::default()).unwrap();
+    };
+    set_sheet(Some(
+        "PERFORMER \"Band\"\nTITLE \"Live\"\nFILE \"whole.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Intro\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Outro\"\n    INDEX 01 00:02:00\n",
+    ));
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    let scan = || scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let paths = || -> Vec<(String, String)> {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT path, title FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    scan();
+    let p = paths();
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(p[0].0.ends_with("whole.flac#1") && p[0].1 == "Intro", "{p:?}");
+    assert!(p[1].0.ends_with("whole.flac#2") && p[1].1 == "Outro", "{p:?}");
+    // Nothing changed: nothing is read or removed.
+    let s = scan();
+    assert_eq!((s.updated, s.removed), (0, 0));
+    assert_eq!(paths().len(), 2);
+    // The second song plays from 2 s.
+    let id: i64 = db.conn.lock().query_row("SELECT id FROM tracks WHERE path LIKE '%#2'", [], |r| r.get(0)).unwrap();
+    let src = db.track_source(id).unwrap().unwrap();
+    assert_eq!(src.range, Some((150, 0)));
+    // Without the sheet it is one song again.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    set_sheet(None);
+    scan();
+    let p = paths();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].0.ends_with("whole.flac"), "{p:?}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn formats_through_ffmpeg() {
+    if yorify_lib::ffmpeg::tools().is_none() {
+        eprintln!("ffmpeg not installed; skipping");
+        return;
+    }
+    let tmp = std::env::temp_dir().join(format!("yorify-ffmpeg-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    for (name, codec) in [("a.tta", "tta"), ("b.wma", "wmav2"), ("c.ac3", "ac3"), ("d.mka", "flac")] {
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-v", "error", "-y", "-f", "lavfi", "-i", "sine=frequency=440:duration=5:sample_rate=44100"])
+            .args(["-ac", "2", "-c:a", codec, "-metadata", "title=Tone", "-metadata", "artist=Tester", "-metadata", "album=Formats"])
+            .arg(music.join(name))
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok, "{name}");
+    }
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    let s = scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    assert_eq!(s.found, 4);
+    let rows: Vec<(String, String, String, i64, String)> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT path, title, artist, duration_ms, codec FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).unwrap().map(Result::unwrap).collect()
+    };
+    println!("{rows:?}");
+    for (path, title, artist, ms, _) in &rows {
+        // Raw AC3 has no tags; the others do.
+        if !path.ends_with(".ac3") {
+            assert_eq!((title.as_str(), artist.as_str()), ("Tone", "Tester"), "{path}");
+        }
+        assert!((*ms - 5000).abs() < 200, "{path}: {ms}");
+        // Decodes to the end, and seeks.
+        let mut f = AudioFile::open(std::path::Path::new(path)).unwrap();
+        let rate = f.sample_rate() as usize;
+        let n = (&mut f).count() / f.channels() as usize;
+        assert!((n as i64 - 5 * rate as i64).abs() < rate as i64 / 5, "{path}: {n}");
+        f.try_seek(std::time::Duration::from_secs(4)).unwrap();
+        let rest = (&mut f).count() / f.channels() as usize;
+        assert!((rest as i64 - rate as i64).abs() < rate as i64 / 5, "{path}: {rest}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}

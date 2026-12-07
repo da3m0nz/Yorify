@@ -31,6 +31,8 @@ pub struct TagEdit {
     pub bpm: Option<String>,
     pub key: Option<String>,
     pub lyrics: Option<String>,
+    /// Other fields by name ("MOOD", "LABEL"…); an empty value removes the field.
+    pub custom: Option<Vec<(String, String)>>,
 }
 
 /// What the tag editor shows for one song.
@@ -52,6 +54,8 @@ pub struct TagFields {
     pub bpm: Option<String>,
     pub key: Option<String>,
     pub lyrics: Option<String>,
+    /// Fields Yorify has no box for, by name.
+    pub custom: Vec<(String, String)>,
     /// DSD files can't be edited (their tags are read-only in Yorify).
     pub editable: bool,
 }
@@ -70,8 +74,11 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_ascii_lowercase();
-            let editable = !matches!(ext.as_str(), "dsf" | "dff") && !crate::cue::is_virtual(&path);
-            let extra = if editable { read_extra(Path::new(&path)) } else { Default::default() };
+            // DSD tags, CUE songs and files only ffmpeg reads are left alone.
+            let editable = !matches!(ext.as_str(), "dsf" | "dff")
+                && !crate::cue::is_virtual(&path)
+                && !crate::ffmpeg::handles(Path::new(&path));
+            let (extra, custom) = if editable { read_extra(Path::new(&path)) } else { Default::default() };
             Ok(TagFields {
                 id: r.get(0)?,
                 editable,
@@ -80,6 +87,7 @@ pub fn fields(db: &Db, ids: &[i64]) -> rusqlite::Result<Vec<TagFields>> {
                 bpm: extra[2].clone(),
                 key: extra[3].clone(),
                 lyrics: extra[4].clone(),
+                custom,
                 path,
                 title: r.get(2)?,
                 artist: r.get(3)?,
@@ -105,22 +113,110 @@ const EXTRA: [ItemKey; 5] = [
     ItemKey::Lyrics,
 ];
 
-/// Composer, comment, BPM, key and lyrics, straight from the file.
-fn read_extra(path: &Path) -> [Option<String>; 5] {
+const MP4_FREEFORM: &str = "----:com.apple.iTunes:";
+
+/// Fields that are Yorify's own business or the encoder's, not shown as custom fields.
+fn technical(name: &str) -> bool {
+    let n = name.to_ascii_uppercase();
+    n.starts_with("R128") || n.starts_with("ITUN") || n.starts_with("REPLAYGAIN") || matches!(n.as_str(), "PLAY_COUNT" | "RATING" | "ENCODER" | "ENCODED BY" | "ENCODING" | "CUESHEET" | "WAVEFORMATEXTENSIBLE_CHANNEL_MASK")
+}
+
+/// The key a custom field has in a tag of this kind. Some names are standard
+/// keys in some formats (MOOD in Vorbis comments, Mood in APE tags).
+fn custom_key(kind: lofty::tag::TagType, name: &str) -> ItemKey {
+    let name = name.trim().to_uppercase();
+    let mut title = name.to_lowercase();
+    if let Some(c) = title.get(..1) {
+        title = c.to_uppercase() + &title[1..];
+    }
+    let tries: Vec<String> = match kind {
+        lofty::tag::TagType::Mp4Ilst => vec![format!("{MP4_FREEFORM}{name}")],
+        lofty::tag::TagType::Ape => vec![title, name.clone()],
+        _ => vec![name.clone()],
+    };
+    for t in &tries {
+        let k = ItemKey::from_key(kind, t);
+        if !matches!(k, ItemKey::Unknown(_)) {
+            return k;
+        }
+    }
+    ItemKey::Unknown(tries[0].clone())
+}
+
+/// Fields the tag editor has its own box for, or Yorify writes itself.
+const OWN: [ItemKey; 22] = [
+    ItemKey::TrackTitle,
+    ItemKey::TrackArtist,
+    ItemKey::AlbumTitle,
+    ItemKey::AlbumArtist,
+    ItemKey::Genre,
+    ItemKey::Year,
+    ItemKey::RecordingDate,
+    ItemKey::TrackNumber,
+    ItemKey::TrackTotal,
+    ItemKey::DiscNumber,
+    ItemKey::DiscTotal,
+    ItemKey::Composer,
+    ItemKey::Comment,
+    ItemKey::Bpm,
+    ItemKey::IntegerBpm,
+    ItemKey::InitialKey,
+    ItemKey::Lyrics,
+    ItemKey::ReplayGainTrackGain,
+    ItemKey::ReplayGainTrackPeak,
+    ItemKey::ReplayGainAlbumGain,
+    ItemKey::ReplayGainAlbumPeak,
+    ItemKey::Popularimeter,
+];
+
+/// Composer, comment, BPM, key and lyrics, and the custom fields, straight from the file.
+fn read_extra(path: &Path) -> ([Option<String>; 5], Vec<(String, String)>) {
     let Ok(Ok(file)) = std::panic::catch_unwind(|| Probe::open(path).and_then(|p| p.read())) else {
         return Default::default();
     };
     let Some(tag) = file.primary_tag().or_else(|| file.first_tag()) else {
         return Default::default();
     };
-    EXTRA.map(|k| {
+    let mut custom = vec![];
+    let kind = tag.tag_type();
+    if kind == lofty::tag::TagType::Id3v2 {
+        // lofty's generic tag leaves out TXXX fields with short names: read them directly.
+        let txxx = with_id3(path, false, |t| {
+            (&*t).into_iter()
+                .filter_map(|f| match f {
+                    lofty::id3::v2::Frame::UserText(u) => Some((u.description.to_uppercase(), u.content.to_string())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
+        for (name, v) in txxx.ok().flatten().unwrap_or_default() {
+            if !technical(&name) && !v.trim().is_empty() && !custom.iter().any(|(n, _): &(String, String)| *n == name) {
+                custom.push((name, v));
+            }
+        }
+    }
+    for item in tag.items() {
+        let lofty::tag::ItemValue::Text(v) = item.value() else { continue };
+        let key = item.key();
+        // ID3v2 standard frames have ids (TMOO) for names; only its TXXX fields are shown.
+        if OWN.contains(key) || (kind == lofty::tag::TagType::Id3v2 && !matches!(key, ItemKey::Unknown(_))) {
+            continue;
+        }
+        let Some(raw) = key.map_key(kind, true) else { continue };
+        let name = raw.strip_prefix(MP4_FREEFORM).unwrap_or(raw).to_uppercase();
+        if !technical(&name) && !v.trim().is_empty() && !custom.iter().any(|(n, _): &(String, String)| *n == name) {
+            custom.push((name, v.clone()));
+        }
+    }
+    let known = EXTRA.map(|k| {
         let v = tag.get_string(&k).or_else(|| {
             (k == ItemKey::Bpm)
                 .then(|| tag.get_string(&ItemKey::IntegerBpm))
                 .flatten()
         });
         v.map(str::to_string).filter(|v| !v.trim().is_empty())
-    })
+    });
+    (known, custom)
 }
 
 /// The last change, so it can be undone: each file's earlier values of the
@@ -162,6 +258,20 @@ fn snapshot(path: &Path, edit: &TagEdit, cover: bool) -> (TagEdit, Option<Option
         bpm: text(&edit.bpm, ItemKey::Bpm),
         key: text(&edit.key, ItemKey::InitialKey),
         lyrics: text(&edit.lyrics, ItemKey::Lyrics),
+        custom: edit.custom.as_ref().map(|c| {
+            c.iter()
+                .map(|(name, _)| {
+                    let kind = tag.map(|t| t.tag_type()).unwrap_or(file.primary_tag_type());
+                    let old = if kind == lofty::tag::TagType::Id3v2 {
+                        let n = name.trim().to_uppercase();
+                        with_id3(path, false, |t| t.get_user_text(&n).map(str::to_string)).ok().flatten().flatten()
+                    } else {
+                        tag.and_then(|t| t.get_string(&custom_key(kind, name))).map(str::to_string)
+                    };
+                    (name.clone(), old.unwrap_or_default())
+                })
+                .collect()
+        }),
     };
     let old_cover = cover.then(|| {
         tag.and_then(|t| t.get_picture_type(PictureType::CoverFront))
@@ -232,6 +342,19 @@ fn write_file(path: &Path, edit: &TagEdit, cover: Option<&[u8]>) -> Result<(), S
         }
         apply_text(tag, k, v);
     }
+    // ID3v2 keeps custom fields in TXXX frames, which lofty's generic tag can't
+    // always make (short names look like frame ids): they are written below.
+    let id3 = tag.tag_type() == lofty::tag::TagType::Id3v2;
+    for (name, value) in edit.custom.iter().flatten() {
+        if name.trim().is_empty() || id3 {
+            continue;
+        }
+        let k = custom_key(tag.tag_type(), name);
+        tag.remove_key(&k);
+        if !value.trim().is_empty() {
+            tag.insert_unchecked(lofty::tag::TagItem::new(k, lofty::tag::ItemValue::Text(value.trim().to_string())));
+        }
+    }
     if cover == Some(&[]) {
         tag.remove_picture_type(PictureType::CoverFront);
     } else if let Some(bytes) = cover {
@@ -249,7 +372,24 @@ fn write_file(path: &Path, edit: &TagEdit, cover: Option<&[u8]>) -> Result<(), S
         ));
     }
     file.save_to_path(path, WriteOptions::default())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    if id3 {
+        if let Some(custom) = edit.custom.as_ref().filter(|c| !c.is_empty()) {
+            with_id3(path, true, |t| {
+                for (name, value) in custom {
+                    let name = name.trim().to_uppercase();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    t.remove_user_text(&name);
+                    if !value.trim().is_empty() {
+                        t.insert_user_text(name, value.trim().to_string());
+                    }
+                }
+            })?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Serialize, Debug, Default)]
@@ -309,7 +449,7 @@ pub fn edit_each(
         if !f.editable {
             result
                 .failed
-                .push((name, "DSD files can't be edited".into()));
+                .push((name, "Yorify can't change this kind of file".into()));
             continue;
         }
         if let Some((album, _, _)) = db.album_pos(f.id) {
@@ -342,7 +482,18 @@ pub fn refresh(
     db: &Db,
     covers_dir: &Path,
     paths: &[String],
+    albums: HashSet<i64>,
+) -> rusqlite::Result<()> {
+    refresh_with(db, covers_dir, paths, albums, true)
+}
+
+/// `rebuild: false` only stores what the files hold now (new dates, same albums and artwork).
+fn refresh_with(
+    db: &Db,
+    covers_dir: &Path,
+    paths: &[String],
     mut albums: HashSet<i64>,
+    rebuild: bool,
 ) -> rusqlite::Result<()> {
     let metas: Vec<_> = paths
         .iter()
@@ -367,6 +518,9 @@ pub fn refresh(
     let (ext, lib): (Vec<_>, Vec<_>) = metas.into_iter().partition(|m| external.contains(&m.path));
     scanner::upsert_tracks(db, &lib, crate::db::now_secs(), false)?;
     scanner::upsert_tracks(db, &ext, crate::db::now_secs(), true)?;
+    if !rebuild {
+        return Ok(());
+    }
     scanner::rebuild_albums(db)?;
     {
         let c = db.conn.lock();
@@ -379,4 +533,243 @@ pub fn refresh(
         }
     }
     scanner::extract_covers(db, covers_dir, &|_| {})
+}
+
+// Ratings, play counts and ReplayGain in the files themselves.
+//
+// ID3v2 (MP3, AIFF, WAV) keeps both in a POPM frame (rating 1–255, the
+// Windows Media Player mapping that most players read). Vorbis comments
+// (FLAC, Ogg, Opus) and APE tags use RATING (1–5 stars, as foobar2000 does)
+// and PLAY_COUNT. MP4 has no common place for them, so only ReplayGain is
+// written there.
+
+const POPM_EMAIL: &str = "Windows Media Player 9 Series";
+const POPM_STARS: [u8; 6] = [0, 1, 64, 128, 196, 255];
+
+fn stars_from_popm(v: u8) -> i64 {
+    match v {
+        0 => 0,
+        1..=31 => 1,
+        32..=95 => 2,
+        96..=159 => 3,
+        160..=223 => 4,
+        _ => 5,
+    }
+}
+
+/// Reads the rating (0–5 stars) and play count a file's tag holds.
+pub fn read_stats(tag: &Tag) -> (i64, i64) {
+    use lofty::tag::ItemValue;
+    let mut rating = 0;
+    let mut plays = 0;
+    let rating_key = ItemKey::Unknown("RATING".into());
+    for item in tag.get_items(&ItemKey::Popularimeter).chain(tag.get_items(&rating_key)) {
+        match item.value() {
+            ItemValue::Binary(b) => {
+                // Email, a zero byte, the rating, then a big-endian play counter.
+                if let Some(nul) = b.iter().position(|&c| c == 0) {
+                    if let Some(&r) = b.get(nul + 1) {
+                        if rating == 0 {
+                            rating = stars_from_popm(r);
+                        }
+                        let counter = b[nul + 2..].iter().take(8).fold(0i64, |n, &c| (n << 8) | c as i64);
+                        plays = plays.max(counter);
+                    }
+                }
+            }
+            ItemValue::Text(t) => {
+                if let Ok(v) = t.trim().parse::<f64>() {
+                    rating = if v <= 5.0 { v.round() as i64 } else { (v / 20.0).round() as i64 }.clamp(0, 5);
+                }
+            }
+            _ => {}
+        }
+    }
+    for k in ["PLAY_COUNT", "PLAYCOUNT", "PLAY_COUNTER"] {
+        if let Some(v) = tag.get_string(&ItemKey::Unknown(k.into())).and_then(|v| v.trim().parse::<i64>().ok()) {
+            plays = plays.max(v);
+        }
+    }
+    (rating, plays)
+}
+
+/// Runs `f` on the ID3v2 tag of an MP3, AIFF or WAV file (other files: None).
+fn with_id3<T>(
+    path: &Path,
+    save: bool,
+    f: impl FnOnce(&mut lofty::id3::v2::Id3v2Tag) -> T,
+) -> Result<Option<T>, String> {
+    use lofty::config::ParseOptions;
+    use lofty::file::FileType;
+    use lofty::id3::v2::Id3v2Tag;
+    use lofty::iff::{aiff::AiffFile, wav::WavFile};
+    use lofty::mpeg::MpegFile;
+    let opts = ParseOptions::new().read_properties(false);
+    let kind = Probe::open(path).map_err(|e| e.to_string())?.guess_file_type().map_err(|e| e.to_string())?.file_type();
+    let mut fh = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    macro_rules! run {
+        ($t:ty) => {{
+            let mut file = <$t>::read_from(&mut fh, opts).map_err(|e| e.to_string())?;
+            drop(fh);
+            if file.id3v2().is_none() {
+                if !save {
+                    return Ok(None);
+                }
+                file.set_id3v2(Id3v2Tag::new());
+            }
+            let out = f(file.id3v2_mut().unwrap());
+            if save {
+                file.save_to_path(path, WriteOptions::default()).map_err(|e| e.to_string())?;
+            }
+            Ok(Some(out))
+        }};
+    }
+    match kind {
+        Some(FileType::Mpeg) => run!(MpegFile),
+        Some(FileType::Aiff) => run!(AiffFile),
+        Some(FileType::Wav) => run!(WavFile),
+        _ => Ok(None),
+    }
+}
+
+/// Rating and play count from an ID3v2 file's POPM frames.
+pub fn read_popm(path: &Path) -> Option<(i64, i64)> {
+    use lofty::id3::v2::Frame;
+    with_id3(path, false, |tag| {
+        let mut rating = 0;
+        let mut plays = 0;
+        for frame in &*tag {
+            if let Frame::Popularimeter(p) = frame {
+                if rating == 0 || p.email == POPM_EMAIL {
+                    rating = stars_from_popm(p.rating);
+                }
+                plays = plays.max(p.counter.min(i64::MAX as u64) as i64);
+            }
+        }
+        (rating, plays)
+    })
+    .ok()
+    .flatten()
+}
+
+fn write_popm(path: &Path, rating: i64, plays: i64) -> Result<(), String> {
+    use lofty::id3::v2::{Frame, PopularimeterFrame};
+    with_id3(path, true, |tag| {
+        tag.retain(|f| !matches!(f, Frame::Popularimeter(p) if p.email == POPM_EMAIL));
+        tag.insert(Frame::Popularimeter(PopularimeterFrame::new(
+            POPM_EMAIL.into(),
+            POPM_STARS[rating.clamp(0, 5) as usize],
+            plays.max(0) as u64,
+        )));
+    })
+    .map(|_| ())
+}
+
+#[derive(Deserialize, Debug, Clone, Copy)]
+pub struct StatsWrite {
+    pub replaygain: bool,
+    pub rating: bool,
+}
+
+/// Writes what the library knows (ReplayGain, rating and play count) into the files.
+pub fn write_stats(
+    db: &Db,
+    covers_dir: &Path,
+    ids: &[i64],
+    what: StatsWrite,
+) -> rusqlite::Result<EditResult> {
+    use lofty::tag::{ItemValue, TagItem, TagType};
+    type Row = (String, i64, i64, Option<f64>, Option<f64>, Option<f64>, Option<f64>, bool);
+    let rows: Vec<(i64, Row)> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare(
+            "SELECT path, rating, play_count, rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak,
+                    cue_start IS NOT NULL FROM tracks WHERE id = ?",
+        )?;
+        ids.iter()
+            .filter_map(|id| {
+                st.query_row([id], |r| {
+                    Ok((*id, (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?)))
+                })
+                .ok()
+            })
+            .collect()
+    };
+    let mut result = EditResult::default();
+    let mut paths = vec![];
+    for (_, (path, rating, plays, tg, tp, ag, ap, cue)) in rows {
+        let p = Path::new(&path);
+        let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        if cue {
+            result.failed.push((name, "songs from a CUE sheet share one file".into()));
+            continue;
+        }
+        if scanner::is_dsd(p) || crate::ffmpeg::handles(p) {
+            result.failed.push((name, "Yorify can't change this kind of file".into()));
+            continue;
+        }
+        let write = || -> Result<(), String> {
+            let mut file = Probe::open(p).and_then(|f| f.read()).map_err(|e| e.to_string())?;
+            if file.primary_tag().is_none() {
+                let kind = file.primary_tag_type();
+                file.insert_tag(Tag::new(kind));
+            }
+            let tag = file.primary_tag_mut().ok_or("this file can't hold tags")?;
+            if what.replaygain {
+                let db = |v: Option<f64>| v.map(|g| format!("{g:+.2} dB"));
+                let peak = |v: Option<f64>| v.map(|g| format!("{g:.6}"));
+                for (k, v) in [
+                    (ItemKey::ReplayGainTrackGain, db(tg)),
+                    (ItemKey::ReplayGainTrackPeak, peak(tp)),
+                    (ItemKey::ReplayGainAlbumGain, db(ag)),
+                    (ItemKey::ReplayGainAlbumPeak, peak(ap)),
+                ] {
+                    if let Some(v) = v {
+                        tag.insert_text(k, v);
+                    }
+                }
+            }
+            if what.rating {
+                match tag.tag_type() {
+                    // POPM frames don't pass through lofty's generic tag; see write_popm.
+                    TagType::Id3v2 => {}
+                    TagType::VorbisComments | TagType::Ape => {
+                        // Vorbis comments know RATING; APE tags only take it as a plain key.
+                        let r = if tag.tag_type() == TagType::Ape {
+                            ItemKey::Unknown("RATING".into())
+                        } else {
+                            ItemKey::Popularimeter
+                        };
+                        tag.remove_key(&r);
+                        if rating > 0 {
+                            tag.insert_unchecked(TagItem::new(r, ItemValue::Text(rating.to_string())));
+                        }
+                        let k = ItemKey::Unknown("PLAY_COUNT".into());
+                        tag.remove_key(&k);
+                        if plays > 0 {
+                            // Not a standard key, so lofty only takes it unchecked.
+                            tag.insert_unchecked(TagItem::new(k, ItemValue::Text(plays.to_string())));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let id3 = tag.tag_type() == TagType::Id3v2;
+            file.save_to_path(p, WriteOptions::default()).map_err(|e| e.to_string())?;
+            if what.rating && id3 {
+                write_popm(p, rating, plays)?;
+            }
+            Ok(())
+        };
+        match std::panic::catch_unwind(write) {
+            Ok(Ok(())) => {
+                result.saved += 1;
+                paths.push(path);
+            }
+            Ok(Err(e)) => result.failed.push((name, e)),
+            Err(_) => result.failed.push((name, "the file couldn't be read".into())),
+        }
+    }
+    refresh_with(db, covers_dir, &paths, HashSet::new(), false)?;
+    Ok(result)
 }

@@ -9,6 +9,7 @@
     oninput,
     onchange,
     onstart,
+    wave = null,
   }: {
     value: number;
     max?: number;
@@ -18,7 +19,13 @@
     oninput?: (v: number) => void;
     onchange?: (v: number) => void;
     onstart?: () => void;
+    /** Loudness slices (0–255) to draw instead of a plain line. */
+    wave?: number[] | null;
   } = $props();
+  // One bar per slice; quiet parts still show as a thin line.
+  const bars = $derived(
+    wave?.length ? wave.map((v, i) => `M${i + 0.5} ${0.5 - Math.max(0.04, v / 255) / 2}V${0.5 + Math.max(0.04, v / 255) / 2}`).join("") : "",
+  );
 
   let el: HTMLDivElement;
   let dragging = $state(false);
@@ -85,9 +92,16 @@
   aria-valuenow={Math.round(value)}
   aria-valuetext={valueText}
 >
-  <div class="track">
-    <div class="fill" style="transform:scaleX({pct / 100})"></div>
-  </div>
+  {#if bars}
+    <svg class="wave" viewBox="0 0 {wave!.length} 1" preserveAspectRatio="none" aria-hidden="true">
+      <path class="rest" d={bars} />
+      <path class="done" d={bars} style="clip-path:inset(0 {100 - pct}% 0 0)" />
+    </svg>
+  {:else}
+    <div class="track">
+      <div class="fill" style="transform:scaleX({pct / 100})"></div>
+    </div>
+  {/if}
   <div class="thumb" style="left:{pct}%"></div>
 </div>
 
@@ -119,6 +133,38 @@
   .slider:focus-visible .fill,
   .dragging .fill {
     background: var(--accent);
+  }
+  .slider:has(.wave) {
+    height: 28px;
+  }
+  .wave {
+    width: 100%;
+    height: 24px;
+    overflow: visible;
+  }
+  .wave path {
+    fill: none;
+    stroke-width: 0.6;
+    vector-effect: none;
+  }
+  .wave .rest {
+    stroke: var(--bg-active);
+  }
+  .wave .done {
+    stroke: var(--text-2);
+  }
+  .slider:hover .wave .done,
+  .slider:focus-visible .wave .done,
+  .dragging .wave .done {
+    stroke: var(--accent);
+  }
+  .slider:has(.wave) .thumb {
+    width: 3px;
+    height: 24px;
+    margin: -12px 0 0 -1.5px;
+    border-radius: 2px;
+    background: var(--text);
+    box-shadow: none;
   }
   .thumb {
     position: absolute;

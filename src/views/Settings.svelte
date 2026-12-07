@@ -17,13 +17,14 @@
 </script>
 
 <script lang="ts">
+  import KeyEditor from "../components/KeyEditor.svelte";
   import { getVersion } from "@tauri-apps/api/app";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "../lib/open";
   import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { num, t } from "../lib/i18n.svelte";
-  import { checkForUpdate, confirmAction, nav, player, RELEASES_URL, updates } from "../lib/state.svelte";
+  import { checkForUpdate, confirmAction, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
   import { layout, setFloating, setSidebar } from "../lib/layout.svelte";
   import { setTheme, theme, type ThemePref } from "../lib/theme.svelte";
@@ -82,8 +83,9 @@
   api.appSettings().then((a) => (app = a));
   const saveApp = () => app && api.setAppSettings($state.snapshot(app));
   let platform = $state("");
+  let ffmpeg = $state(false);
+  api.ffmpegFound().then((f) => (ffmpeg = f));
   api.platform().then((p) => (platform = p));
-  const mods = $derived(platform === "macos" ? ["⌘", "⌥"] : ["Ctrl", "Alt"]);
 
   // ---- Last.fm
   let lastfm = $state<{ available: boolean; user: string | null } | null>(null);
@@ -165,6 +167,7 @@
         <span class="hint">{t("tools.text")}</span>
         <button class="btn" onclick={() => nav.go({ name: "tools" })}>{t("tools.open")}</button>
       </div>
+      <p class="hint">{ffmpeg ? t("settings.ffmpegFound") : t("settings.ffmpegMissing")}</p>
     </section>
   {/if}
 
@@ -204,6 +207,10 @@
           localStorage.setItem("tintNow", tintNow ? "1" : "0");
         }}
       />
+    </label>
+    <label class="setting">
+      <span>{t("settings.wave")}</span>
+      <input type="checkbox" class="toggle" checked={prefs.wave} onchange={(e) => setWave((e.target as HTMLInputElement).checked)} />
     </label>
   </section>
 
@@ -383,6 +390,15 @@
 
     <section>
       <h2>{t("settings.transitions")}</h2>
+      <div class="setting">
+        <span id="shuffle-label">{t("settings.shuffleBy")}</span>
+        <div class="segmented" role="group" aria-labelledby="shuffle-label">
+          {#each ["songs", "albums", "folders"] as const as k}
+            <button aria-pressed={audio.shuffle_by === k} onclick={() => ((audio!.shuffle_by = k), saveAudio())}>{t(`settings.shuffleBy.${k}`)}</button>
+          {/each}
+        </div>
+      </div>
+      <p class="hint">{t("settings.shuffleByText")}</p>
       <label class="setting">
         <span>{t("settings.fadeTransport")}</span>
         <input type="checkbox" class="toggle" bind:checked={audio.fade_transport} onchange={saveAudio} />
@@ -449,27 +465,12 @@
         <span>{t("settings.globalShortcuts")}</span>
         <input type="checkbox" class="toggle" bind:checked={app.global_shortcuts} onchange={saveApp} />
       </label>
-      {#if app.global_shortcuts}
-        <p class="hint">{t("settings.globalShortcutsText")}</p>
-        <dl class="keys">
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>P</kbd></dt><dd>{t("key.playPause")}</dd>
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.nextPrev")}</dd>
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>Y</kbd></dt><dd>{t("key.showApp")}</dd>
-          <dt>{#each mods as m}<kbd>{m}</kbd> {/each} <kbd>M</kbd></dt><dd>{t("key.mini")}</dd>
-        </dl>
-      {/if}
     </section>
   {/if}
 
   <section>
     <h2>{t("settings.shortcuts")}</h2>
-    <dl class="keys">
-      <dt><kbd>Space</kbd></dt><dd>{t("key.playPause")}</dd>
-      <dt><kbd>⌘/Ctrl</kbd> <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.nextPrev")}</dd>
-      <dt><kbd>⇧</kbd> <kbd>→</kbd> <kbd>←</kbd></dt><dd>{t("key.seek")}</dd>
-      <dt><kbd>⌘/Ctrl</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>{t("key.volume")}</dd>
-      <dt><kbd>⌘/Ctrl</kbd> <kbd>F</kbd></dt><dd>{t("key.search")}</dd>
-    </dl>
+    {#if app}<KeyEditor bind:app />{/if}
   </section>
 
   <section>
@@ -650,32 +651,5 @@
   }
   .toggle:checked::after {
     transform: translateX(16px);
-  }
-  .keys {
-    display: grid;
-    grid-template-columns: max-content 1fr;
-    gap: 8px 24px;
-    margin: 8px 0 0;
-    color: var(--text-2);
-    font-size: 13px;
-  }
-  .keys dt {
-    direction: ltr;
-    text-align: start;
-  }
-  .keys dd {
-    margin: 0;
-  }
-  kbd {
-    display: inline-block;
-    min-width: 24px;
-    padding: 1px 6px;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--bg-elev);
-    font-family: inherit;
-    font-size: 12px;
-    text-align: center;
-    color: var(--text);
   }
 </style>

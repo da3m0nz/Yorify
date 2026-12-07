@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Album, type Artist, type Track } from "../lib/api";
   import { name, t } from "../lib/i18n.svelte";
-  import { nav } from "../lib/state.svelte";
+  import { nav, player } from "../lib/state.svelte";
   import { compact } from "../lib/layout.svelte";
   import Icon from "../components/Icon.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
@@ -9,7 +9,9 @@
   import TrackList from "../components/TrackList.svelte";
 
   let { q }: { q: string } = $props();
-  let res = $state<{ tracks: Track[]; albums: Album[]; artists: Artist[] } | null>(null);
+  let res = $state<{ tracks: Track[]; albums: Album[]; artists: Artist[]; expression: boolean } | null>(null);
+  // Expressions can match thousands of songs; the list shows the first ones, Play plays them all.
+  const SHOWN = 500;
   let ms = $state(0);
   let seq = 0;
 
@@ -46,10 +48,31 @@
   <div class="page-head">
     <div>
       <h1 dir="auto">“{q}”</h1>
-      {#if res}<div class="sub">{t("search.results", { n: res.tracks.length + res.albums.length + res.artists.length, ms: Math.round(ms) })}</div>{/if}
+      {#if res?.expression}<div class="sub">{t("search.matches", { n: res.tracks.length, ms: Math.round(ms) })}</div>
+      {:else if res}<div class="sub">{t("search.results", { n: res.tracks.length + res.albums.length + res.artists.length, ms: Math.round(ms) })}</div>{/if}
     </div>
+    {#if res?.expression && res.tracks.length}
+      <div class="actions">
+        <button class="btn primary" onclick={() => player.playTracks(res!.tracks)}><Icon name="play" size={16} /> {t("action.play")}</button>
+        <button class="btn" onclick={() => player.playTracks(res!.tracks, 0, true)}><Icon name="shuffle" size={16} /> {t("action.shuffle")}</button>
+      </div>
+    {/if}
   </div>
-  {#if res}
+  {#if res?.expression}
+    {#if res.tracks.length}
+      <TrackList tracks={res.tracks.slice(0, SHOWN)} showCover />
+      {#if res.tracks.length > SHOWN}<p class="more">{t("search.more", { shown: SHOWN, n: res.tracks.length })}</p>{/if}
+    {/if}
+    {#if res.albums.length}
+      <h2 class="section-title">{t("nav.albums")}</h2>
+      <div class="grid">
+        {#each res.albums as a (a.id)}<AlbumCard album={a} />{/each}
+      </div>
+    {/if}
+    {#if !res.tracks.length}
+      <div class="empty"><h2>{t("search.none")}</h2><p>{t("search.noneExpression")}</p></div>
+    {/if}
+  {:else if res}
     {#if res.artists.length}
       <h2 class="section-title">{t("nav.artists")}</h2>
       <div class="artists">
@@ -75,6 +98,7 @@
       <div class="empty"><h2>{t("search.none")}</h2><p>{t("search.noneText")}</p></div>
     {/if}
   {/if}
+  <p class="tip">{t("search.tip")} <code>genre is jazz and year &gt; 1990</code> · <code>rating &gt;= 4 and format is flac</code> · <code>added within 30</code></p>
   <div style="height:48px"></div>
 </div>
 
@@ -128,5 +152,26 @@
     grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
     gap: 24px;
     padding: 0 32px;
+  }
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+  .more,
+  .tip {
+    padding: 0 32px;
+    font-size: 13px;
+    color: var(--text-3);
+  }
+  .tip {
+    margin-top: 32px;
+  }
+  .tip code {
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+    padding: 2px 6px;
+    border-radius: 6px;
+    background: var(--bg-active);
+    color: var(--text-2);
   }
 </style>
