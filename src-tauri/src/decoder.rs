@@ -56,6 +56,9 @@ fn ext(path: &Path) -> String {
 impl AudioFile {
     pub fn open(path: &Path) -> Result<Self, String> {
         let name = path.to_string_lossy();
+        if let Some((device, n)) = crate::cd::split(&name) {
+            return Self::from_pcm(Box::new(CdTrack(crate::cd::CdPcm::open(device, n)?)));
+        }
         if let Some((file, inner)) = crate::container::split(&name) {
             return match inner {
                 crate::container::Inner::Zip(entry) => Self::open(&crate::container::unpack(file, entry)?),
@@ -835,6 +838,27 @@ impl SacdPcm {
         let src = SacdSrc::open(file, area, n)?;
         let dec = dsd_pcm::Decimator::new(src.rate, src.channels).map_err(|e| format!("{e:?}"))?;
         Ok(SacdPcm { src, dec, tmp: Vec::new(), finished: false })
+    }
+}
+
+/// A track of an audio CD in a drive.
+struct CdTrack(crate::cd::CdPcm);
+
+impl Pcm for CdTrack {
+    fn channels(&self) -> u16 {
+        2
+    }
+    fn rate(&self) -> u32 {
+        44_100
+    }
+    fn total_frames(&self) -> Option<u64> {
+        Some(self.0.total_frames())
+    }
+    fn read(&mut self, out: &mut Vec<f32>) -> bool {
+        self.0.read(out)
+    }
+    fn seek(&mut self, frame: u64) -> Result<u64, String> {
+        Ok(self.0.seek(frame))
     }
 }
 

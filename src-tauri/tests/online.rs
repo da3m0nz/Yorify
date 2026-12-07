@@ -69,3 +69,20 @@ fn album_from_musicbrainz() {
         assert!(d.tracks.iter().any(|t| t.title.contains("Money")));
     });
 }
+
+#[test]
+#[ignore]
+fn autoeq_profiles() {
+    use yorify_lib::correction;
+    tauri::async_runtime::block_on(async {
+        let dir = std::env::temp_dir().join(format!("yorify-autoeq-{}", std::process::id()));
+        let list = correction::index(&dir).await.unwrap();
+        println!("AutoEQ: {} headphones", list.len());
+        assert!(list.len() > 1000);
+        let hd650 = list.iter().find(|h| h.name == "Sennheiser HD 650" && h.source.starts_with("oratory1990")).unwrap();
+        let (pre, filters) = correction::profile(hd650).await.unwrap();
+        println!("HD 650: preamp {pre} dB, {} filters", filters.len());
+        assert!(pre < 0.0 && filters.len() >= 5);
+        let _ = std::fs::remove_dir_all(&dir);
+    });
+}

@@ -181,7 +181,25 @@ fn resize(w: &tauri::WebviewWindow, width: f64, height: f64) {
     let _ = w.set_size(size);
     let _ = w.set_min_size(Some(size));
     let _ = w.set_max_size(Some(size));
+    clip_clicks(w, width, height);
 }
+
+/// Linux may make the window taller than asked (GTK keeps a minimum height),
+/// and the rest of it is see-through: let clicks there reach what is below.
+#[cfg(target_os = "linux")]
+fn clip_clicks(w: &tauri::WebviewWindow, width: f64, height: f64) {
+    let win = w.clone();
+    let _ = w.run_on_main_thread(move || {
+        use gtk::prelude::*;
+        let Ok(gw) = win.gtk_window() else { return };
+        let Some(gdk) = gw.window() else { return };
+        let rect = gtk::cairo::RectangleInt::new(0, 0, width.ceil() as i32, height.ceil() as i32);
+        gdk.input_shape_combine_region(&gtk::cairo::Region::create_rectangle(&rect), 0, 0);
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn clip_clicks(_: &tauri::WebviewWindow, _: f64, _: f64) {}
 
 fn mini_position(app: &AppHandle, w: &tauri::WebviewWindow, (width, height): (f64, f64)) -> Option<tauri::PhysicalPosition<i32>> {
     let saved = app

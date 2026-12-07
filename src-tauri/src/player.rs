@@ -15,6 +15,7 @@
 
 use crate::db::Db;
 use crate::decoder::AudioFile;
+use crate::correction::Correction;
 use crate::eq::Equalizer;
 use crate::fx::{Downmix, Effects, FxSource, Pitch, Resample, TrimSilence};
 use crate::output::Output;
@@ -220,6 +221,8 @@ pub struct Player {
     pub analyzer: Arc<Analyzer>,
     /// Sound effects; after changing them, send `Cmd::FxChanged`.
     pub fx: Arc<Effects>,
+    /// Headphone correction and convolution.
+    pub correction: Arc<Correction>,
 }
 
 impl Player {
@@ -240,10 +243,12 @@ impl Player {
         let an = analyzer.clone();
         let fx = Effects::new(Default::default());
         let fx2 = fx.clone();
+        let correction = Correction::new(Default::default());
+        let corr2 = correction.clone();
         std::thread::Builder::new()
             .name("audio".into())
             .spawn(move || {
-                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume, audio, an, fx2);
+                let mut e = Engine::new(db, eq, sh, Box::new(emit), volume, audio, an, fx2, corr2);
                 if let Some(r) = resume {
                     e.restore(r);
                 }
@@ -265,6 +270,7 @@ impl Player {
             shared,
             analyzer,
             fx,
+            correction,
         }
     }
 
@@ -422,6 +428,7 @@ struct Engine {
     stereo: Arc<StereoCtl>,
     analyzer: Arc<Analyzer>,
     fx: Arc<Effects>,
+    correction: Arc<Correction>,
     sleep_at: Option<Instant>,
     stop_after: bool,
     /// The current song plays as DoP: nothing may change its samples.
@@ -484,6 +491,7 @@ impl Engine {
         audio: AudioSettings,
         analyzer: Arc<Analyzer>,
         fx: Arc<Effects>,
+        correction: Arc<Correction>,
     ) -> Self {
         let speed = Arc::new(Speed::default());
         speed.set(audio.speed);
@@ -521,6 +529,7 @@ impl Engine {
             stereo,
             analyzer,
             fx,
+            correction,
             sleep_at: None,
             stop_after: false,
             dop_now: false,
@@ -756,9 +765,9 @@ impl Engine {
         }
         let rate = s.sample_rate();
         let eqd = if new_chain {
-            self.eq.wrap_new_chain(s)
+            self.correction.wrap_new_chain(self.eq.wrap_new_chain(s))
         } else {
-            self.eq.wrap(s)
+            self.correction.wrap(self.eq.wrap(s))
         };
         let st = Stereo::new(FxSource::new(eqd, self.fx.clone()), self.stereo.clone());
         let (gain, gain_db) = self.replaygain(index);

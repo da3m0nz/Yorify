@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { followBackups } from "./lib/backup";
   import { appAction, keyState, loadKeys, runAction } from "./lib/keys.svelte";
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
@@ -47,6 +48,8 @@
   import ChapterEditor from "./components/ChapterEditor.svelte";
   import Scheduler from "./components/Scheduler.svelte";
   import Songs from "./views/Songs.svelte";
+  import Visualizer from "./components/Visualizer.svelte";
+  import AudioCd from "./views/AudioCd.svelte";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
   // Waveform and artwork colour of the playing song, for every player surface.
@@ -61,6 +64,7 @@
     loadSkins();
     player.init();
     if (mini) return;
+    followBackups();
     library.init();
     // Look for a new version quietly, a little after start.
     const timer = setTimeout(() => checkForUpdate(true), 8000);
@@ -153,7 +157,7 @@
 
 {#if theme.style === "glass"}
   <!-- Glass theme: the artwork of the song that is playing, blurred, behind everything. -->
-  <div class="backdrop" aria-hidden="true">
+  <div class="app-backdrop" aria-hidden="true">
     {#if player.track?.has_cover}
       {#key player.track.album_id}<img src={coverUrl(player.track.album_id)} alt="" />{/key}
     {/if}
@@ -187,6 +191,7 @@
             {:else if r.name === "folders"}<Folders dir={r.dir} />
             {:else if r.name === "smart"}<SmartView id={r.id} />
             {:else if r.name === "now"}<NowPlaying />
+            {:else if r.name === "cd"}<AudioCd />
             {/if}
           {/key}
           {#if layout.player !== "top"}<div class="drag-strip" data-tauri-drag-region></div>{/if}
@@ -220,6 +225,7 @@
 {#if modal.convert}{#key modal.convert}<Convert ids={modal.convert} />{/key}{/if}
 {#if modal.smart != null}{#key modal.smart}<SmartEditor id={modal.smart} />{/key}{/if}
 {#if modal.bookmarks}<Bookmarks />{/if}
+{#if modal.visualizer}<Visualizer />{/if}
 {#if modal.schedule}<Scheduler />{/if}
 {#if modal.chapters != null}{#key modal.chapters}<ChapterEditor id={modal.chapters} />{/key}{/if}
 {#if modal.organize}{#key modal.organize}<Organize ids={modal.organize} />{/key}{/if}

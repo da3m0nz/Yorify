@@ -739,3 +739,94 @@ fn dsdiff_written_for_sacd_reads_back() {
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+/// Copies a folder tree.
+fn copy_tree(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            copy_tree(&p, &to.join(e.file_name()));
+        } else {
+            std::fs::copy(&p, to.join(e.file_name())).unwrap();
+        }
+    }
+}
+
+#[test]
+fn backup_restores_onto_moved_files() {
+    use yorify_lib::backup;
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-backup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let old_music = tmp.join("old");
+    copy_tree(&lib.join("Pink Floyd"), &old_music);
+    let db = Db::open(&tmp.join("a.db")).unwrap();
+    let root = old_music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let ids = db.track_ids("title", &Default::default()).unwrap();
+    assert!(ids.len() >= 3);
+    let (a, b, c) = (ids[0], ids[1], ids[2]);
+    db.set_rating(&[a], 5).unwrap();
+    db.set_favorite(b, true).unwrap();
+    db.mark_played(c).unwrap();
+    db.mark_played(c).unwrap();
+    db.add_bookmark(a, 12_000, "solo").unwrap();
+    let pl = db.create_playlist("Road").unwrap();
+    db.add_to_playlist(pl, &[c, a]).unwrap();
+    db.set_setting("volume", "0.42").unwrap();
+    let lyrics_a = tmp.join("lyrics-a");
+    std::fs::create_dir_all(&lyrics_a).unwrap();
+    std::fs::write(lyrics_a.join(format!("{b}.lrc")), "[00:01.00]hello").unwrap();
+    let titles: Vec<String> = db.tracks_by_ids(&[a, b, c]).unwrap().into_iter().map(|t| t.title).collect();
+
+    let file = tmp.join("backup.zip");
+    let mut ui = std::collections::HashMap::new();
+    ui.insert("themeStyle".to_string(), "glass".to_string());
+    let w = backup::write(&db, &lyrics_a, ui, &file).unwrap();
+    assert_eq!((w.songs, w.playlists), (3, 1));
+
+    // Another computer: the same songs in another folder, not scanned yet.
+    let new_music = tmp.join("new");
+    copy_tree(&old_music, &new_music);
+    let db2 = Db::open(&tmp.join("b.db")).unwrap();
+    let lyrics_b = tmp.join("lyrics-b");
+    let (sum, ui) = backup::restore(&db2, &lyrics_b, &file, true).unwrap();
+    assert_eq!(sum.matched, 0);
+    assert_eq!(sum.waiting, 3);
+    assert_eq!(ui.get("themeStyle").map(String::as_str), Some("glass"));
+    assert_eq!(db2.get_setting("volume").as_deref(), Some("0.42"));
+    // The old folder came back with the settings; point the library at the new one.
+    assert_eq!(db2.folders().unwrap(), vec![root.clone()]);
+    db2.remove_folder(&root).unwrap();
+    let root2 = new_music.to_string_lossy().to_string();
+    db2.add_folder(&root2).unwrap();
+    scanner::scan(&db2, std::slice::from_ref(&root2), &tmp.join("covers2"), &|_| {}).unwrap();
+    assert_eq!(backup::apply_pending(&db2, &lyrics_b), 3);
+    assert_eq!(backup::apply_pending(&db2, &lyrics_b), 0, "nothing left waiting");
+
+    let find = |title: &str| {
+        let ids = db2.track_ids("title", &Default::default()).unwrap();
+        db2.tracks_by_ids(&ids).unwrap().into_iter().find(|t| t.title == title).unwrap()
+    };
+    let (ta, tb, tc) = (find(&titles[0]), find(&titles[1]), find(&titles[2]));
+    assert_eq!(ta.rating, 5);
+    assert!(tb.favorite);
+    assert_eq!(tc.play_count, 2);
+    assert_eq!(db2.bookmarks(Some(ta.id)).unwrap().len(), 1);
+    assert_eq!(std::fs::read_to_string(lyrics_b.join(format!("{}.lrc", tb.id))).unwrap(), "[00:01.00]hello");
+    let lists = db2.playlists().unwrap();
+    let road = lists.iter().find(|p| p.name == "Road").unwrap();
+    let in_list: Vec<i64> = db2.playlist_tracks(road.id).unwrap().into_iter().map(|t| t.id).collect();
+    assert_eq!(in_list, vec![tc.id, ta.id], "playlist order kept");
+
+    // Restoring twice adds nothing twice.
+    backup::restore(&db2, &lyrics_b, &file, false).unwrap();
+    assert_eq!(find(&titles[2]).play_count, 2);
+    assert_eq!(db2.bookmarks(Some(ta.id)).unwrap().len(), 1);
+    let _ = std::fs::remove_dir_all(&tmp);
+}

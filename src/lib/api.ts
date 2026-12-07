@@ -190,6 +190,27 @@ export interface AppSettings {
   app_keys: Record<string, string>;
   hdcd: boolean;
   mini_hides_main: boolean;
+  /** A folder for a weekly backup (null: off). */
+  auto_backup_dir: string | null;
+  discord: boolean;
+  acoustid_key: string;
+  cd_offset: number;
+}
+
+export interface Profile {
+  id: string;
+  name: string;
+}
+export interface Profiles {
+  current: string;
+  list: Profile[];
+}
+
+export interface BackupSummary {
+  songs: number;
+  playlists: number;
+  matched: number;
+  waiting: number;
 }
 export interface Group {
   key: string;
@@ -302,6 +323,58 @@ export interface EqSettings {
   preamp: number;
   gains: number[];
   preset: string;
+}
+export interface PeqFilter {
+  kind: string;
+  freq: number;
+  gain: number;
+  q: number;
+}
+export interface CorrectionSettings {
+  headphone_on: boolean;
+  headphone: string;
+  preamp: number;
+  filters: PeqFilter[];
+  convolution_on: boolean;
+  ir_path: string;
+  ir_mix: number;
+  ir_gain: number;
+}
+export interface Headphone {
+  name: string;
+  source: string;
+  path: string;
+}
+export interface Parametric {
+  preamp: number;
+  filters: PeqFilter[];
+}
+export interface CdDrive {
+  device: string;
+  name: string;
+}
+export interface DiscInfo {
+  album: string;
+  artist: string;
+  year: number | null;
+  disc: number | null;
+  tracks: [string, string][];
+  release_id: string;
+}
+export interface CdDisc {
+  device: string;
+  disc_id: string;
+  info: DiscInfo;
+  known: boolean;
+  tracks: { number: number; seconds: number; id: number }[];
+}
+export interface RippedTrack {
+  number: number;
+  file: string;
+  bad_sectors: number;
+  accurate: number | null;
+  crc_v1: number;
+  crc_v2: number;
 }
 export interface EqPreset {
   id: string;
@@ -444,6 +517,7 @@ export const api = {
   cancelConvert: () => invoke<void>("cancel_convert"),
   openFolder: (path: string) => invoke<void>("open_folder", { path }),
   setSpectrum: (on: boolean) => invoke<void>("set_spectrum", { on }),
+  setVisualizer: (on: boolean) => invoke<void>("set_visualizer", { on }),
   setStopAfter: (on: boolean) => invoke<void>("set_stop_after", { on }),
   next: () => invoke<void>("next"),
   prev: () => invoke<void>("prev"),
@@ -461,6 +535,13 @@ export const api = {
   lyrics: (id: number) => invoke<Lyrics | null>("get_lyrics", { id }),
   eq: () => invoke<EqSettings>("get_eq"),
   setEq: (settings: EqSettings) => invoke<void>("set_eq", { settings }),
+  correction: () => invoke<CorrectionSettings>("get_correction"),
+  setCorrection: (settings: CorrectionSettings) => invoke<void>("set_correction", { settings }),
+  correctionCurve: (preamp: number, filters: PeqFilter[], freqs: number[]) =>
+    invoke<number[]>("correction_curve", { preamp, filters, freqs }),
+  importParametric: (path: string) => invoke<Parametric>("import_parametric", { path }),
+  autoeqList: () => invoke<Headphone[]>("autoeq_list"),
+  autoeqProfile: (headphone: Headphone) => invoke<Parametric>("autoeq_profile", { headphone }),
   fx: () => invoke<FxSettings>("get_fx"),
   schedule: () => invoke<ScheduleTask[]>("get_schedule"),
   setSchedule: (tasks: ScheduleTask[]) => invoke<ScheduleTask[]>("set_schedule", { tasks }),
@@ -525,5 +606,24 @@ export const api = {
   getMiniMode: () => invoke<string>("get_mini_mode"),
   /** Closes the mini player and brings the main window back. */
   expandMini: () => invoke<void>("expand_mini"),
+  profiles: () => invoke<Profiles>("get_profiles"),
+  createProfile: (name: string) => invoke<Profile>("create_profile", { name }),
+  renameProfile: (id: string, name: string) => invoke<void>("rename_profile", { id, name }),
+  deleteProfile: (id: string) => invoke<void>("delete_profile", { id }),
+  /** Yorify starts again in the other profile. */
+  switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
+  discordAvailable: () => invoke<boolean>("discord_available"),
+  acoustidBuiltIn: () => invoke<boolean>("acoustid_built_in"),
+  cdDrives: () => invoke<CdDrive[]>("cd_drives"),
+  cdOpen: (device: string) => invoke<CdDisc>("cd_open", { device }),
+  cdRename: (device: string, info: DiscInfo) => invoke<CdDisc["tracks"]>("cd_rename", { device, info }),
+  cdRip: (device: string, info: DiscInfo, folder: string) => invoke<RippedTrack[]>("cd_rip", { device, info, folder }),
+  cdRipCancel: () => invoke<void>("cd_rip_cancel"),
+  identifyTrack: (id: number) => invoke<TagChoice[]>("identify_track", { id }),
+  rememberInterface: (state: Record<string, string>) => invoke<void>("remember_interface", { state }),
+  backupFileName: () => invoke<string>("backup_file_name"),
+  createBackup: (path: string, iface: Record<string, string>) => invoke<BackupSummary>("create_backup", { path, interface: iface }),
+  restoreBackup: (path: string, settings: boolean) =>
+    invoke<{ summary: BackupSummary; interface: Record<string, string> }>("restore_backup", { path, settings }),
   showMain: () => invoke<void>("show_main_window"),
 };

@@ -79,6 +79,12 @@ pub fn spawn_scan(app: &AppHandle) {
         match result {
             Ok(summary) => {
                 log::info!("scan finished: {summary:?}");
+                // Songs from a restored backup that this scan found.
+                let lyrics = app.state::<AppState>().data_dir.join("lyrics");
+                let found = crate::backup::apply_pending(&db, &lyrics);
+                if found > 0 {
+                    let _ = app.emit("backup-matched", found);
+                }
                 let _ = app.emit("scan-done", summary);
             }
             Err(err) => {
@@ -396,6 +402,12 @@ pub fn set_spectrum(s: State<AppState>, on: bool) {
     s.player.analyzer.set_on(on);
 }
 
+/// The full-screen visualizer is open: send "visual" events.
+#[tauri::command]
+pub fn set_visualizer(s: State<AppState>, on: bool) {
+    s.player.analyzer.set_detail(on);
+}
+
 /// Sleep timer in seconds; `None` turns it off.
 #[tauri::command]
 pub fn set_sleep(s: State<AppState>, secs: Option<u64>) {
@@ -512,13 +524,13 @@ pub async fn save_lyrics(s: State<'_, AppState>, id: i64, text: String) -> R<Str
 
 #[tauri::command]
 pub async fn list_skins(s: State<'_, AppState>) -> R<crate::skins::Skins> {
-    Ok(crate::skins::list(&s.data_dir.join("skins")))
+    Ok(crate::skins::list(&s.root_dir.join("skins")))
 }
 
 #[tauri::command]
 pub fn open_skins_folder(s: State<AppState>, app: AppHandle) -> R<()> {
     use tauri_plugin_opener::OpenerExt;
-    let dir = s.data_dir.join("skins");
+    let dir = s.root_dir.join("skins");
     std::fs::create_dir_all(&dir).map_err(e)?;
     app.opener()
         .open_path(dir.to_string_lossy(), None::<&str>)
@@ -565,6 +577,53 @@ pub fn set_fx(s: State<AppState>, settings: crate::fx::FxSettings) -> R<()> {
 }
 
 // ---------------- equalizer ----------------
+
+#[tauri::command]
+pub fn get_correction(s: State<AppState>) -> crate::correction::CorrectionSettings {
+    s.player.correction.settings()
+}
+
+/// Applies and saves headphone correction and convolution (loads the IR file).
+#[tauri::command]
+pub async fn set_correction(s: State<'_, AppState>, settings: crate::correction::CorrectionSettings) -> R<()> {
+    let c = s.player.correction.clone();
+    tauri::async_runtime::spawn_blocking(move || c.set(settings)).await.map_err(e)??;
+    let json = serde_json::to_string(&s.player.correction.settings()).map_err(e)?;
+    s.db.set_setting("correction", &json).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct Parametric {
+    pub preamp: f32,
+    pub filters: Vec<crate::correction::Filter>,
+}
+
+/// The correction curve in dB, for drawing.
+#[tauri::command]
+pub fn correction_curve(preamp: f32, filters: Vec<crate::correction::Filter>, freqs: Vec<f32>) -> Vec<f32> {
+    crate::correction::curve(preamp, &filters, &freqs)
+}
+
+/// Reads a parametric EQ file (EqualizerAPO format, as AutoEQ makes them).
+#[tauri::command]
+pub fn import_parametric(path: String) -> R<Parametric> {
+    let text = std::fs::read_to_string(&path).map_err(e)?;
+    let (preamp, filters) = crate::correction::parse_parametric(&text)?;
+    Ok(Parametric { preamp, filters })
+}
+
+/// Every pair of headphones AutoEQ has a profile for.
+#[tauri::command]
+pub async fn autoeq_list(app: AppHandle) -> R<Vec<crate::correction::Headphone>> {
+    let cache = app.path().app_cache_dir().map_err(e)?;
+    crate::correction::index(&cache).await
+}
+
+#[tauri::command]
+pub async fn autoeq_profile(headphone: crate::correction::Headphone) -> R<Parametric> {
+    let (preamp, filters) = crate::correction::profile(&headphone).await?;
+    Ok(Parametric { preamp, filters })
+}
 
 #[tauri::command]
 pub fn get_eq(s: State<AppState>) -> crate::eq::EqSettings {
@@ -959,6 +1018,186 @@ pub async fn release_cover(id: String) -> R<String> {
     Ok(path.to_string_lossy().to_string())
 }
 
+// ------------------------------------------------------------ audio CDs
+
+#[tauri::command]
+pub fn cd_drives() -> Vec<crate::cd::Drive> {
+    crate::cd::drives()
+}
+
+#[derive(Serialize, Clone)]
+pub struct CdTrackInfo {
+    pub number: u8,
+    pub seconds: f64,
+    pub id: i64,
+}
+
+#[derive(Serialize, Clone)]
+pub struct CdDisc {
+    pub device: String,
+    pub disc_id: String,
+    pub info: crate::cd::DiscInfo,
+    /// Whether MusicBrainz knew the disc.
+    pub known: bool,
+    pub tracks: Vec<CdTrackInfo>,
+}
+
+/// Puts the disc's songs in the library (as external songs) with the given names.
+fn cd_songs(db: &crate::db::Db, device: &str, toc: &crate::cd::Toc, info: &crate::cd::DiscInfo) -> R<Vec<CdTrackInfo>> {
+    let audio = toc.audio();
+    let mut metas = vec![];
+    for (i, t) in audio.tracks.iter().enumerate() {
+        let path = crate::cd::play_path(device, t.number);
+        let (title, artist) = info.tracks.get(i).cloned().unwrap_or_else(|| (format!("Track {}", t.number), info.artist.clone()));
+        let album_artist = Some(info.artist.clone());
+        metas.push(crate::scanner::TrackMeta {
+            album_id: crate::scanner::album_key(std::path::Path::new(&path), &info.album, album_artist.as_deref()),
+            path,
+            mtime: 0,
+            size: 0,
+            title,
+            artist,
+            album: info.album.clone(),
+            album_artist,
+            genre: None,
+            year: info.year,
+            track_no: Some(t.number as i64),
+            disc_no: info.disc,
+            duration_ms: (audio.seconds(t.number) * 1000.0) as i64,
+            sample_rate: Some(44_100),
+            bit_depth: Some(16),
+            bitrate: Some(1411),
+            channels: Some(2),
+            codec: Some("CD".into()),
+            rg: [None; 4],
+            cue: None,
+            stats: (0, 0),
+            cuesheet: None,
+        });
+    }
+    crate::scanner::upsert_tracks(db, &metas, crate::db::now_secs(), true).map_err(e)?;
+    crate::scanner::rebuild_albums(db).map_err(e)?;
+    let paths: Vec<String> = metas.iter().map(|m| m.path.clone()).collect();
+    let ids = db.track_ids_by_paths(&paths).map_err(e)?;
+    Ok(audio
+        .tracks
+        .iter()
+        .zip(ids)
+        .map(|(t, id)| CdTrackInfo { number: t.number, seconds: audio.seconds(t.number), id: id.unwrap_or(0) })
+        .collect())
+}
+
+/// Reads the disc in a drive, names it from MusicBrainz and puts its songs in the library.
+#[tauri::command]
+pub async fn cd_open(s: State<'_, AppState>, app: AppHandle, device: String) -> R<CdDisc> {
+    let dev = device.clone();
+    let toc = tauri::async_runtime::spawn_blocking(move || crate::cd::read_toc(&dev)).await.map_err(e)??;
+    if toc.audio().tracks.is_empty() {
+        return Err("This disc has no music on it.".into());
+    }
+    let found = crate::cd::lookup(&toc).await.ok().flatten();
+    let known = found.is_some();
+    let info = found.unwrap_or_else(|| crate::cd::DiscInfo { album: "Audio CD".into(), artist: "Unknown artist".into(), ..Default::default() });
+    let db = s.db.clone();
+    let (dev, toc2, info2) = (device.clone(), toc.clone(), info.clone());
+    let tracks = tauri::async_runtime::spawn_blocking(move || cd_songs(&db, &dev, &toc2, &info2)).await.map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(CdDisc { device, disc_id: crate::cd::disc_id(&toc), info, known, tracks })
+}
+
+/// Renames the disc's songs (the user's own names for an unknown disc).
+#[tauri::command]
+pub async fn cd_rename(s: State<'_, AppState>, app: AppHandle, device: String, info: crate::cd::DiscInfo) -> R<Vec<CdTrackInfo>> {
+    let db = s.db.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || {
+        let toc = crate::cd::read_toc(&device)?;
+        cd_songs(&db, &device, &toc, &info)
+    })
+    .await
+    .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(out)
+}
+
+#[derive(Serialize, Clone)]
+pub struct RipProgress {
+    pub track: u8,
+    pub done: usize,
+    pub total: usize,
+    pub fraction: f32,
+}
+
+static RIP_CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[tauri::command]
+pub fn cd_rip_cancel() {
+    RIP_CANCEL.store(true, Ordering::Relaxed);
+}
+
+/// Rips the disc to FLAC in folder/Artist/Album, checks each track with AccurateRip,
+/// and returns what happened to each track.
+#[tauri::command]
+pub async fn cd_rip(s: State<'_, AppState>, app: AppHandle, device: String, info: crate::cd::DiscInfo, folder: String) -> R<Vec<crate::cd::RippedTrack>> {
+    use crate::cd;
+    RIP_CANCEL.store(false, Ordering::Relaxed);
+    let offset = app_settings(&s.db).cd_offset;
+    let dev = device.clone();
+    let toc = tauri::async_runtime::spawn_blocking(move || cd::read_toc(&dev)).await.map_err(e)??;
+    // The AccurateRip database for this disc (missing when offline or unknown).
+    let ar = cd::fetch_accuraterip(&toc).await.unwrap_or_default();
+    let app2 = app.clone();
+    let out = tauri::async_runtime::spawn_blocking(move || -> R<Vec<cd::RippedTrack>> {
+        let audio = toc.audio();
+        let total = audio.tracks.len();
+        let dir = std::path::Path::new(&folder).join(cd::safe_name(&info.artist)).join(cd::safe_name(&info.album));
+        std::fs::create_dir_all(&dir).map_err(e)?;
+        let id = cd::disc_id(&toc);
+        let mut done = vec![];
+        for (i, t) in audio.tracks.iter().enumerate() {
+            let mut progress = |f: f32| {
+                let _ = app2.emit("cd-rip", RipProgress { track: t.number, done: i, total, fraction: f });
+            };
+            let (samples, bad) = cd::read_track(&device, &audio, t.number, offset, &mut progress, &|| RIP_CANCEL.load(Ordering::Relaxed))?;
+            let (v1, v2) = cd::accuraterip_crc(&samples, i == 0, i + 1 == total);
+            let title = info.tracks.get(i).map(|x| x.0.clone()).unwrap_or_else(|| format!("Track {}", t.number));
+            let file = dir.join(format!("{:02} {}.flac", t.number, cd::safe_name(&title)));
+            cd::write_flac(&samples, &file, &info, t.number, total, &id)?;
+            done.push(cd::RippedTrack {
+                number: t.number,
+                file: file.to_string_lossy().into(),
+                bad_sectors: bad,
+                accurate: ar.get(i).and_then(|db| cd::verify(db, v1, v2)),
+                crc_v1: v1,
+                crc_v2: v2,
+            });
+        }
+        let _ = app2.emit("cd-rip", RipProgress { track: 0, done: total, total, fraction: 1.0 });
+        Ok(done)
+    })
+    .await
+    .map_err(e)??;
+    // The new files join the library if the folder is one of its folders.
+    spawn_scan(&app);
+    Ok(out)
+}
+
+/// Whether this build has an AcoustID key of its own.
+#[tauri::command]
+pub fn acoustid_built_in() -> bool {
+    crate::acoustid::key("").is_some()
+}
+
+/// Identifies a song by its sound (AcoustID); the matches as tag choices.
+#[tauri::command]
+pub async fn identify_track(s: State<'_, AppState>, id: i64) -> R<Vec<crate::online::TagChoice>> {
+    let key = crate::acoustid::key(&app_settings(&s.db).acoustid_key)
+        .ok_or("Identifying songs by sound needs an AcoustID key. Add one in Settings.")?;
+    let src = s.db.track_source(id).map_err(e)?.ok_or("Song not found")?;
+    let (fp, secs) = tauri::async_runtime::spawn_blocking(move || crate::acoustid::fingerprint(&src)).await.map_err(e)??;
+    let found = crate::acoustid::lookup(&key, &fp, secs).await?;
+    Ok(found.into_iter().map(|(_, c)| c).collect())
+}
+
 #[tauri::command]
 pub async fn find_tags(title: String, artist: String, album: String) -> R<Vec<crate::online::TagChoice>> {
     crate::online::find_tags(&title, &artist, &album).await
@@ -1139,6 +1378,14 @@ pub struct AppSettings {
     pub hdcd: bool,
     /// Opening the mini player hides the main window; closing it shows it again.
     pub mini_hides_main: bool,
+    /// A folder for a weekly backup of the library (None: off).
+    pub auto_backup_dir: Option<String>,
+    /// Show the song that is playing on your Discord profile.
+    pub discord: bool,
+    /// The user's own AcoustID application key (for identifying songs by sound).
+    pub acoustid_key: String,
+    /// The CD drive's read offset in samples, for AccurateRip (see accuraterip.com).
+    pub cd_offset: i32,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1153,6 +1400,10 @@ impl Default for AppSettings {
             global_shortcuts: true,
             hdcd: true,
             mini_hides_main: true,
+            auto_backup_dir: None,
+            discord: false,
+            acoustid_key: String::new(),
+            cd_offset: 0,
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1195,6 +1446,7 @@ pub fn set_app_settings(s: State<AppState>, app: AppHandle, settings: AppSetting
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
     crate::ffmpeg::set_hdcd(settings.hdcd);
+    s.discord.set_enabled(settings.discord);
     let failed = crate::tray::register_shortcuts(&app, settings.global_shortcuts, &settings.global_keys);
     if !failed.is_empty() {
         return Err(format!("Another app already uses {}.", failed.join(", ")));
@@ -1284,4 +1536,111 @@ pub async fn waveform(s: State<'_, AppState>, id: i64) -> R<Option<Vec<u8>>> {
 #[tauri::command]
 pub fn ffmpeg_found() -> bool {
     crate::ffmpeg::tools().is_some()
+}
+
+// ---- Backups ----
+
+/// The interface's own choices (theme, layout…), kept for automatic backups.
+#[tauri::command]
+pub fn remember_interface(s: State<AppState>, state: std::collections::HashMap<String, String>) -> R<()> {
+    s.db.set_setting("interfaceState", &serde_json::to_string(&state).map_err(e)?).map_err(e)
+}
+
+/// A name for a new backup file, in local time.
+#[tauri::command]
+pub fn backup_file_name() -> String {
+    crate::backup::file_name()
+}
+
+#[tauri::command]
+pub async fn create_backup(
+    s: State<'_, AppState>,
+    path: String,
+    interface: std::collections::HashMap<String, String>,
+) -> R<crate::backup::Summary> {
+    let db = s.db.clone();
+    let lyrics = s.data_dir.join("lyrics");
+    tauri::async_runtime::spawn_blocking(move || crate::backup::write(&db, &lyrics, interface, std::path::Path::new(&path)))
+        .await
+        .map_err(e)?
+}
+
+#[derive(Serialize)]
+pub struct Restored {
+    pub summary: crate::backup::Summary,
+    /// The interface's choices from the backup, for the window to put back.
+    pub interface: std::collections::HashMap<String, String>,
+}
+
+#[tauri::command]
+pub async fn restore_backup(s: State<'_, AppState>, app: AppHandle, path: String, settings: bool) -> R<Restored> {
+    let db = s.db.clone();
+    let lyrics = s.data_dir.join("lyrics");
+    let (summary, interface) = tauri::async_runtime::spawn_blocking(move || {
+        crate::backup::restore(&db, &lyrics, std::path::Path::new(&path), settings)
+    })
+    .await
+    .map_err(e)??;
+    if settings {
+        // New folders and settings take effect now.
+        let a = app_settings(&s.db);
+        crate::ffmpeg::set_hdcd(a.hdcd);
+        crate::tray::register_shortcuts(&app, a.global_shortcuts, &a.global_keys);
+        crate::watcher::rewatch(&app);
+    }
+    if summary.waiting > 0 || settings {
+        spawn_scan(&app);
+    }
+    Ok(Restored { summary, interface })
+}
+
+/// The weekly backup, when it's on and due. Runs in the background at start.
+pub fn auto_backup(app: &AppHandle) {
+    let s = app.state::<AppState>();
+    let Some(dir) = app_settings(&s.db).auto_backup_dir else { return };
+    let db = s.db.clone();
+    let lyrics = s.data_dir.join("lyrics");
+    std::thread::spawn(move || match crate::backup::auto_backup(&db, &lyrics, std::path::Path::new(&dir), 8) {
+        Ok(Some(p)) => log::info!("backup written: {}", p.display()),
+        Ok(None) => {}
+        Err(err) => log::warn!("automatic backup failed: {err}"),
+    });
+}
+
+// ---- Profiles ----
+
+#[tauri::command]
+pub fn get_profiles(s: State<AppState>) -> crate::profiles::Profiles {
+    crate::profiles::load(&s.root_dir)
+}
+
+#[tauri::command]
+pub fn create_profile(s: State<AppState>, name: String) -> R<crate::profiles::Profile> {
+    crate::profiles::create(&s.root_dir, &name)
+}
+
+#[tauri::command]
+pub fn rename_profile(s: State<AppState>, id: String, name: String) -> R<()> {
+    crate::profiles::rename(&s.root_dir, &id, &name)
+}
+
+#[tauri::command]
+pub fn delete_profile(s: State<AppState>, id: String) -> R<()> {
+    crate::profiles::delete(&s.root_dir, &id)
+}
+
+/// Switches to another profile: Yorify saves the queue and starts again.
+#[tauri::command]
+pub fn switch_profile(s: State<AppState>, app: AppHandle, id: String) -> R<()> {
+    crate::profiles::set_current(&s.root_dir, &id)?;
+    s.player.send(crate::player::Cmd::Save);
+    // Give the player a moment to write the queue.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    app.restart();
+}
+
+/// Whether this build can show songs on Discord (it needs an application id).
+#[tauri::command]
+pub fn discord_available() -> bool {
+    crate::discord::available()
 }

@@ -23,7 +23,8 @@ export type Route =
   | { name: "now" }
   | { name: "tools" }
   | { name: "stats" }
-  | { name: "browse" };
+  | { name: "browse" }
+  | { name: "cd" };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);
@@ -477,6 +478,8 @@ export const modal = $state<{
   bookmarks: boolean;
   chapters: number | null;
   schedule: boolean;
+  /** The full-screen visualizer. */
+  visualizer: boolean;
 }>({
   tags: null,
   artwork: null,
@@ -487,6 +490,7 @@ export const modal = $state<{
   bookmarks: false,
   chapters: null,
   schedule: false,
+  visualizer: false,
 });
 
 /** Plays one song from a position (a bookmark). */

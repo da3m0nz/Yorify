@@ -31,6 +31,8 @@
   import { miniPrefs, setMiniFade } from "../lib/mini.svelte";
   import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
   import Icon from "../components/Icon.svelte";
+  import { createBackup, rememberInterface, restoreBackup } from "../lib/backup";
+  import { deleteProfile, loadProfiles, newProfile, profiles, renameProfile, switchProfile } from "../lib/profiles.svelte";
 
   let folders = $state<string[]>([]);
   let stats = $state<Stats | null>(null);
@@ -82,6 +84,25 @@
   let app = $state<AppSettings | null>(null);
   api.appSettings().then((a) => (app = a));
   const saveApp = () => app && api.setAppSettings($state.snapshot(app));
+  // Automatic backups keep the interface's choices as they are now.
+  rememberInterface();
+  loadProfiles();
+  async function chooseBackupDir(on: boolean) {
+    if (!app) return;
+    if (!on) {
+      app.auto_backup_dir = null;
+    } else {
+      const dir = await open({ directory: true, multiple: false });
+      if (typeof dir !== "string") return;
+      app.auto_backup_dir = dir;
+    }
+    saveApp();
+  }
+  let discordOk = $state(false);
+  // A key built into Yorify: the user's own key is optional then.
+  let acoustidBuiltIn = $state(false);
+  api.acoustidBuiltIn().then((b) => (acoustidBuiltIn = b));
+  api.discordAvailable().then((d) => (discordOk = d));
   let platform = $state("");
   let ffmpeg = $state(false);
   api.ffmpegFound().then((f) => (ffmpeg = f));
@@ -163,13 +184,64 @@
         <div><b>{longDuration(stats.duration_ms)}</b><span>{t("settings.ofMusic")}</span></div>
         <div><b>{bytes(stats.size_bytes)}</b><span>{t("settings.onDisk")}</span></div>
       </div>
-      <div class="setting">
+      <div class="setting tools-row">
         <span class="hint">{t("tools.text")}</span>
         <button class="btn" onclick={() => nav.go({ name: "tools" })}>{t("tools.open")}</button>
       </div>
       <p class="hint">{ffmpeg ? t("settings.ffmpegFound") : t("settings.ffmpegMissing")}</p>
     </section>
   {/if}
+
+  {#if profiles.p}
+    <section>
+      <h2>{t("profiles.title")}</h2>
+      <p class="hint">{t("profiles.text")}</p>
+      <ul class="profiles">
+        {#each profiles.p.list as p (p.id)}
+          <li>
+            <Icon name="folder" size={16} />
+            <span class="pname ellipsis"><bdi>{p.name}</bdi></span>
+            {#if p.id === profiles.p.current}
+              <span class="badge">{t("profiles.current")}</span>
+            {:else}
+              <button class="btn" onclick={() => switchProfile(p.id)}>{t("profiles.switch")}</button>
+            {/if}
+            <button class="icon-btn" aria-label={t("action.rename")} title={t("action.rename")} onclick={() => renameProfile(p.id, p.name)}>
+              <Icon name="pencil" size={16} />
+            </button>
+            {#if p.id !== "main" && p.id !== profiles.p.current}
+              <button class="icon-btn" aria-label={t("action.delete")} title={t("action.delete")} onclick={() => deleteProfile(p.id, p.name)}>
+                <Icon name="trash" size={16} />
+              </button>
+            {/if}
+          </li>
+        {/each}
+      </ul>
+      <div class="row"><button class="btn" onclick={newProfile}><Icon name="plus" size={16} />{t("profiles.newButton")}</button></div>
+    </section>
+  {/if}
+
+  <section>
+    <h2>{t("backup.title")}</h2>
+    <p class="hint">{t("backup.text")}</p>
+    <div class="row">
+      <button class="btn" onclick={createBackup}>{t("backup.create")}</button>
+      <button class="btn" onclick={restoreBackup}>{t("backup.restore")}</button>
+    </div>
+    {#if app}
+      <label class="setting">
+        <span>{t("backup.auto")}</span>
+        <input type="checkbox" class="toggle" checked={!!app.auto_backup_dir} onchange={(e) => chooseBackupDir((e.target as HTMLInputElement).checked)} />
+      </label>
+      {#if app.auto_backup_dir}
+        <div class="setting tools-row">
+          <span class="hint path" dir="ltr">{app.auto_backup_dir}</span>
+          <button class="btn" onclick={() => chooseBackupDir(true)}>{t("backup.change")}</button>
+        </div>
+        <p class="hint">{t("backup.autoText")}</p>
+      {/if}
+    {/if}
+  </section>
 
   <section>
     <h2>{t("settings.appearance")}</h2>
@@ -554,6 +626,27 @@
     </section>
   {/if}
 
+  {#if app}
+    <section>
+      <h2>{t("discord.title")}</h2>
+      <label class="setting">
+        <span>{t("discord.show")}</span>
+        <input type="checkbox" class="toggle" disabled={!discordOk} bind:checked={app.discord} onchange={saveApp} />
+      </label>
+      <p class="hint">{discordOk ? t("discord.text") : t("discord.unavailable")}</p>
+    </section>
+
+    <section>
+      <h2>{t("acoustid.title")}</h2>
+      <p class="hint">{acoustidBuiltIn ? t("acoustid.textBuiltIn") : t("acoustid.text")}</p>
+      <label class="setting">
+        <span>{t("acoustid.key")}</span>
+        <input class="keyfield" dir="ltr" spellcheck="false" autocomplete="off" placeholder={acoustidBuiltIn ? t("acoustid.optional") : ""}
+          bind:value={app.acoustid_key} onchange={saveApp} />
+      </label>
+    </section>
+  {/if}
+
   <section>
     <h2>{t("settings.about")}</h2>
     <p class="hint">{t("settings.aboutText", { version: String(version) })}</p>
@@ -688,5 +781,58 @@
   }
   .toggle:checked::after {
     transform: translateX(16px);
+  }
+  /* The explanation takes the room; the button keeps its one line. */
+  .tools-row {
+    gap: 24px;
+  }
+  .tools-row .hint {
+    flex: 1;
+    margin: 0;
+  }
+  .tools-row .btn {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .path {
+    overflow-wrap: anywhere;
+  }
+  .profiles {
+    list-style: none;
+    margin: 0 0 8px;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .profiles li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    padding: 0 8px 0 12px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-hover);
+    color: var(--text-2);
+  }
+  .pname {
+    flex: 1;
+    min-width: 0;
+    color: var(--text);
+    font-weight: 500;
+  }
+  .keyfield {
+    width: 260px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    outline: none;
+    font-family: ui-monospace, monospace;
+    font-size: 12px;
+  }
+  .keyfield:focus {
+    border-color: var(--accent);
   }
 </style>

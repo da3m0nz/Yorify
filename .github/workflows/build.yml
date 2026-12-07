@@ -126,6 +126,10 @@ jobs:
           # Last.fm API account (README → Builds and releases). Without it, scrobbling is turned off.
           LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
           LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+          # Discord application id (README → Builds and releases). Without it, Discord is turned off.
+          DISCORD_CLIENT_ID: ${{ vars.DISCORD_CLIENT_ID || secrets.DISCORD_CLIENT_ID }}
+          # AcoustID application key (README → Builds and releases). Without it, people can enter their own.
+          ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}
           UPDATER: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && matrix.os != 'linux' && '--config src-tauri/tauri.updater.conf.json' || '' }}
         run: npm run tauri build -- ${{ matrix.args }} $UPDATER
 

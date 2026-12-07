@@ -198,6 +198,7 @@
   async function lookup() {
     searching = true;
     try {
+      byPrint = false;
       choices = await api.findTags(values.title || (rows[0] ? stem(rows[0].path) : ""), values.artist, values.album);
     } catch (e) {
       toast(String(e));
@@ -205,6 +206,21 @@
       searching = false;
     }
   }
+  // ---- by sound (AcoustID)
+  let identifying = $state(false);
+  let byPrint = $state(false);
+  async function identify() {
+    identifying = true;
+    try {
+      choices = await api.identifyTrack(ids[0]);
+      byPrint = true;
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      identifying = false;
+    }
+  }
+
   function pick(c: TagChoice) {
     const take: [Field, string | number | null][] = [
       ["title", c.title],
@@ -226,6 +242,9 @@
 <Modal title={many ? t("tags.titleMany", { n: rows.length }) : t("tags.title")} wide={fillOpen || bulkOpen || albumOpen || !!choices} onclose={() => (modal.tags = null)}>
   <div class="tools">
     <button class="btn" disabled={searching} onclick={lookup}><Icon name="search" size={15} /> {searching ? t("tags.searching") : t("tags.findOnline")}</button>
+    {#if !many}
+      <button class="btn" disabled={identifying} onclick={identify}><Icon name="fingerprint" size={15} /> {identifying ? t("tags.identifying") : t("tags.identify")}</button>
+    {/if}
     <button class="btn" aria-pressed={fillOpen} onclick={() => (fillOpen = !fillOpen)}>{t("tags.fromNames")}</button>
     {#if many}
       <button class="btn" aria-pressed={bulkOpen} onclick={() => (bulkOpen = !bulkOpen)}>{t("bulk.button")}</button>
@@ -257,7 +276,7 @@
       {:else}
         <p class="note">{t("tags.noMatch")}</p>
       {/if}
-      <p class="credit">{t("tags.mbCredit")}</p>
+      <p class="credit">{byPrint ? t("tags.acoustidCredit") : t("tags.mbCredit")}</p>
     </div>
   {/if}
 

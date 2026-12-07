@@ -1,3 +1,6 @@
+pub mod acoustid;
+pub mod backup;
+pub mod cd;
 mod commands;
 pub mod convert;
 pub mod chapters;
@@ -6,6 +9,8 @@ pub mod container;
 pub mod cue;
 pub mod db;
 pub mod decoder;
+pub mod discord;
+pub mod correction;
 pub mod eq;
 pub mod ffmpeg;
 pub mod fx;
@@ -19,6 +24,7 @@ pub mod online;
 pub mod organize;
 pub mod output;
 pub mod player;
+pub mod profiles;
 pub mod query;
 pub mod rules;
 pub mod sacd;
@@ -46,7 +52,11 @@ pub struct AppState {
     pub db: Arc<Db>,
     pub player: Player,
     pub covers_dir: PathBuf,
+    /// The profile's folder: its library, artwork and lyrics.
     pub data_dir: PathBuf,
+    /// The app's own folder: skins and the list of profiles.
+    pub root_dir: PathBuf,
+    pub discord: Arc<discord::Presence>,
     pub scanning: Arc<AtomicBool>,
     pub scan_again: Arc<AtomicBool>,
     pub watcher: watcher::LibraryWatcher,
@@ -121,7 +131,9 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            let data = app.path().app_data_dir()?;
+            let root = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&root)?;
+            let data = profiles::current_dir(&root);
             std::fs::create_dir_all(&data)?;
             let db = Arc::new(Db::open(&data.join("library.db"))?);
             let volume = db
@@ -149,6 +161,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let session2 = session.clone();
             let scrobbler = lastfm.clone();
+            let presence = discord::Presence::start(db.clone(), commands::app_settings(&db).discord);
+            let presence2 = presence.clone();
             let player = Player::spawn(
                 db.clone(),
                 equalizer.clone(),
@@ -161,8 +175,22 @@ pub fn run() {
                         m.update(state);
                     }
                     scrobbler.on_state(state);
+                    presence2.on_state(state);
                 },
             );
+            // Headphone correction and convolution as last saved.
+            if let Some(c) = db
+                .get_setting("correction")
+                .and_then(|v| serde_json::from_str::<correction::CorrectionSettings>(&v).ok())
+            {
+                let corr = player.correction.clone();
+                std::thread::spawn(move || {
+                    if corr.set(c.clone()).is_err() {
+                        log::warn!("impulse response not found: {}", c.ir_path);
+                        let _ = corr.set(correction::CorrectionSettings { convolution_on: false, ..c });
+                    }
+                });
+            }
             // Saved sound effects.
             if let Some(fx) = db.get_setting("fx").and_then(|v| serde_json::from_str::<fx::FxSettings>(&v).ok()) {
                 player.fx.set(fx);
@@ -170,8 +198,11 @@ pub fn run() {
             }
             // The spectrum in Now Playing.
             let spectrum_handle = app.handle().clone();
-            player.analyzer.clone().run(move |bands| {
+            player.analyzer.clone().run(move |bands, visual| {
                 let _ = spectrum_handle.emit("spectrum", bands);
+                if let Some(v) = visual {
+                    let _ = spectrum_handle.emit("visual", v);
+                }
             });
             let _ = session.set(media::MediaSession::start(
                 app.handle(),
@@ -196,6 +227,7 @@ pub fn run() {
                 player,
                 covers_dir,
                 data_dir: data.clone(),
+                root_dir: root.clone(),
                 scanning: Arc::new(AtomicBool::new(false)),
                 scan_again: Arc::new(AtomicBool::new(false)),
                 watcher: watcher::LibraryWatcher::default(),
@@ -209,6 +241,7 @@ pub fn run() {
                 audio: parking_lot::Mutex::new(audio),
                 lastfm,
                 scheduler: schedule,
+                discord: presence,
             });
             watcher::rewatch(app.handle());
             taskbar::install(app.handle());
@@ -216,6 +249,7 @@ pub fn run() {
                 log::warn!("tray icon: {e}");
             }
             tray::register_shortcuts(app.handle(), settings.global_shortcuts, &settings.global_keys);
+            commands::auto_backup(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -234,6 +268,17 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::remember_interface,
+            commands::set_visualizer,
+            commands::discord_available,
+            commands::get_profiles,
+            commands::create_profile,
+            commands::rename_profile,
+            commands::delete_profile,
+            commands::switch_profile,
+            commands::backup_file_name,
+            commands::create_backup,
+            commands::restore_backup,
             commands::library_stats,
             commands::get_folders,
             commands::add_folder,
@@ -275,6 +320,19 @@ pub fn run() {
             commands::get_queue,
             commands::get_lyrics,
             commands::get_eq,
+            commands::cd_drives,
+            commands::cd_open,
+            commands::cd_rename,
+            commands::cd_rip,
+            commands::cd_rip_cancel,
+            commands::acoustid_built_in,
+            commands::identify_track,
+            commands::get_correction,
+            commands::set_correction,
+            commands::correction_curve,
+            commands::import_parametric,
+            commands::autoeq_list,
+            commands::autoeq_profile,
             commands::set_eq,
             commands::eq_presets,
             commands::move_in_queue,

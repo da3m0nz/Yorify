@@ -3,6 +3,7 @@
   import { t, type Key } from "../lib/i18n.svelte";
   import SidePanel from "./SidePanel.svelte";
   import VSlider from "./VSlider.svelte";
+  import CorrectionPanel from "./CorrectionPanel.svelte";
 
   let eq = $state<EqSettings | null>(null);
   let presets = $state<EqPreset[]>([]);
@@ -106,6 +107,7 @@
       </label>
     {/if}
   {/snippet}
+  <div class="scroll">
   {#if eq}
     <div class="eq">
       <label class="row">
@@ -158,6 +160,7 @@
       <p class="note">{t("eq.headroom")}</p>
     </div>
   {/if}
+  <CorrectionPanel />
   {#if fx}
     <div class="eq fx">
       <div class="row head">
@@ -204,12 +207,18 @@
       </div>
     </div>
   {/if}
+  </div>
 </SidePanel>
 
 <style>
+  /* One scrolling area for the equalizer, correction and effects. */
+  .scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
   .eq {
     padding: 8px 24px 24px;
-    overflow-y: auto;
   }
   .row {
     display: flex;

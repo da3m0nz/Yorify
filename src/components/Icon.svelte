@@ -53,6 +53,14 @@
   import i49 from "@phosphor-icons/core/assets/regular/disc.svg?raw";
   import i50 from "@phosphor-icons/core/assets/bold/minus-bold.svg?raw";
 
+  import i51 from "@phosphor-icons/core/assets/regular/pencil-simple.svg?raw";
+  import i52 from "@phosphor-icons/core/assets/regular/headphones.svg?raw";
+  import i53 from "@phosphor-icons/core/assets/regular/fingerprint.svg?raw";
+  import i54 from "@phosphor-icons/core/assets/regular/eject.svg?raw";
+  import i55 from "@phosphor-icons/core/assets/regular/corners-out.svg?raw";
+  import i56 from "@phosphor-icons/core/assets/regular/user-circle.svg?raw";
+  import i57 from "@phosphor-icons/core/assets/regular/download-simple.svg?raw";
+  import i58 from "@phosphor-icons/core/assets/regular/upload-simple.svg?raw";
   const svgs: Record<string, string> = {
     "home": i0,
     "album": i1,
@@ -105,6 +113,14 @@
     "app": i48,
     "disc": i49,
     "minus": i50,
+    "pencil": i51,
+    "headphones": i52,
+    "fingerprint": i53,
+    "eject": i54,
+    "fullscreen": i55,
+    "profile": i56,
+    "download": i57,
+    "upload": i58,
   };
   // Only the drawing: the size and colour come from here.
   const inner = (raw: string) => raw.replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");
