@@ -436,3 +436,61 @@ fn custom_fields_are_written_and_read() {
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn a_cue_sheet_inside_the_tags_splits_the_file() {
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::tag::{ItemKey, ItemValue, TagItem};
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-embedded-{}", std::process::id()));
+    let music = tmp.join("music");
+    std::fs::create_dir_all(&music).unwrap();
+    let file = music.join("whole.flac");
+    std::fs::copy(lib.join("Pink Floyd/The Wall/CD1/01.flac"), &file).unwrap();
+    let set_sheet = |sheet: Option<&str>| {
+        let mut f = lofty::probe::Probe::open(&file).unwrap().read().unwrap();
+        let tag = f.primary_tag_mut().unwrap();
+        let k = ItemKey::Unknown("CUESHEET".into());
+        tag.remove_key(&k);
+        if let Some(s) = sheet {
+            tag.insert_unchecked(TagItem::new(k, ItemValue::Text(s.into())));
+        }
+        f.save_to_path(&file, lofty::config::WriteOptions::default()).unwrap();
+    };
+    set_sheet(Some(
+        "PERFORMER \"Band\"\nTITLE \"Live\"\nFILE \"whole.flac\" WAVE\n  TRACK 01 AUDIO\n    TITLE \"Intro\"\n    INDEX 01 00:00:00\n  TRACK 02 AUDIO\n    TITLE \"Outro\"\n    INDEX 01 00:02:00\n",
+    ));
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = music.to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    let scan = || scanner::scan(&db, std::slice::from_ref(&root), &tmp.join("covers"), &|_| {}).unwrap();
+    let paths = || -> Vec<(String, String)> {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT path, title FROM tracks ORDER BY path").unwrap();
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+    };
+    scan();
+    let p = paths();
+    assert_eq!(p.len(), 2, "{p:?}");
+    assert!(p[0].0.ends_with("whole.flac#1") && p[0].1 == "Intro", "{p:?}");
+    assert!(p[1].0.ends_with("whole.flac#2") && p[1].1 == "Outro", "{p:?}");
+    // Nothing changed: nothing is read or removed.
+    let s = scan();
+    assert_eq!((s.updated, s.removed), (0, 0));
+    assert_eq!(paths().len(), 2);
+    // The second song plays from 2 s.
+    let id: i64 = db.conn.lock().query_row("SELECT id FROM tracks WHERE path LIKE '%#2'", [], |r| r.get(0)).unwrap();
+    let src = db.track_source(id).unwrap().unwrap();
+    assert_eq!(src.range, Some((150, 0)));
+    // Without the sheet it is one song again.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    set_sheet(None);
+    scan();
+    let p = paths();
+    assert_eq!(p.len(), 1, "{p:?}");
+    assert!(p[0].0.ends_with("whole.flac"), "{p:?}");
+    let _ = std::fs::remove_dir_all(&tmp);
+}

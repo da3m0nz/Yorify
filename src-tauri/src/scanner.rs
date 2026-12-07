@@ -69,6 +69,8 @@ pub struct TrackMeta {
     pub cue: Option<(i64, i64)>,
     /// Rating (0 to 5 stars) and play count from the file's tags.
     pub stats: (i64, i64),
+    /// A CUE sheet inside the file's tags (CUESHEET), which splits it into songs.
+    pub cuesheet: Option<String>,
 }
 
 /// Stable 64-bit FNV-1a hash (must not change between versions: it names cached covers).
@@ -247,6 +249,7 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
         rg: [None; 4],
         stats: (0, 0),
         cue: None,
+        cuesheet: None,
     };
 
     let dsd = read_tags && is_dsd(path);
@@ -295,6 +298,11 @@ fn meta(path: &Path, mtime: i64, size: i64, read_tags: bool) -> TrackMeta {
             m.disc_no = tag.disk().map(|v| v as i64);
             m.rg = replaygain_tags(tag);
             m.stats = crate::tags::read_stats(tag);
+            m.cuesheet = ["CUESHEET", "Cuesheet"]
+                .iter()
+                .find_map(|k| tag.get_string(&ItemKey::Unknown(k.to_string())))
+                .filter(|c| c.contains("TRACK"))
+                .map(str::to_string);
             if tag.tag_type() == lofty::tag::TagType::Id3v2 {
                 if let Some(s) = crate::tags::read_popm(path) {
                     m.stats = s;
@@ -365,6 +373,7 @@ pub fn read_cue_metas(
                 ],
                 cue: Some((t.start as i64, end.map(|e| e as i64).unwrap_or(0))),
                 stats: (0, 0),
+                cuesheet: None,
                 ..base.clone()
             }
         })
@@ -678,7 +687,10 @@ pub fn scan(
     let seen: HashSet<String> = items.iter().map(|(k, ..)| k.clone()).collect();
     let changed: Vec<&(String, i64, i64, Item)> = items
         .iter()
-        .filter(|(k, m, s, _)| existing.get(k) != Some(&(*m, *s)))
+        .filter(|(k, m, s, _)| {
+            // A file split by its own CUE sheet is indexed as file#1, file#2…
+            existing.get(k) != Some(&(*m, *s)) && existing.get(&format!("{k}#1")) != Some(&(*m, *s))
+        })
         .collect();
 
     // Tracks that disappeared. A root that is currently missing (e.g. an unplugged
@@ -687,6 +699,8 @@ pub fn scan(
     let removed: Vec<&String> = existing
         .keys()
         .filter(|p| !seen.contains(*p))
+        // Songs of a file with its own CUE sheet: kept while the file is (see tidy_split_files).
+        .filter(|p| !(crate::cue::is_virtual(p) && seen.contains(crate::cue::real_path(p))))
         .filter(|p| !external.contains(*p) || !Path::new(crate::cue::real_path(p)).exists())
         .filter(|p| {
             external.contains(*p) || {
@@ -707,18 +721,26 @@ pub fn scan(
     let now = now_secs();
     let journal = Journal::new(covers_dir.parent().unwrap_or(covers_dir), "read");
     let (suspects, skip) = journal.recover();
-    let read = |(k, m, s, item): &&(String, i64, i64, Item)| -> Option<TrackMeta> {
+    // A file gives one song, or several when it carries its own CUE sheet.
+    let read = |(k, m, s, item): &&(String, i64, i64, Item)| -> Option<Vec<TrackMeta>> {
         if skip.contains(k) {
             return match item {
-                Item::File(p) => Some(blank_meta(p, *m, *s)),
+                Item::File(p) => Some(vec![blank_meta(p, *m, *s)]),
                 Item::Cue(..) => None,
             };
         }
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match item {
-            Item::File(p) => Some(read_meta(p, *m, *s)),
+            Item::File(p) => {
+                let meta = read_meta(p, *m, *s);
+                let sheet = meta.cuesheet.as_deref().and_then(crate::cue::parse).filter(|s| s.tracks.len() > 1);
+                Some(match sheet {
+                    Some(sheet) => read_cue_metas(p, &sheet, *m, *s),
+                    None => vec![meta],
+                })
+            }
             Item::Cue(audio, sheet, i) => {
                 let mut metas = read_cue_metas(audio, sheet, *m, *s);
-                (*i < metas.len()).then(|| metas.swap_remove(*i))
+                (*i < metas.len()).then(|| vec![metas.swap_remove(*i)])
             }
         }))
         .unwrap_or_else(|_| {
@@ -734,9 +756,10 @@ pub fn scan(
         let meta = pool().install(|| read(&item));
         journal.end_one();
         match meta {
-            Some(meta) => {
-                upsert_tracks(db, std::slice::from_ref(&meta), now, false)?;
-                summary.updated += 1;
+            Some(metas) => {
+                upsert_tracks(db, &metas, now, false)?;
+                tidy_split_files(db, std::slice::from_ref(item), &metas)?;
+                summary.updated += metas.len();
             }
             None => summary.errors += 1,
         }
@@ -744,9 +767,11 @@ pub fn scan(
     }
     for chunk in changed.chunks(BATCH) {
         journal.begin_batch(chunk.iter().map(|(k, ..)| k.as_str()));
-        let metas: Vec<TrackMeta> = pool().install(|| chunk.par_iter().filter_map(read).collect());
-        summary.errors += chunk.len() - metas.len();
+        let read_ok: Vec<Vec<TrackMeta>> = pool().install(|| chunk.par_iter().filter_map(read).collect());
+        summary.errors += chunk.len() - read_ok.len();
+        let metas: Vec<TrackMeta> = read_ok.into_iter().flatten().collect();
         upsert_tracks(db, &metas, now, false)?;
+        tidy_split_files(db, chunk, &metas)?;
         journal.end_batch();
         summary.updated += metas.len();
         done += chunk.len();
@@ -788,6 +813,31 @@ pub fn scan(
         total: summary.found,
     });
     Ok(summary)
+}
+
+/// After reading files: drops the rows a file no longer gives, as when a CUE
+/// sheet was added to its tags (the whole-file row goes) or taken out (its songs go).
+fn tidy_split_files(db: &Db, items: &[&(String, i64, i64, Item)], metas: &[TrackMeta]) -> rusqlite::Result<()> {
+    let made: HashSet<&str> = metas.iter().map(|m| m.path.as_str()).collect();
+    let mut c = db.conn.lock();
+    let tx = c.transaction()?;
+    {
+        // Paths "file#…" sort between "file#" and "file$".
+        let mut st = tx.prepare_cached("SELECT path FROM tracks WHERE path = ?1 OR (path > ?1 || '#' AND path < ?1 || '$')")?;
+        let mut del = tx.prepare_cached("DELETE FROM tracks WHERE path = ?")?;
+        for (k, _, _, item) in items {
+            if !matches!(item, Item::File(_)) {
+                continue;
+            }
+            let rows: Vec<String> = st.query_map([k], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            for p in rows {
+                if !made.contains(p.as_str()) {
+                    del.execute([&p])?;
+                }
+            }
+        }
+    }
+    tx.commit()
 }
 
 pub fn rebuild_albums(db: &Db) -> rusqlite::Result<()> {
