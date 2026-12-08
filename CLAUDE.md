@@ -61,7 +61,7 @@ Keep this order and these blocks (they come from `brand-kit/readme_parts.py`, so
 - Use the YoRHa Software palette above. In new apps, the interface also uses only Inter (English) and Vazirmatn (Persian). Existing apps keep the fonts they ship with.
 - App icon: make it in the same style as the YoRHa FM and RoozPod icons, a **macOS Big Sur–style app icon**:
   - a rounded square ("squircle", about 22% corner radius) inside the standard margin of the icon grid;
-  - a soft diagonal gradient in one colour family, chosen so no other YoRHa Software app uses it (YoRHa FM is coral to orange, RoozPod is teal to navy);
+  - a soft diagonal gradient in one colour family, chosen so no other YoRHa Software app uses it (YoRHa FM is coral to orange, RoozPod is teal to navy, Yorify is lavender to deep violet);
   - one simple, bold symbol of what the app does, in white or a light tint, with gentle depth (a soft shadow, a little glass or inner light);
   - no words, and still readable at 16 px.
 - Keep the icon's source as a 1024 px SVG in the repo and export every size the platforms need (`.ico`, `.icns`, PNGs, tray or menu bar icons). Add the icon to `brand-kit/icons/` and `APPS` in `brand-kit/make.py` so the banners and the profile card use it.
