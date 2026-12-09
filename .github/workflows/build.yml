@@ -130,10 +130,13 @@ jobs:
           DISCORD_CLIENT_ID: ${{ vars.DISCORD_CLIENT_ID || secrets.DISCORD_CLIENT_ID }}
           # AcoustID application key (README → Builds and releases). Without it, people can enter their own.
           ACOUSTID_API_KEY: ${{ secrets.ACOUSTID_API_KEY }}
-          UPDATER: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && matrix.os != 'linux' && '--config src-tauri/tauri.updater.conf.json' || '' }}
+          UPDATER: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && '--config src-tauri/tauri.updater.conf.json' || '' }}
         run: npm run tauri build -- ${{ matrix.args }} $UPDATER
 
       - name: Package
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           mkdir -p release-files
@@ -150,8 +153,14 @@ jobs:
               cp "$setup" "release-files/$APP-Windows-Setup.exe"
               [ -f "$setup.sig" ] && cp "$setup.sig" "release-files/$APP-Windows-Setup.exe.sig" || true ;;
             linux)
-              cp src-tauri/target/release/bundle/appimage/*.AppImage "release-files/$APP-Linux-x86_64.AppImage"
-              scripts/linux-deb.sh "$version" "release-files/$APP-Linux-amd64.deb" ;;
+              appimage=$(ls src-tauri/target/release/bundle/appimage/*.AppImage)
+              cp "$appimage" "release-files/$APP-Linux-x86_64.AppImage"
+              [ -f "$appimage.sig" ] && cp "$appimage.sig" "release-files/$APP-Linux-x86_64.AppImage.sig" || true
+              scripts/linux-deb.sh "$version" "release-files/$APP-Linux-amd64.deb"
+              # The .deb is built by our own script, so it is signed for in-app updates here.
+              if [ -n "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+                npx tauri signer sign "release-files/$APP-Linux-amd64.deb"
+              fi ;;
           esac
           ls -la release-files
 
@@ -222,21 +231,27 @@ jobs:
           cd release-files
           sha256sum "$APP"-* | grep -v '\.sig$' > SHA256SUMS.txt
           cat SHA256SUMS.txt
-          # In-app updates for Windows and macOS (Linux users get a link to this page).
-          if [ -f "$APP-Windows-Setup.exe.sig" ] && [ -f "$APP-macOS-update.app.tar.gz.sig" ]; then
-            base="https://github.com/${{ github.repository }}/releases/download/$tag"
-            win=$(cat "$APP-Windows-Setup.exe.sig")
-            mac=$(cat "$APP-macOS-update.app.tar.gz.sig")
-            jq -n --arg v "$version" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-              --arg win "$win" --arg winurl "$base/$APP-Windows-Setup.exe" \
-              --arg mac "$mac" --arg macurl "$base/$APP-macOS-update.app.tar.gz" \
-              --arg notes "See the release page for what's new. Yorify updates itself from Settings → Updates." \
-              '{version:$v, notes:$notes, pub_date:$date, platforms:{
-                 "windows-x86_64":{signature:$win,url:$winurl}, "windows-x86_64-nsis":{signature:$win,url:$winurl},
-                 "darwin-aarch64":{signature:$mac,url:$macurl}, "darwin-aarch64-app":{signature:$mac,url:$macurl},
-                 "darwin-x86_64":{signature:$mac,url:$macurl}, "darwin-x86_64-app":{signature:$mac,url:$macurl}}}' > latest.json
-            rm ./*.sig
+          # In-app updates: every platform whose update package is signed.
+          base="https://github.com/${{ github.repository }}/releases/download/$tag"
+          platforms='{}'
+          add() { # add KEY... FILE
+            local file="${@: -1}"
+            [ -f "$file.sig" ] || return 0
+            for key in "${@:1:$#-1}"; do
+              platforms=$(jq -c --arg k "$key" --arg sig "$(cat "$file.sig")" --arg url "$base/$file" '. + {($k): {signature: $sig, url: $url}}' <<<"$platforms")
+            done
+          }
+          add windows-x86_64 windows-x86_64-nsis "$APP-Windows-Setup.exe"
+          add darwin-aarch64 darwin-aarch64-app darwin-x86_64 darwin-x86_64-app "$APP-macOS-update.app.tar.gz"
+          add linux-x86_64 linux-x86_64-appimage "$APP-Linux-x86_64.AppImage"
+          add linux-x86_64-deb "$APP-Linux-amd64.deb"
+          if [ "$platforms" != '{}' ]; then
+            jq -n --arg v "$version" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson platforms "$platforms" \
+              --arg notes "See the release page for what's new. Yorify downloads updates by itself and installs them when it quits." \
+              '{version:$v, notes:$notes, pub_date:$date, platforms:$platforms}' > latest.json
+            jq '.platforms | keys' latest.json
           fi
+          rm -f ./*.sig
           ls -la
 
       - name: Create the release

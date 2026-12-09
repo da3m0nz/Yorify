@@ -1,5 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
-import { api, type CheckSummary, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
+import { api, type CheckSummary, type FolderPlaylist, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
 import { time } from "./format";
 
@@ -19,6 +19,7 @@ export type Route =
   | { name: "genres" }
   | { name: "group"; kind: "genre" | "decade"; key: string }
   | { name: "folders"; dir: string }
+  | { name: "folderlist"; dir: string }
   | { name: "smart"; id: string }
   | { name: "now" }
   | { name: "tools" }
@@ -168,6 +169,9 @@ export function togglePanel(name: PanelName) {
 
 class Library {
   playlists = $state<Playlist[]>([]);
+  /** Sub-folders of the playlist folders, shown as playlists in the sidebar. */
+  folderLists = $state<FolderPlaylist[]>([]);
+  playlistFolders = $state<string[]>([]);
   scan = $state<ScanProgress | null>(null);
   lastScan = $state<ScanSummary | null>(null);
   /** Bumped when the library content changes so views refetch. */
@@ -190,6 +194,11 @@ class Library {
       this.scan = null;
       this.lastScan = e.payload;
       this.version++;
+      this.loadFolderLists();
+    });
+    await listen("library-changed", () => {
+      this.version++;
+      this.loadFolderLists();
     });
     await listen<string>("scan-error", (e) => {
       this.scan = null;
@@ -203,6 +212,21 @@ class Library {
 
   async loadPlaylists() {
     this.playlists = await api.playlists();
+    await this.loadFolderLists();
+  }
+
+  async loadFolderLists() {
+    const [lists, settings] = await Promise.all([api.folderPlaylists(), api.appSettings()]);
+    this.folderLists = lists;
+    this.playlistFolders = settings.playlist_folders;
+  }
+
+  /** Shows (or stops showing) the sub-folders of `dir` as playlists. */
+  async togglePlaylistFolder(dir: string) {
+    const on = !this.playlistFolders.includes(dir);
+    await api.setPlaylistFolder(dir, on);
+    await this.loadFolderLists();
+    toast(t(on ? "folders.shownAsPlaylists" : "folders.hiddenFromPlaylists", { n: this.folderLists.filter((l) => l.parent === dir).length }));
   }
 }
 export const library = new Library();
@@ -632,6 +656,8 @@ export type UpdateState =
   | { kind: "none" }
   | { kind: "available"; version: string; install: (() => Promise<void>) | null }
   | { kind: "installing" }
+  /** Downloaded in the background: installs when Yorify quits, or with "Restart now". */
+  | { kind: "ready"; version: string }
   | { kind: "error" };
 
 export const updates = $state<{ s: UpdateState }>({ s: { kind: "idle" } });
@@ -644,12 +670,35 @@ const newer = (a: string, b: string) => {
   return false;
 };
 
+/** Follows the background updater, which downloads new versions by itself. */
+export async function followUpdates() {
+  await listen<string>("update-ready", (e) => (updates.s = { kind: "ready", version: e.payload }));
+  const v = await api.updateReady();
+  if (v) updates.s = { kind: "ready", version: v };
+}
+
+/** Installs the downloaded version now and starts it again. */
+export async function restartToUpdate() {
+  if (updates.s.kind !== "ready") return;
+  const version = updates.s.version;
+  updates.s = { kind: "installing" };
+  try {
+    await api.installUpdateNow();
+  } catch {
+    updates.s = { kind: "ready", version };
+    toast(t("update.error"));
+  }
+}
+
 /** Signed builds update themselves; otherwise Yorify links to the release page. */
 export async function checkForUpdate(quiet = false) {
+  // Already downloaded by the background updater.
+  if (updates.s.kind === "ready" || updates.s.kind === "installing") return;
   if (!quiet) updates.s = { kind: "checking" };
   try {
     const { check } = await import("@tauri-apps/plugin-updater");
     const update = await check();
+    if ((updates.s as UpdateState).kind === "ready") return; // the background updater finished meanwhile
     if (update) {
       updates.s = {
         kind: "available",

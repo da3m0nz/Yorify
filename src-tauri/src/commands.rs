@@ -857,6 +857,65 @@ pub fn get_folder(s: State<AppState>, dir: String) -> R<FolderView> {
     Ok(FolderView { folders, tracks })
 }
 
+/// A folder shown as a playlist: a sub-folder of one of the playlist folders.
+#[derive(Serialize)]
+pub struct FolderPlaylist {
+    pub path: String,
+    pub name: String,
+    /// The playlist folder it comes from.
+    pub parent: String,
+    pub track_count: i64,
+    pub cover_album_id: Option<i64>,
+}
+
+fn join_dir(dir: &str, name: &str) -> String {
+    let sep = if dir.contains('\\') && !dir.contains('/') { '\\' } else { '/' };
+    if dir.ends_with(sep) {
+        format!("{dir}{name}")
+    } else {
+        format!("{dir}{sep}{name}")
+    }
+}
+
+/// The sub-folders of every playlist folder, by name.
+#[tauri::command]
+pub fn get_folder_playlists(s: State<AppState>) -> R<Vec<FolderPlaylist>> {
+    let mut out = vec![];
+    for parent in app_settings(&s.db).playlist_folders {
+        let (subs, _) = s.db.folder(&parent).map_err(e)?;
+        out.extend(subs.into_iter().map(|g| FolderPlaylist {
+            path: join_dir(&parent, &g.key),
+            name: g.key,
+            parent: parent.clone(),
+            track_count: g.track_count,
+            cover_album_id: g.cover_album_id,
+        }));
+    }
+    out.sort_by_cached_key(|p| p.name.to_lowercase());
+    Ok(out)
+}
+
+/// Shows (or stops showing) the sub-folders of `path` as playlists.
+#[tauri::command]
+pub fn set_playlist_folder(s: State<AppState>, app: AppHandle, path: String, on: bool) -> R<()> {
+    let mut settings = app_settings(&s.db);
+    settings.playlist_folders.retain(|p| p != &path);
+    if on {
+        settings.playlist_folders.push(path);
+        settings.playlist_folders.sort();
+    }
+    s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
+        .map_err(e)?;
+    let _ = app.emit("library-changed", ());
+    Ok(())
+}
+
+/// Every song in a folder and its sub-folders.
+#[tauri::command]
+pub fn get_folder_tracks(s: State<AppState>, dir: String) -> R<Vec<Track>> {
+    s.db.folder_tracks(&dir).map_err(e)
+}
+
 #[tauri::command]
 pub fn get_smart_playlist(s: State<AppState>, id: String) -> R<Vec<Track>> {
     s.db.smart_playlist(&id).map_err(e)
@@ -1386,6 +1445,10 @@ pub struct AppSettings {
     pub acoustid_key: String,
     /// The CD drive's read offset in samples, for AccurateRip (see accuraterip.com).
     pub cd_offset: i32,
+    /// Download new versions in the background and install them when Yorify quits.
+    pub auto_update: bool,
+    /// Folders whose sub-folders are shown as playlists in the sidebar.
+    pub playlist_folders: Vec<String>,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1404,6 +1467,8 @@ impl Default for AppSettings {
             discord: false,
             acoustid_key: String::new(),
             cd_offset: 0,
+            auto_update: true,
+            playlist_folders: vec![],
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1442,7 +1507,9 @@ pub fn get_app_settings(s: State<AppState>) -> AppSettings {
 }
 
 #[tauri::command]
-pub fn set_app_settings(s: State<AppState>, app: AppHandle, settings: AppSettings) -> R<()> {
+pub fn set_app_settings(s: State<AppState>, app: AppHandle, mut settings: AppSettings) -> R<()> {
+    // Playlist folders change from the Folders page and the sidebar, never from Settings.
+    settings.playlist_folders = app_settings(&s.db).playlist_folders;
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
     crate::ffmpeg::set_hdcd(settings.hdcd);

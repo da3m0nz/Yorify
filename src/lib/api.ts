@@ -195,6 +195,18 @@ export interface AppSettings {
   discord: boolean;
   acoustid_key: string;
   cd_offset: number;
+  /** Download new versions in the background and install them when Yorify quits. */
+  auto_update: boolean;
+  /** Folders whose sub-folders show up as playlists (changed with setPlaylistFolder). */
+  playlist_folders: string[];
+}
+/** A sub-folder of a playlist folder, shown as a playlist. */
+export interface FolderPlaylist {
+  path: string;
+  name: string;
+  parent: string;
+  track_count: number;
+  cover_album_id: number | null;
 }
 
 export interface Profile {
@@ -560,6 +572,11 @@ export const api = {
   groups: () => invoke<{ genres: Group[]; decades: Group[] }>("get_groups"),
   groupAlbums: (kind: "genre" | "decade", key: string) => invoke<Album[]>("get_group_albums", { kind, key }),
   folder: (dir: string) => invoke<{ folders: Group[]; tracks: Track[] }>("get_folder", { dir }),
+  folderPlaylists: () => invoke<FolderPlaylist[]>("get_folder_playlists"),
+  setPlaylistFolder: (path: string, on: boolean) => invoke<void>("set_playlist_folder", { path, on }),
+  folderTracks: (dir: string) => invoke<Track[]>("get_folder_tracks", { dir }),
+  updateReady: () => invoke<string | null>("update_ready"),
+  installUpdateNow: () => invoke<void>("install_update_now"),
   smart: (id: string) => invoke<Track[]>("get_smart_playlist", { id }),
   addPaths: (paths: string[]) => invoke<{ track_ids: number[]; folders: number }>("add_paths", { paths }),
 

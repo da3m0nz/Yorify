@@ -19,6 +19,10 @@ ROOT="$(mktemp -d)"
 trap 'rm -rf "$ROOT"' EXIT
 APPDIR="$ROOT/opt/yorha-software/yorify"
 install -Dm755 "$BIN" "$APPDIR/yorify"
+# Mark the binary as coming from a .deb (as Tauri's own bundler does), so in-app
+# updates download the .deb and install it with dpkg, not the AppImage.
+perl -pi -e 's/__TAURI_BUNDLE_TYPE_VAR_(UNK|APP)/__TAURI_BUNDLE_TYPE_VAR_DEB/g' "$APPDIR/yorify"
+grep -q __TAURI_BUNDLE_TYPE_VAR_DEB "$APPDIR/yorify" || { echo "No bundle type marker in $BIN" >&2; exit 1; }
 mkdir -p "$ROOT/usr/bin"
 ln -s /opt/yorha-software/yorify/yorify "$ROOT/usr/bin/yorify"
 for size in 32x32 128x128; do

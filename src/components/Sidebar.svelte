@@ -2,7 +2,7 @@
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, SMART } from "../lib/api";
   import { num, t, type Key } from "../lib/i18n.svelte";
-  import { ask, confirmAction, conversion, drag, library, modal, nav, openMenu, toast, type Route } from "../lib/state.svelte";
+  import { ask, confirmAction, conversion, drag, library, modal, nav, openMenu, restartToUpdate, toast, updates, type Route } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
   import { compact } from "../lib/layout.svelte";
   import { loadProfiles, newProfile, profiles, switchProfile } from "../lib/profiles.svelte";
@@ -186,9 +186,32 @@
         <Icon name={p.smart ? "sliders" : "list"} size={p.smart ? 16 : 17} />
         <span class="ellipsis"><bdi>{p.name}</bdi></span>
       </button>
-    {:else}
-      <p class="hint">{t("nav.playlistHint")}</p>
     {/each}
+    <!-- Folders shown as playlists (Folders → Show in Playlists). -->
+    {#each library.folderLists as f (f.path)}
+      <button
+        class="item pl"
+        class:active={nav.current.name === "folderlist" && nav.current.dir === f.path}
+        aria-current={nav.current.name === "folderlist" && nav.current.dir === f.path ? "page" : undefined}
+        title={compact() ? f.name : undefined}
+        onclick={() => nav.go({ name: "folderlist", dir: f.path })}
+        oncontextmenu={(e) =>
+          openMenu(e, [
+            { label: t("folders.open"), action: () => nav.go({ name: "folders", dir: f.path }) },
+            { label: t("folders.showFiles"), action: () => api.openFolder(f.path) },
+            {
+              label: t("folders.hideAll", { name: f.parent.split(/[\\/]/).filter(Boolean).pop() ?? f.parent }),
+              action: () => library.togglePlaylistFolder(f.parent),
+            },
+          ])}
+      >
+        <Icon name="folder" size={17} />
+        <span class="ellipsis"><bdi>{f.name}</bdi></span>
+      </button>
+    {/each}
+    {#if !library.playlists.length && !library.folderLists.length}
+      <p class="hint">{t("nav.playlistHint")}</p>
+    {/if}
   </div>
 
   <div class="group">
@@ -233,6 +256,16 @@
             style="transform:scaleX({library.scan.total ? library.scan.done / library.scan.total : 0.3})"
           ></div>
         </div>
+      </div>
+    {/if}
+    {#if updates.s.kind === "ready" || updates.s.kind === "installing"}
+      <div class="scan" role="status">
+        <div class="scan-label">
+          <span>{updates.s.kind === "ready" ? t("update.readyShort", { version: updates.s.version }) : t("update.installing")}</span>
+        </div>
+        {#if updates.s.kind === "ready"}
+          <button class="link-btn" onclick={restartToUpdate}>{t("update.restart")}</button>
+        {/if}
       </div>
     {/if}
     {#if conversion.running}

@@ -64,7 +64,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Your library, instantly.** Yorify reads your folders once (about 20,000 songs in under 10 seconds), then opens in a fraction of a second. It watches the folders, so new or changed songs appear on their own.
 - **Fast everywhere.** Search answers in a few milliseconds, and the album grid and song list stay smooth with tens of thousands of items.
 - **Albums done right.** Multi-disc albums in `CD1`/`Disc 2` folders are merged, compilations stay together, and artwork comes from the file or from `cover.jpg` in the folder.
-- **Browse your way:** albums, artists, songs, genres, decades and your folders, a tree browser you arrange yourself (genre › artist › album, year › album, format, quality, rating…), plus smart playlists (most played this month, recently added, never played, forgotten favorites, hi-res, most played). Choose which columns the song list shows, and shuffle by song, by album or by folder.
+- **Browse your way:** albums, artists, songs, genres, decades and your folders, a tree browser you arrange yourself (genre › artist › album, year › album, format, quality, rating…), plus smart playlists (most played this month, recently added, never played, forgotten favorites, hi-res, most played). Choose which columns the song list shows, and shuffle by song, by album or by folder. If you keep one folder per playlist, Folders → **Show in Playlists** lists those folders as playlists in the sidebar.
 - **Search like a pro.** Type words to search everything, or ask exact questions: `genre is jazz and year > 1990`, `rating >= 4 and not artist has live`, `added within 30`, `format is flac and bitdepth >= 24`.
 - **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF); with [ffmpeg](https://ffmpeg.org) installed, also Musepack, TAK, TTA, WMA, AC3, DTS, Matroska audio and Speex. Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback. DSD can go to your DAC unchanged as DoP.
 - **CUE sheets.** A whole CD in one FLAC, APE or WavPack file with a `.cue` sheet, or with the sheet inside its tags, shows as separate songs, and still plays gapless.
@@ -90,7 +90,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Back up and restore.** One file holds your ratings, favorites, play counts and history, playlists, bookmarks, chapters, lyrics and settings, and a restore finds your songs even after they moved. Back up every week by itself, if you like.
 - **Profiles.** Separate libraries, each with its own folders, playlists, play counts and settings: one for audiobooks, or one per person.
-- **Last.fm scrobbling, Discord** (show what's playing on your profile), and updates from inside the app.
+- **Last.fm scrobbling, Discord** (show what's playing on your profile), and **automatic updates**: new versions download in the background and install when you quit Yorify (Settings → Updates).
 - **A clean, modern look.** The player sits at the bottom, at the top with the song in a small display in the middle, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent color that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
@@ -157,7 +157,7 @@ A few features need repository secrets (**Settings → Secrets and variables →
 | `DISCORD_CLIENT_ID` (a secret or a variable) | Showing what's playing on Discord. Create an application named Yorify in the [Discord Developer Portal](https://discord.com/developers/applications), add an art asset named `yorify` (the app icon), and use its Application ID. |
 | `ACOUSTID_API_KEY` | Identifying songs by sound. Register an application at [acoustid.org](https://acoustid.org/new-application). Without it, people can still enter their own key in Settings. |
 
-The app checks `latest.json` in the newest release, which the release job makes from the signed update files.
+The app checks `latest.json` in the newest release, which the release job makes from the signed update files (the Windows installer, the macOS app, the AppImage and the `.deb`).
 
 ## How it works
 
