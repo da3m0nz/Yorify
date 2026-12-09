@@ -18,6 +18,7 @@ export const ACTIONS: { id: string; app: boolean; global: boolean }[] = [
   { id: "mini", app: true, global: true },
   { id: "showApp", app: false, global: true },
   { id: "search", app: true, global: false },
+  { id: "palette", app: true, global: false },
   { id: "nowPlaying", app: true, global: false },
   { id: "visualizer", app: true, global: false },
 ];
@@ -126,6 +127,8 @@ export function runAction(id: string) {
       return api.showMain();
     case "nowPlaying":
       return nav.go({ name: "now" });
+    case "palette":
+      return void (modal.palette = !modal.palette);
     case "visualizer":
       return void (modal.visualizer = !modal.visualizer);
   }

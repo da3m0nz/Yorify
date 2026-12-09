@@ -54,7 +54,7 @@
   oncontextmenu={(e) => openMenu(e, menuItems())}
 >
   <div class="art">
-    <Cover id={album.id} has={album.has_cover} shadow />
+    <Cover id={album.id} has={album.has_cover} title={album.title} shadow />
     <button class="play" aria-label="{t('action.play')}: {album.title}" onclick={(e) => play(e)}><Icon name="play" size={20} /></button>
   </div>
   <div class="title ellipsis" title={album.title}><bdi>{name(album.title)}</bdi></div>

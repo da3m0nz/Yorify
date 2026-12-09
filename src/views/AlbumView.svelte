@@ -34,7 +34,7 @@
 <div class="page" class:tinted={tint && !!album?.color} style={album?.color ? `--c:${album.color}` : undefined}>
   {#if album}
     <div class="hero fade-in" class:flat={!(tint && album.color)} style="--c:{album.color ?? 'var(--text-3)'}">
-      <Cover id={album.id} has={album.has_cover} size="232px" radius="var(--radius)" shadow />
+      <Cover id={album.id} has={album.has_cover} title={album.title} size="232px" radius="var(--radius)" shadow />
       <div class="info">
         <div class="kind">{t("kind.album")}</div>
         <h1><bdi>{name(album.title)}</bdi></h1>

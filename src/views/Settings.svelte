@@ -3,7 +3,8 @@
   import { api } from "../lib/api";
   import { library } from "../lib/state.svelte";
 
-  export async function addFolder() {
+  /** Asks for music folders and adds them; returns the chosen paths. */
+  export async function addFolder(): Promise<string[]> {
     const picked = await open({ directory: true, multiple: true });
     const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
     for (const p of paths) await api.addFolder(p);
@@ -12,6 +13,7 @@
       library.scan = { phase: "discover", done: 0, total: 0 };
       folderVersion.v++;
     }
+    return paths;
   }
   export const folderVersion = $state({ v: 0 });
 </script>
@@ -24,7 +26,7 @@
   import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { num, t } from "../lib/i18n.svelte";
-  import { checkForUpdate, confirmAction, restartToUpdate, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
+  import { checkForUpdate, confirmAction, toast, restartToUpdate, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
   import { layout, setPlayerPlace, setSidebar } from "../lib/layout.svelte";
   import { setArtAccent, setMode, setStyle, theme } from "../lib/theme.svelte";
@@ -97,6 +99,17 @@
       app.auto_backup_dir = dir;
     }
     saveApp();
+  }
+  let autostart = $state(false);
+  api.autostartEnabled().then((a) => (autostart = a));
+  async function setAutostart(on: boolean) {
+    try {
+      await api.setAutostart(on);
+      autostart = on;
+    } catch (e) {
+      autostart = !on;
+      toast(String(e));
+    }
   }
   let discordOk = $state(false);
   // A key built into Yorify: the user's own key is optional then.
@@ -545,7 +558,38 @@
 
   {#if app}
     <section>
+      <h2>{t("settings.you")}</h2>
+      <label class="setting">
+        <span>{t("settings.name")}</span>
+        <input
+          class="namefield"
+          type="text"
+          maxlength="40"
+          autocomplete="given-name"
+          placeholder={t("settings.namePlaceholder")}
+          bind:value={app.user_name}
+          onchange={saveApp}
+        />
+      </label>
+      <p class="hint">{t("settings.nameText")}</p>
+    </section>
+
+    <section>
       <h2>{t("settings.behavior")}</h2>
+      <label class="setting">
+        <span>{t("settings.openAtLogin")}</span>
+        <input type="checkbox" class="toggle" checked={autostart} onchange={(e) => setAutostart(e.currentTarget.checked)} />
+      </label>
+      <label class="setting" class:off={!autostart}>
+        <span>{t("settings.startInTray")}</span>
+        <input type="checkbox" class="toggle" disabled={!autostart} bind:checked={app.start_in_tray} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.startInTrayText")}</p>
+      <label class="setting">
+        <span>{t("settings.popup")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.popup} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.popupText")}</p>
       <label class="setting">
         <span>{t("settings.closeToTray")}</span>
         <input type="checkbox" class="toggle" bind:checked={app.close_to_tray} onchange={saveApp} />
@@ -724,6 +768,9 @@
     color: var(--text-2);
     font-size: 13px;
   }
+  .setting.off {
+    color: var(--text-3);
+  }
   .setting {
     display: flex;
     align-items: center;
@@ -842,6 +889,18 @@
     font-family: ui-monospace, monospace;
     font-size: 12px;
   }
+  .namefield {
+    width: 220px;
+    height: 34px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    outline: none;
+    font: inherit;
+    font-weight: 400;
+  }
+  .namefield:focus,
   .keyfield:focus {
     border-color: var(--accent);
   }

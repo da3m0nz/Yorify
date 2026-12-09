@@ -199,6 +199,14 @@ export interface AppSettings {
   auto_update: boolean;
   /** Folders whose sub-folders show up as playlists (changed with setPlaylistFolder). */
   playlist_folders: string[];
+  /** The user's first name, for the Home greeting and share cards. */
+  user_name: string;
+  /** Show each new song in a small window while Yorify is in the background. */
+  popup: boolean;
+  /** Opened at login: start hidden in the tray. */
+  start_in_tray: boolean;
+  /** The first-run setup was finished or skipped. */
+  onboarded: boolean;
 }
 /** A sub-folder of a playlist folder, shown as a playlist. */
 export interface FolderPlaylist {
@@ -434,6 +442,14 @@ export interface Listening {
   years: number[];
 }
 
+export interface Activity {
+  /** Days with plays (days since 1970-01-01 in local time), oldest first. */
+  days: { day: number; plays: number; ms: number }[];
+  current_streak: number;
+  longest_streak: number;
+  today: number;
+}
+
 export interface Skin {
   id: string;
   name: string;
@@ -518,6 +534,7 @@ export const api = {
   play: (ids: number[], start = 0, shuffle = false) => invoke<void>("play", { ids, start, shuffle }),
   toggle: () => invoke<void>("toggle"),
   setSleep: (secs: number | null) => invoke<void>("set_sleep", { secs }),
+  activity: (days: number, utcOffset: number) => invoke<Activity>("get_activity", { days, utcOffset }),
   listening: (from: number, to: number, utcOffset: number) =>
     invoke<Listening>("get_listening", { from, to, utcOffset }),
   saveLyrics: (id: number, text: string) => invoke<"file" | "app">("save_lyrics", { id, text }),
@@ -630,6 +647,8 @@ export const api = {
   /** Yorify starts again in the other profile. */
   switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
   discordAvailable: () => invoke<boolean>("discord_available"),
+  autostartEnabled: () => invoke<boolean>("autostart_enabled"),
+  setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
   acoustidBuiltIn: () => invoke<boolean>("acoustid_built_in"),
   cdDrives: () => invoke<CdDrive[]>("cd_drives"),
   cdOpen: (device: string) => invoke<CdDisc>("cd_open", { device }),

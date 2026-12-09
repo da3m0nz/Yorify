@@ -12,6 +12,7 @@
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
   import LyricsView from "../components/LyricsView.svelte";
+  import { wheelVolume } from "../lib/wheel";
   import Slider from "../components/Slider.svelte";
 
   const win = getCurrentWindow();
@@ -199,7 +200,7 @@
       </button>
     </div>
 
-    <div class="foot" dir="ltr">
+    <div class="foot" dir="ltr" use:wheelVolume>
       <button class="icon-btn" aria-label={s.volume === 0 ? t("player.unmute") : t("player.mute")} onclick={toggleMute}>
         <Icon name={s.volume === 0 ? "mute" : s.volume < 0.5 ? "volume-low" : "volume"} size={16} />
       </button>

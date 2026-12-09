@@ -340,6 +340,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
+      { label: t("share.song"), action: () => (modal.share = { trackId: one.id, lines: [] }) },
     );
   }
   if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, check, rename, convert);
@@ -504,6 +505,16 @@ export const modal = $state<{
   schedule: boolean;
   /** The full-screen visualizer. */
   visualizer: boolean;
+  /** Quick search (Ctrl+K / ⌘K). */
+  palette: boolean;
+  /** A share card for the playing song, optionally with lyric lines. */
+  share: { trackId: number; lines: string[] } | null;
+  /** Release notes shown once after an update. */
+  whatsNew: string | null;
+  /** First-run setup. */
+  onboarding: boolean;
+  /** A listening recap card for the last week or year. */
+  recap: "week" | "year" | null;
 }>({
   tags: null,
   artwork: null,
@@ -515,6 +526,11 @@ export const modal = $state<{
   chapters: null,
   schedule: false,
   visualizer: false,
+  palette: false,
+  share: null,
+  whatsNew: null,
+  onboarding: false,
+  recap: null,
 });
 
 /** Plays one song from a position (a bookmark). */

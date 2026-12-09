@@ -78,7 +78,7 @@
   </div>
   <div class="main">
     {#if showCover}
-      <Cover id={track.album_id} has={track.has_cover} size="38px" radius="5px" />
+      <Cover id={track.album_id} has={track.has_cover} title={track.album} size="38px" radius="5px" />
     {/if}
     <div class="text">
       <div class="title ellipsis"><bdi>{track.title}</bdi></div>

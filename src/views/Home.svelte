@@ -17,10 +17,12 @@
     api.stats().then((s) => (stats = s));
   });
 
+  let userName = $state("");
+  api.appSettings().then((s) => (userName = s.user_name.trim()));
+
   const hour = new Date().getHours();
-  const greeting = $derived(
-    t(hour < 5 ? "home.night" : hour < 12 ? "home.morning" : hour < 18 ? "home.afternoon" : "home.evening"),
-  );
+  const part = hour < 5 ? "night" : hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening";
+  const greeting = $derived(userName ? t(`home.${part}Name` as Key, { name: userName }) : t(`home.${part}` as Key));
 
   async function shuffleAll() {
     const ids = await api.trackIds("title");

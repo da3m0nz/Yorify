@@ -1,8 +1,9 @@
 <script lang="ts">
-  import { api, type Listening } from "../lib/api";
+  import { api, type Activity, type Listening } from "../lib/api";
   import { longDuration } from "../lib/format";
   import { count, name, num, t } from "../lib/i18n.svelte";
-  import { library, nav, player } from "../lib/state.svelte";
+  import { library, modal, nav, player } from "../lib/state.svelte";
+  import Icon from "../components/Icon.svelte";
   import Cover from "../components/Cover.svelte";
 
   type Period = "month" | "year" | "all";
@@ -31,6 +32,32 @@
     api.listening(Math.floor(from), Math.floor(to), offset).then((d) => (data = d));
   });
 
+  // The last 12 weeks, one column per week (Monday first), and streaks.
+  let activity = $state<Activity | null>(null);
+  $effect(() => {
+    library.version;
+    api.activity(7 * 13, -new Date().getTimezoneOffset() * 60).then((a) => (activity = a));
+  });
+  const grid = $derived.by(() => {
+    if (!activity) return [];
+    const byDay = new Map(activity.days.map((d) => [d.day, d]));
+    // Day 0 (1 January 1970) was a Thursday.
+    const weekday = (d: number) => (d + 3) % 7;
+    const start = activity.today - weekday(activity.today) - 11 * 7;
+    const max = Math.max(1, ...activity.days.map((d) => d.ms));
+    return Array.from({ length: 12 }, (_, w) =>
+      Array.from({ length: 7 }, (_, i) => {
+        const day = start + w * 7 + i;
+        const d = byDay.get(day);
+        const level = day > activity!.today ? -1 : d ? Math.min(4, 1 + Math.floor((d.ms / max) * 3.999)) : 0;
+        return { day, level, plays: d?.plays ?? 0 };
+      }),
+    );
+  });
+  const dayLabel = (day: number) =>
+    new Intl.DateTimeFormat("en", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" }).format(new Date(day * 86_400_000));
+  const days = (n: number) => t(n === 1 ? "stats.days.one" : "stats.days.other", { n });
+
   const monthLabel = (m: string) => {
     const [y, mo] = m.split("-").map(Number);
     const loc = "en";
@@ -52,6 +79,10 @@
         <button aria-pressed={period === "year"} onclick={() => (period = "year")}>{t("stats.year")}</button>
         <button aria-pressed={period === "all"} onclick={() => (period = "all")}>{t("stats.all")}</button>
       </div>
+      <button class="btn" onclick={() => (modal.recap = period === "month" ? "week" : "year")}>
+        <Icon name="upload" size={16} />
+        {t("recap.share")}
+      </button>
       {#if period === "year" && data && data.years.length > 1}
         <select class="select" bind:value={year} aria-label={t("stats.year")}>
           {#each data.years as y}<option value={y}>{num(y)}</option>{/each}
@@ -69,6 +100,27 @@
       <div><b class="tabular">{num(data.songs)}</b><span>{t("nav.songs")}</span></div>
       <div><b class="tabular">{num(data.artists)}</b><span>{t("nav.artists")}</span></div>
     </div>
+
+    {#if activity}
+      <section class="activity">
+        <div class="grid-wrap">
+          <h2>{t("stats.activity")}</h2>
+          <div class="grid" dir="ltr" role="img" aria-label="{t('stats.activity')}: {days(activity.days.length)}">
+            {#each grid as week}
+              <div class="week">
+                {#each week as d (d.day)}
+                  <span class="cell l{d.level}" title={d.level >= 0 ? t("stats.dayPlays", { date: dayLabel(d.day), plays: count(d.plays, "play") }) : ""}></span>
+                {/each}
+              </div>
+            {/each}
+          </div>
+        </div>
+        <div class="streaks">
+          <div><b class="tabular">{days(activity.current_streak)}</b><span>{t("stats.streak")}</span></div>
+          <div><b class="tabular">{days(activity.longest_streak)}</b><span>{t("stats.longest")}</span></div>
+        </div>
+      </section>
+    {/if}
 
     {#if period !== "month" && data.months.length > 1}
       <section>
@@ -183,6 +235,63 @@
   }
   .totals span,
   .sub2 {
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .activity {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 32px;
+    align-items: flex-end;
+  }
+  .grid {
+    display: flex;
+    gap: 4px;
+  }
+  .week {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .cell {
+    width: 16px;
+    height: 16px;
+    border-radius: 4px;
+    background: var(--bg-active);
+  }
+  .cell.l-1 {
+    visibility: hidden;
+  }
+  .cell.l1 {
+    background: color-mix(in srgb, var(--accent) 30%, var(--bg-active));
+  }
+  .cell.l2 {
+    background: color-mix(in srgb, var(--accent) 55%, var(--bg-active));
+  }
+  .cell.l3 {
+    background: color-mix(in srgb, var(--accent) 78%, var(--bg-active));
+  }
+  .cell.l4 {
+    background: var(--accent);
+  }
+  .streaks {
+    display: flex;
+    gap: 8px;
+  }
+  .streaks div {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 16px;
+    min-width: 150px;
+    border-radius: var(--radius);
+    background: var(--bg-active);
+  }
+  .streaks b {
+    font-size: 24px;
+    font-weight: 700;
+  }
+  .streaks span {
     font-size: 13px;
     color: var(--text-2);
   }

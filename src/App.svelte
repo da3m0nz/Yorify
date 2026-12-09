@@ -15,6 +15,7 @@
   import Genres from "./views/Genres.svelte";
   import GroupView from "./views/GroupView.svelte";
   import MiniPlayer from "./views/MiniPlayer.svelte";
+  import Popup from "./views/Popup.svelte";
   import NowPlaying from "./views/NowPlaying.svelte";
   import SmartView from "./views/SmartView.svelte";
   import { theme } from "./lib/theme.svelte";
@@ -50,6 +51,12 @@
   import Scheduler from "./components/Scheduler.svelte";
   import Songs from "./views/Songs.svelte";
   import Visualizer from "./components/Visualizer.svelte";
+  import Palette from "./components/Palette.svelte";
+  import WhatsNew from "./components/WhatsNew.svelte";
+  import Onboarding from "./components/Onboarding.svelte";
+  import ShareCard from "./components/ShareCard.svelte";
+  import RecapCard from "./components/RecapCard.svelte";
+  import { showWhatsNewOnce } from "./lib/whatsnew";
   import AudioCd from "./views/AudioCd.svelte";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
@@ -58,17 +65,26 @@
 
   // The mini player is the same app in a small always-on-top window.
   const mini = location.hash === "#mini";
+  // The track-change popup (popup.rs) is a tiny window of its own.
+  const popup = location.hash === "#popup";
 
   let dropping = $state(false);
   onMount(() => {
     // The chosen skin, in the main window and the mini player.
     loadSkins();
     player.init();
-    if (mini) return;
+    if (mini || popup) return;
     followBackups();
     library.init();
     // New versions download by themselves (see updates.rs); show when one is ready.
     followUpdates();
+    showWhatsNewOnce();
+    // First run: name and music folder. Libraries from before 1.6 are already set up.
+    Promise.all([api.appSettings(), api.folders()]).then(([s, folders]) => {
+      if (s.onboarded) return;
+      if (folders.length) api.setAppSettings({ ...s, onboarded: true });
+      else modal.onboarding = true;
+    });
     // Look for a new version quietly, a little after start.
     const timer = setTimeout(() => checkForUpdate(true), 8000);
     // Music and folders dropped onto the window from the system.
@@ -97,7 +113,7 @@
 
   // Keep the tray / menu bar menu and tooltip in step with the song and language.
   $effect(() => {
-    if (mini) return;
+    if (mini || popup) return;
     const tr = player.track;
     const text = tr ? `${tr.title} — ${name(tr.artist)}` : "";
     api
@@ -118,6 +134,7 @@
   const routeKey = $derived(nav.current.name === "search" ? "search" : JSON.stringify(nav.current));
 
   function onKey(e: KeyboardEvent) {
+    if (popup) return;
     if (mini) {
       if (e.code === "Space") {
         e.preventDefault();
@@ -131,6 +148,9 @@
     if (action === "search") {
       e.preventDefault();
       sidebar?.focusSearch();
+    } else if (action === "palette") {
+      e.preventDefault();
+      runAction(action);
     } else if (typing) {
       return;
     } else if (action) {
@@ -141,7 +161,7 @@
   }
 
   // Keys set in Settings; system-wide keys that need the window arrive as "shortcut".
-  if (!mini) {
+  if (!mini && !popup) {
     loadKeys();
     listen<string>("shortcut", (e) => runAction(e.payload));
   }
@@ -149,13 +169,15 @@
 
 <svelte:window onkeydown={onKey} oncontextmenu={(e) => e.preventDefault()} onmouseup={(e) => {
   // Mouse back/forward buttons.
-  if (mini) return;
+  if (mini || popup) return;
   if (e.button === 3) nav.back();
   if (e.button === 4) nav.forward();
 }} />
 
 {#if mini}
   <MiniPlayer />
+{:else if popup}
+  <Popup />
 {:else}
 
 {#if theme.style === "glass"}
@@ -230,6 +252,11 @@
 {#if modal.smart != null}{#key modal.smart}<SmartEditor id={modal.smart} />{/key}{/if}
 {#if modal.bookmarks}<Bookmarks />{/if}
 {#if modal.visualizer}<Visualizer />{/if}
+{#if modal.palette}<Palette />{/if}
+{#if modal.share}{#key modal.share}<ShareCard trackId={modal.share.trackId} lines={modal.share.lines} />{/key}{/if}
+{#if modal.recap}{#key modal.recap}<RecapCard period={modal.recap} />{/key}{/if}
+{#if modal.onboarding}<Onboarding />{/if}
+{#if modal.whatsNew != null}<WhatsNew version={modal.whatsNew} />{/if}
 {#if modal.schedule}<Scheduler />{/if}
 {#if modal.chapters != null}{#key modal.chapters}<ChapterEditor id={modal.chapters} />{/key}{/if}
 {#if modal.organize}{#key modal.organize}<Organize ids={modal.organize} />{/key}{/if}

@@ -396,6 +396,24 @@ pub async fn get_listening(
     crate::listening::listening(&s.db, from, to, utc_offset).map_err(e)
 }
 
+/// Writes a share card (a PNG made by the interface, base64) to the chosen file.
+#[tauri::command]
+pub async fn save_image(path: String, data: String) -> R<()> {
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(e)?;
+    std::fs::write(path, bytes).map_err(e)
+}
+
+/// Plays per day over the last `days` days, and listening streaks.
+#[tauri::command]
+pub async fn get_activity(s: State<'_, AppState>, days: i64, utc_offset: i64) -> R<crate::listening::Activity> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    crate::listening::activity(&s.db, days, now, utc_offset).map_err(e)
+}
+
 /// Turns the spectrum on while Now Playing shows it.
 #[tauri::command]
 pub fn set_spectrum(s: State<AppState>, on: bool) {
@@ -1449,6 +1467,14 @@ pub struct AppSettings {
     pub auto_update: bool,
     /// Folders whose sub-folders are shown as playlists in the sidebar.
     pub playlist_folders: Vec<String>,
+    /// The user's first name, for the greeting on Home and on share cards.
+    pub user_name: String,
+    /// A small window in the corner of the screen shows each new song while Yorify is in the background.
+    pub popup: bool,
+    /// Opened at login: start hidden in the menu bar / tray.
+    pub start_in_tray: bool,
+    /// The first-run setup was finished or skipped.
+    pub onboarded: bool,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1469,6 +1495,10 @@ impl Default for AppSettings {
             cd_offset: 0,
             auto_update: true,
             playlist_folders: vec![],
+            user_name: String::new(),
+            popup: true,
+            start_in_tray: true,
+            onboarded: false,
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1485,15 +1515,26 @@ impl Default for AppSettings {
                 ("seekForward", "Shift+ArrowRight"),
                 ("seekBack", "Shift+ArrowLeft"),
                 ("search", &format!("{cmd}+KeyF")),
+                ("palette", &format!("{cmd}+KeyK")),
             ]),
         }
     }
 }
 
 pub fn app_settings(db: &crate::db::Db) -> AppSettings {
-    db.get_setting("app")
+    let mut s: AppSettings = db
+        .get_setting("app")
         .and_then(|v| serde_json::from_str(&v).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    // Actions added in a newer version get their default key (a removed key is stored as "").
+    let d = AppSettings::default();
+    for (a, k) in d.app_keys {
+        s.app_keys.entry(a).or_insert(k);
+    }
+    for (a, k) in d.global_keys {
+        s.global_keys.entry(a).or_insert(k);
+    }
+    s
 }
 
 #[tauri::command]

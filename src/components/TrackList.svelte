@@ -92,7 +92,7 @@
     {/if}
     {#if groupAlbums && (i === 0 || tracks[i - 1].album_id !== tr.album_id)}
       <button class="group" onclick={() => nav.go({ name: "album", id: tr.album_id })}>
-        <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
+        <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="40px" radius="6px" />
         <span class="ellipsis"><bdi>{tr.album}</bdi></span>
         <span class="by ellipsis"><bdi>{tr.artist}</bdi>{tr.year ? ` · ${String(tr.year)}` : ""}</span>
       </button>

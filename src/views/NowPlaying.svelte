@@ -39,7 +39,7 @@
   {#if tr}
     <div class="content">
       <div class="left">
-        <Cover id={tr.album_id} has={tr.has_cover} size="min(42vh, 420px)" radius="var(--radius-lg)" shadow />
+        <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="min(42vh, 420px)" radius="var(--radius-lg)" shadow />
         <h1 dir="auto">{tr.title}</h1>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <p class="meta" dir="auto">
@@ -65,6 +65,12 @@
             aria-label={t("viz.open")}
             title={t("viz.open")}
             onclick={() => (modal.visualizer = true)}><Icon name="fullscreen" size={16} /></button
+          >
+          <button
+            class="icon-btn sm"
+            aria-label={t("share.song")}
+            title={t("share.song")}
+            onclick={() => (modal.share = { trackId: tr.id, lines: [] })}><Icon name="upload" size={16} /></button
           >
         </div>
         {#if showSpectrum && player.s.playing}

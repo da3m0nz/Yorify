@@ -143,6 +143,60 @@ pub fn listening(db: &Db, from: i64, to: i64, utc_offset: i64) -> rusqlite::Resu
     Ok(out)
 }
 
+#[derive(Serialize, Clone, Debug, Default, PartialEq)]
+pub struct Day {
+    /// Days since 1970-01-01 in the listener's time zone.
+    pub day: i64,
+    pub plays: i64,
+    pub ms: i64,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Activity {
+    /// Days with plays among the last `days` days, oldest first.
+    pub days: Vec<Day>,
+    /// Days in a row with at least one play, up to today (or yesterday, so a
+    /// streak doesn't look broken before the first song of the day).
+    pub current_streak: i64,
+    pub longest_streak: i64,
+    /// Today, in the same day numbers.
+    pub today: i64,
+}
+
+/// Plays per day for the activity grid, and listening streaks.
+pub fn activity(db: &Db, days: i64, now: i64, utc_offset: i64) -> rusqlite::Result<Activity> {
+    let c = db.conn.lock();
+    let today = (now + utc_offset).div_euclid(86_400);
+    let mut out = Activity { today, ..Default::default() };
+    {
+        let mut st = c.prepare(
+            "SELECT (p.at + ?1) / 86400 AS d, COUNT(*), COALESCE(SUM(t.duration_ms), 0)
+             FROM plays p JOIN tracks t ON t.id = p.track_id
+             WHERE p.at + ?1 >= ?2 * 86400 GROUP BY d ORDER BY d",
+        )?;
+        let rows = st.query_map(params![utc_offset, today - days + 1], |r| {
+            Ok(Day { day: r.get(0)?, plays: r.get(1)?, ms: r.get(2)? })
+        })?;
+        out.days = rows.collect::<Result<_, _>>()?;
+    }
+    let all: Vec<i64> = {
+        let mut st = c.prepare("SELECT DISTINCT (at + ?1) / 86400 AS d FROM plays ORDER BY d")?;
+        let rows = st.query_map([utc_offset], |r| r.get(0))?;
+        rows.collect::<Result<_, _>>()?
+    };
+    let mut run = 0;
+    let mut prev = i64::MIN;
+    for &d in &all {
+        run = if prev != i64::MIN && d == prev + 1 { run + 1 } else { 1 };
+        out.longest_streak = out.longest_streak.max(run);
+        prev = d;
+    }
+    if prev >= today - 1 {
+        out.current_streak = run;
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +256,44 @@ mod tests {
         let feb = listening(&db, 1_769_904_000, 1_772_323_200, 0).unwrap();
         assert_eq!(feb.plays, 1);
         assert_eq!(feb.top_songs[0].0.title, "Two");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn days_and_streaks() {
+        let dir = std::env::temp_dir().join(format!("yorify-streak-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Db::open(&dir.join("t.db")).unwrap();
+        let day = 86_400;
+        let today = 20_000;
+        {
+            let c = db.conn.lock();
+            c.execute(
+                "INSERT INTO tracks (id, path, mtime, size, title, artist, album, duration_ms, album_id, added_at)
+                 VALUES (1, '/m/1.flac', 0, 0, 'One', 'A', 'Al', 60000, 1, 0)",
+                [],
+            )
+            .unwrap();
+            // Four days in a row long ago, then yesterday and the day before
+            // (twice), and nothing yet today.
+            for d in [today - 30, today - 29, today - 28, today - 27, today - 2, today - 2, today - 1] {
+                c.execute("INSERT INTO plays (track_id, at) VALUES (1, ?)", [d * day + 3600]).unwrap();
+            }
+        }
+        let a = activity(&db, 7, today * day + 7200, 0).unwrap();
+        assert_eq!(a.today, today);
+        assert_eq!(a.longest_streak, 4);
+        assert_eq!(a.current_streak, 2);
+        assert_eq!(
+            a.days,
+            [
+                Day { day: today - 2, plays: 2, ms: 120_000 },
+                Day { day: today - 1, plays: 1, ms: 60_000 }
+            ]
+        );
+        // Two days without music end the streak.
+        let later = activity(&db, 7, (today + 1) * day + 7200, 0).unwrap();
+        assert_eq!(later.current_streak, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
