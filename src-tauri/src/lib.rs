@@ -37,6 +37,7 @@ pub mod tags;
 mod taskbar;
 pub mod tempo;
 mod tray;
+mod updates;
 mod watcher;
 pub mod waveform;
 
@@ -250,6 +251,7 @@ pub fn run() {
             }
             tray::register_shortcuts(app.handle(), settings.global_shortcuts, &settings.global_keys);
             commands::auto_backup(app.handle());
+            updates::start(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -346,6 +348,11 @@ pub fn run() {
             commands::get_group_albums,
             commands::get_folder,
             commands::get_smart_playlist,
+            commands::get_folder_playlists,
+            commands::set_playlist_folder,
+            commands::get_folder_tracks,
+            updates::update_ready,
+            updates::install_update_now,
             commands::add_paths,
             commands::get_tag_fields,
             commands::edit_tags,
@@ -427,6 +434,10 @@ pub fn run() {
             }
             if let tauri::RunEvent::ExitRequested { .. } = event {
                 app.state::<AppState>().player.send(player::Cmd::Save);
+            }
+            // A downloaded update is installed as Yorify quits.
+            if let tauri::RunEvent::Exit = event {
+                updates::install_on_exit();
             }
         });
 }

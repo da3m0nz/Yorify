@@ -1,7 +1,8 @@
 <script lang="ts">
   import { api, type Group, type Track } from "../lib/api";
   import { count, t } from "../lib/i18n.svelte";
-  import { library, nav, player } from "../lib/state.svelte";
+  import { library, nav, openMenu, player } from "../lib/state.svelte";
+  import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackList from "../components/TrackList.svelte";
 
@@ -33,6 +34,23 @@
     }
     return out;
   });
+
+  const pathOf = (f: Group) => (dir ? child(f.key) : f.key);
+  // Sub-folders shown as playlists in the sidebar, like Spotify (for a folder that
+  // holds one folder per playlist).
+  const shown = $derived(!!dir && library.playlistFolders.includes(dir));
+  function tileMenu(e: MouseEvent, f: Group) {
+    const path = pathOf(f);
+    openMenu(e, [
+      { label: t("action.play"), action: async () => player.playTracks(await api.folderTracks(path)) },
+      { label: t("action.shuffle"), action: async () => player.playTracks(await api.folderTracks(path), 0, true) },
+      {
+        label: library.playlistFolders.includes(path) ? t("folders.hideFromPlaylists") : t("folders.showInPlaylists"),
+        action: () => library.togglePlaylistFolder(path),
+      },
+      { label: t("folders.showFiles"), action: () => api.openFolder(path) },
+    ]);
+  }
 </script>
 
 <div class="page">
@@ -49,15 +67,26 @@
         </nav>
       {/if}
     </div>
-    {#if tracks.length}
-      <button class="btn primary" onclick={() => player.playTracks(tracks)}><Icon name="play" size={16} /> {t("action.play")}</button>
-    {/if}
+    <div class="actions">
+      {#if dir && folders.length}
+        <button class="btn" aria-pressed={shown} class:on={shown} onclick={() => library.togglePlaylistFolder(dir)} title={t("folders.showInPlaylistsText")}>
+          <Icon name="list" size={16} /> {shown ? t("folders.hideFromPlaylists") : t("folders.showInPlaylists")}
+        </button>
+      {/if}
+      {#if tracks.length}
+        <button class="btn primary" onclick={() => player.playTracks(tracks)}><Icon name="play" size={16} /> {t("action.play")}</button>
+      {/if}
+    </div>
   </div>
   {#if folders.length}
     <div class="folders">
       {#each folders as f (f.key)}
-        <button class="folder" title={dir ? undefined : f.key} onclick={() => nav.go({ name: "folders", dir: dir ? child(f.key) : f.key })}>
-          <Icon name="folder" size={18} />
+        <button class="folder" title={dir ? undefined : f.key} onclick={() => nav.go({ name: "folders", dir: pathOf(f) })} oncontextmenu={(e) => tileMenu(e, f)}>
+          {#if f.cover_album_id != null}
+            <span class="thumb"><Cover id={f.cover_album_id} size="32px" radius="6px" /></span>
+          {:else}
+            <span class="thumb icon"><Icon name="folder" size={18} /></span>
+          {/if}
           <span class="ellipsis"><bdi>{dir ? f.key : (f.key.split(/[\\/]/).filter(Boolean).pop() ?? f.key)}</bdi></span>
           {#if f.track_count}<span class="n">{count(f.track_count, "song")}</span>{/if}
         </button>
@@ -68,6 +97,11 @@
     <TrackList {tracks} showCover />
   {:else if dir && !folders.length}
     <div class="empty"><p>{t("folders.empty")}</p></div>
+  {:else if !dir && !folders.length}
+    <div class="empty">
+      <p>{t("folders.none")}</p>
+      <button class="btn primary" onclick={() => nav.go({ name: "settings" })}>{t("settings.addFolder")}</button>
+    </div>
   {/if}
   <div style="height:48px"></div>
 </div>
@@ -92,18 +126,35 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    height: 44px;
-    padding: 0 12px;
+    height: 48px;
+    padding: 0 8px;
     border-radius: var(--radius-sm);
     background: var(--bg-hover);
     color: var(--text-2);
     text-align: start;
     min-width: 0;
   }
+  .actions {
+    display: flex;
+    gap: 8px;
+  }
+  .btn.on {
+    background: var(--bg-active);
+    box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+  .thumb {
+    flex-shrink: 0;
+    width: 32px;
+    height: 32px;
+  }
+  .thumb.icon {
+    display: grid;
+    place-items: center;
+  }
   .folder:hover {
     background: var(--bg-active);
   }
-  .folder span:not(.n) {
+  .folder span:not(.n):not(.thumb) {
     flex: 1;
     min-width: 0;
     color: var(--text);

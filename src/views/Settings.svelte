@@ -24,7 +24,7 @@
   import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { num, t } from "../lib/i18n.svelte";
-  import { checkForUpdate, confirmAction, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
+  import { checkForUpdate, confirmAction, restartToUpdate, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
   import Slider from "../components/Slider.svelte";
   import { layout, setPlayerPlace, setSidebar } from "../lib/layout.svelte";
   import { setArtAccent, setMode, setStyle, theme } from "../lib/theme.svelte";
@@ -589,11 +589,14 @@
         {#if updates.s.kind === "checking"}{t("update.checking")}
         {:else if updates.s.kind === "none"}{t("update.none")}
         {:else if updates.s.kind === "available"}{t("update.available", { version: String(updates.s.version) })}
+        {:else if updates.s.kind === "ready"}{t("update.ready", { version: updates.s.version })}
         {:else if updates.s.kind === "installing"}{t("update.installing")}
         {:else if updates.s.kind === "error"}{t("update.error")}
         {:else}{t("settings.aboutText", { version: String(version) })}{/if}
       </span>
-      {#if updates.s.kind === "available"}
+      {#if updates.s.kind === "ready"}
+        <button class="btn primary" onclick={restartToUpdate}>{t("update.restart")}</button>
+      {:else if updates.s.kind === "available"}
         {#if updates.s.install}
           <button class="btn primary" onclick={() => updates.s.kind === "available" && updates.s.install?.()}>{t("update.install")}</button>
         {:else}
@@ -603,6 +606,13 @@
         <button class="btn" disabled={updates.s.kind === "checking" || updates.s.kind === "installing"} onclick={() => checkForUpdate()}>{t("update.check")}</button>
       {/if}
     </div>
+    {#if app}
+      <label class="setting">
+        <span>{t("update.auto")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.auto_update} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("update.autoText")}</p>
+    {/if}
   </section>
 
   {#if lastfm}

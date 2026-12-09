@@ -7,10 +7,11 @@
   import { getCurrentWebview } from "@tauri-apps/api/webview";
   import { api } from "./lib/api";
   import { name, t } from "./lib/i18n.svelte";
-  import { checkForUpdate, drag, library, modal, nav, panel, player, toast, toasts } from "./lib/state.svelte";
+  import { checkForUpdate, drag, followUpdates, library, modal, nav, panel, player, toast, toasts } from "./lib/state.svelte";
   import ArtworkPicker from "./components/ArtworkPicker.svelte";
   import TagEditor from "./components/TagEditor.svelte";
   import Folders from "./views/Folders.svelte";
+  import FolderList from "./views/FolderList.svelte";
   import Genres from "./views/Genres.svelte";
   import GroupView from "./views/GroupView.svelte";
   import MiniPlayer from "./views/MiniPlayer.svelte";
@@ -66,6 +67,8 @@
     if (mini) return;
     followBackups();
     library.init();
+    // New versions download by themselves (see updates.rs); show when one is ready.
+    followUpdates();
     // Look for a new version quietly, a little after start.
     const timer = setTimeout(() => checkForUpdate(true), 8000);
     // Music and folders dropped onto the window from the system.
@@ -189,6 +192,7 @@
             {:else if r.name === "genres"}<Genres />
             {:else if r.name === "group"}<GroupView kind={r.kind} key={r.key} />
             {:else if r.name === "folders"}<Folders dir={r.dir} />
+            {:else if r.name === "folderlist"}<FolderList dir={r.dir} />
             {:else if r.name === "smart"}<SmartView id={r.id} />
             {:else if r.name === "now"}<NowPlaying />
             {:else if r.name === "cd"}<AudioCd />
