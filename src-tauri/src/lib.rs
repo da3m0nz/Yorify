@@ -38,6 +38,9 @@ mod taskbar;
 pub mod tempo;
 mod tray;
 mod updates;
+mod startup;
+mod popup;
+mod cast;
 mod watcher;
 pub mod waveform;
 
@@ -104,6 +107,7 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(startup::plugin())
         .plugin(tray::shortcuts_plugin())
         // Album artwork is served from the thumbnail cache as cover://localhost/<album id>.
         .register_asynchronous_uri_scheme_protocol("cover", |ctx, req, responder| {
@@ -117,6 +121,8 @@ pub fn run() {
                     .map(|bytes| {
                         Response::builder()
                             .header(header::CONTENT_TYPE, "image/jpeg")
+                            // Share cards draw the artwork on a canvas, which needs this to save it.
+                            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
                             // Artwork can be replaced (editor, online), so the browser revalidates.
                             .header(header::CACHE_CONTROL, "no-cache")
                             .body(bytes)
@@ -172,6 +178,7 @@ pub fn run() {
                 resume,
                 move |state| {
                     let _ = handle.emit("player", state);
+                    popup::on_state(&handle, state);
                     if let Some(m) = session2.get() {
                         m.update(state);
                     }
@@ -246,9 +253,14 @@ pub fn run() {
             });
             watcher::rewatch(app.handle());
             taskbar::install(app.handle());
-            if let Err(e) = tray::create(app.handle()) {
-                log::warn!("tray icon: {e}");
-            }
+            let has_tray = match tray::create(app.handle()) {
+                Ok(()) => true,
+                Err(e) => {
+                    log::warn!("tray icon: {e}");
+                    false
+                }
+            };
+            startup::show_window(app.handle(), settings.start_in_tray, has_tray);
             tray::register_shortcuts(app.handle(), settings.global_shortcuts, &settings.global_keys);
             commands::auto_backup(app.handle());
             updates::start(app.handle());
@@ -271,6 +283,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::remember_interface,
+            startup::autostart_enabled,
+            commands::get_activity,
+            commands::save_image,
+            commands::cast_devices,
+            commands::cast_start,
+            commands::cast_stop,
+            startup::set_autostart,
+            popup::popup_hide,
+            popup::popup_hold,
             commands::set_visualizer,
             commands::discord_available,
             commands::get_profiles,

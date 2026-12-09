@@ -6,6 +6,8 @@
   import { extras } from "../lib/nowplaying.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
+  import { wheelVolume } from "../lib/wheel";
+  import CastButton from "./CastButton.svelte";
   import Slider from "./Slider.svelte";
 
   let { floating = false }: { floating?: boolean } = $props();
@@ -35,7 +37,7 @@
   <div class="now">
     {#if tr}
       <button class="art" onclick={() => (nav.current.name === "now" ? nav.back() : nav.go({ name: "now" }))} aria-label={t("now.open")}>
-        <Cover id={tr.album_id} has={tr.has_cover} size="56px" radius="8px" />
+        <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="56px" radius="8px" />
       </button>
       <div class="meta">
         <div class="title ellipsis"><bdi>{tr.title}</bdi></div>
@@ -114,6 +116,7 @@
           .join(" · ")}>{quality(tr)}{s.dop ? " · DoP" : ""}{s.exclusive ? " · EX" : ""}</span
       >
     {/if}
+    <CastButton />
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>
       <Icon name="lyrics" size={18} />
     </button>
@@ -140,7 +143,7 @@
     <button class="icon-btn" class:on={panel.open === "queue"} aria-label={t("player.queue")} aria-pressed={panel.open === "queue"} onclick={() => togglePanel("queue")}>
       <Icon name="queue" size={18} />
     </button>
-    <div class="volume" dir="ltr">
+    <div class="volume" dir="ltr" use:wheelVolume>
       <button class="icon-btn" aria-label={s.volume === 0 ? t("player.unmute") : t("player.mute")} onclick={toggleMute}>
         <Icon name={s.volume === 0 ? "mute" : s.volume < 0.5 ? "volume-low" : "volume"} size={18} />
       </button>

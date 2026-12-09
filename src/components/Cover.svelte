@@ -1,6 +1,7 @@
 <script lang="ts">
   import { coverUrl } from "../lib/api";
   import Icon from "./Icon.svelte";
+  import { genColours, genCover } from "../lib/gencover";
 
   let {
     id,
@@ -9,8 +10,25 @@
     radius = "var(--radius)",
     round = false,
     shadow = false,
-  }: { id: number | null | undefined; has?: boolean; size?: string; radius?: string; round?: boolean; shadow?: boolean } =
-    $props();
+    title = "",
+  }: {
+    id: number | null | undefined;
+    has?: boolean;
+    size?: string;
+    radius?: string;
+    round?: boolean;
+    shadow?: boolean;
+    /** Album or artist name: its first letter goes on the generated cover. */
+    title?: string;
+  } = $props();
+
+  // Albums without artwork get their own colours and their first letter.
+  const gen = $derived.by(() => {
+    const g = genCover(id, title);
+    if (!g) return null;
+    const [a, b] = genColours(g);
+    return { bg: `linear-gradient(${g.angle}deg, ${a}, ${b})`, letter: g.letter };
+  });
 
   // Keyed by id (not reset in an effect): a cached image can fire onload before
   // an effect would run, which used to leave it permanently invisible.
@@ -38,7 +56,13 @@
     />
   {/if}
   {#if !has || failed || id == null}
-    <div class="ph"><Icon name="song" size={28} stroke={1.5} /></div>
+    {#if gen}
+      <div class="ph gen" style="background:{gen.bg}">
+        {#if gen.letter}<span class="letter">{gen.letter}</span>{:else}<Icon name="song" size={28} stroke={1.5} />{/if}
+      </div>
+    {:else}
+      <div class="ph"><Icon name="song" size={28} stroke={1.5} /></div>
+    {/if}
   {/if}
 </div>
 
@@ -71,5 +95,23 @@
     display: grid;
     place-items: center;
     color: var(--text-3);
+  }
+  .gen {
+    color: rgb(255 255 255 / 0.92);
+    container-type: inline-size;
+  }
+  .gen::after {
+    /* A soft light from the top left, like the app icon. */
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(circle at 25% 20%, rgb(255 255 255 / 0.22), transparent 60%);
+  }
+  .letter {
+    font-size: 46cqi;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.02em;
+    text-shadow: 0 2px 12px rgb(0 0 0 / 0.18);
   }
 </style>

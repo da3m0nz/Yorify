@@ -179,6 +179,51 @@ pub enum Cmd {
     FxChanged,
     /// Saves the resume state now (the app is closing).
     Save,
+    /// Plays on another device (casting) instead of this computer; `None` comes back.
+    SetRemote(Option<RemoteCtl>),
+}
+
+/// What the player asks of a device it casts to (see cast.rs).
+pub enum RemoteCmd {
+    Load { track_id: i64, at_ms: u64, play: bool },
+    Play,
+    Pause,
+    Seek(u64),
+    Volume(f32),
+    Stop,
+}
+
+/// What the device last reported.
+#[derive(Default, Debug)]
+pub struct RemoteStatus {
+    pub position_ms: u64,
+    pub playing: bool,
+    /// The song that was loaded last has finished (or failed: see `error`).
+    pub ended: bool,
+    pub error: Option<String>,
+    pub volume: Option<f32>,
+    /// The connection ended (the device went away or another app took it over).
+    pub closed: bool,
+}
+
+/// A device the player is casting to.
+#[derive(Clone)]
+pub struct RemoteCtl {
+    pub tx: std::sync::mpsc::Sender<RemoteCmd>,
+    pub status: Arc<parking_lot::Mutex<RemoteStatus>>,
+    pub name: String,
+}
+
+impl std::fmt::Debug for RemoteCtl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "RemoteCtl({})", self.name)
+    }
+}
+
+impl RemoteCtl {
+    pub fn send(&self, c: RemoteCmd) {
+        let _ = self.tx.send(c);
+    }
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -206,6 +251,8 @@ pub struct PlayerState {
     pub sleep_ms: Option<u64>,
     pub stop_after: bool,
     pub error: Option<String>,
+    /// The device Yorify is casting to, if any.
+    pub casting: Option<String>,
 }
 
 #[derive(Default)]
@@ -237,6 +284,8 @@ impl Player {
         let (tx, rx) = channel::<Cmd>();
         let mut initial = Shared::default();
         initial.state.volume = volume.clamp(0.0, 1.0);
+        // Until the first song, the interface reads this state: never speed 0.
+        initial.state.speed = audio.speed;
         let shared = Arc::new(Mutex::new(initial));
         let sh = shared.clone();
         let analyzer = Analyzer::new();
@@ -433,6 +482,11 @@ struct Engine {
     stop_after: bool,
     /// The current song plays as DoP: nothing may change its samples.
     dop_now: bool,
+    /// Casting: songs play on this device instead (see cast.rs).
+    remote: Option<RemoteCtl>,
+    /// A song is loaded on the device.
+    remote_loaded: bool,
+    last_default_check: Instant,
 }
 
 /// Shuffles whole groups (albums or folders), keeping the songs of each group in
@@ -468,6 +522,8 @@ fn shuffle_groups(queue: &[i64], at: usize, keys: &std::collections::HashMap<i64
 
 /// Files this long are continued where they were left (audiobooks, podcasts, DJ mixes).
 const LONG_FILE: Duration = Duration::from_secs(20 * 60);
+/// How often to look whether the system's output device changed.
+const DEFAULT_CHECK: Duration = Duration::from_secs(2);
 /// The sleep timer fades out over this long before pausing.
 const SLEEP_FADE: Duration = Duration::from_secs(10);
 
@@ -533,6 +589,9 @@ impl Engine {
             sleep_at: None,
             stop_after: false,
             dop_now: false,
+            remote: None,
+            remote_loaded: false,
+            last_default_check: Instant::now(),
         }
     }
 
@@ -557,6 +616,12 @@ impl Engine {
     }
 
     fn position(&self) -> Duration {
+        if let Some(r) = &self.remote {
+            if !self.remote_loaded {
+                return self.pending_pos.unwrap_or_default();
+            }
+            return Duration::from_millis(r.status.lock().position_ms);
+        }
         match &self.cur {
             Some(c) if !c.sink.empty() => c.ctl.clock.position(),
             _ => self.pending_pos.unwrap_or_default(),
@@ -586,6 +651,7 @@ impl Engine {
                 .map(|t| t.saturating_duration_since(Instant::now()).as_millis() as u64),
             stop_after: self.stop_after,
             error: self.error.clone(),
+            casting: self.remote.as_ref().map(|r| r.name.clone()),
         }
     }
 
@@ -885,6 +951,25 @@ impl Engine {
     }
 
     fn load(&mut self, index: usize, at: Option<Duration>) -> Result<(), String> {
+        if let Some(r) = self.remote.clone() {
+            // Casting: the device fetches and plays the song.
+            let id = self.queue[index];
+            self.drop_sinks();
+            self.dop_now = false;
+            self.duration = self.db_duration(id);
+            {
+                let mut st = r.status.lock();
+                st.ended = false;
+                st.error = None;
+                st.position_ms = at.unwrap_or_default().as_millis() as u64;
+            }
+            r.send(RemoteCmd::Load { track_id: id, at_ms: at.unwrap_or_default().as_millis() as u64, play: true });
+            self.remote_loaded = true;
+            self.gain_db = None;
+            self.playing = true;
+            self.counted = false;
+            return Ok(());
+        }
         let (src, ctl, gain_db, dop) = self.make_source(index, true, 0.0)?;
         self.dop_now = dop;
         self.duration = src
@@ -920,6 +1005,10 @@ impl Engine {
     }
 
     fn stop(&mut self) {
+        if let Some(r) = &self.remote {
+            r.send(RemoteCmd::Pause);
+            self.remote_loaded = false;
+        }
         self.drop_sinks();
         self.playing = false;
         self.publish();
@@ -994,6 +1083,12 @@ impl Engine {
     }
 
     fn set_playing(&mut self, on: bool) {
+        if let Some(r) = &self.remote {
+            r.send(if on { RemoteCmd::Play } else { RemoteCmd::Pause });
+            r.status.lock().playing = on;
+            self.playing = on;
+            return;
+        }
         let fade = self.fades() && self.cur.as_ref().map(|c| !c.sink.empty()).unwrap_or(false);
         let g = self.sink_gain();
         if let Some(c) = &self.cur {
@@ -1049,7 +1144,11 @@ impl Engine {
                 self.start(self.index);
             }
             Cmd::Toggle => {
-                let has_audio = self.cur.as_ref().map(|c| !c.sink.empty()).unwrap_or(false);
+                let has_audio = if self.remote.is_some() {
+                    self.remote_loaded
+                } else {
+                    self.cur.as_ref().map(|c| !c.sink.empty()).unwrap_or(false)
+                };
                 if self.playing {
                     self.set_playing(false);
                     self.save();
@@ -1096,6 +1195,9 @@ impl Engine {
             }
             Cmd::Volume(v) => {
                 self.volume = v.clamp(0.0, 1.0);
+                if let Some(r) = &self.remote {
+                    r.send(RemoteCmd::Volume(self.volume));
+                }
                 let g = self.sink_gain();
                 if let Some(c) = &self.cur {
                     c.sink.set_volume(g);
@@ -1199,6 +1301,7 @@ impl Engine {
                 self.publish();
             }
             Cmd::Save => self.save(),
+            Cmd::SetRemote(remote) => self.set_remote(remote),
             Cmd::Sleep(secs) => {
                 self.sleep_at = secs.map(|s| Instant::now() + Duration::from_secs(s));
                 if secs.is_none() {
@@ -1223,7 +1326,101 @@ impl Engine {
 
     /// Reopens the output (new device or mode, or the old one failed) and continues
     /// the current song from the same position.
+    /// Starts or ends casting, carrying on from the same place.
+    fn set_remote(&mut self, remote: Option<RemoteCtl>) {
+        let pos = self.position();
+        let was_playing = self.playing;
+        if let Some(old) = self.remote.take() {
+            old.send(RemoteCmd::Stop);
+        }
+        self.drop_sinks();
+        self.remote_loaded = false;
+        if let Some(r) = &remote {
+            r.send(RemoteCmd::Volume(self.volume));
+        }
+        self.remote = remote;
+        self.error = None;
+        if !self.queue.is_empty() && was_playing {
+            self.start_at(self.index, Some(pos));
+        } else {
+            self.playing = false;
+            self.pending_pos = Some(pos);
+            self.publish();
+        }
+    }
+
+    /// While casting: follow the device, and go on to the next song when one ends.
+    fn remote_tick(&mut self) {
+        let Some(r) = self.remote.clone() else { return };
+        let (ended, error, playing, closed) = {
+            let mut st = r.status.lock();
+            let e = (st.ended, st.error.take(), st.playing, st.closed);
+            st.ended = false;
+            e
+        };
+        if let Some(e) = error {
+            self.error = Some(e);
+        }
+        if closed {
+            // Back to this computer, paused where the device was.
+            let pos = self.position();
+            self.remote = None;
+            self.remote_loaded = false;
+            self.playing = false;
+            self.pending_pos = Some(pos);
+            self.save();
+            self.publish();
+            return;
+        }
+        if !self.remote_loaded {
+            return;
+        }
+        // Paused or played from the device itself (or a phone).
+        if playing != self.playing && !ended {
+            self.playing = playing;
+            self.publish();
+        }
+        if !self.playing && !ended {
+            return;
+        }
+        self.count_play_if_due();
+        if ended {
+            self.remote_loaded = false;
+            if self.stop_after {
+                self.stop_after = false;
+                self.playing = false;
+                if let Some(next) = self.next_index(false) {
+                    self.index = next;
+                    self.duration = self.db_duration(self.queue[next]);
+                }
+                self.pending_pos = Some(Duration::ZERO);
+                self.save();
+                self.publish();
+                return;
+            }
+            match self.next_index(false) {
+                Some(i) => self.start(i),
+                None => {
+                    self.playing = false;
+                    self.pending_pos = None;
+                    self.save();
+                    self.publish();
+                }
+            }
+            return;
+        }
+        if self.last_save.elapsed() >= SAVE_EVERY {
+            self.save();
+        }
+        if self.last_emit.elapsed() >= EMIT_EVERY {
+            self.publish();
+        }
+    }
+
     fn reopen_here(&mut self) {
+        if self.remote.is_some() {
+            return;
+        }
         let pos = self.position();
         let was_playing = self.playing;
         self.drop_sinks();
@@ -1239,6 +1436,16 @@ impl Engine {
     }
 
     fn seek(&mut self, to: Duration) {
+        if let Some(r) = &self.remote {
+            if self.remote_loaded {
+                r.send(RemoteCmd::Seek(to.as_millis() as u64));
+                r.status.lock().position_ms = to.as_millis() as u64;
+            } else {
+                self.pending_pos = Some(to);
+            }
+            self.publish();
+            return;
+        }
         // A seek ends any crossfade still in progress.
         for s in self.fading.drain(..) {
             s.stop();
@@ -1290,6 +1497,10 @@ impl Engine {
             }
         }
 
+        if self.remote.is_some() {
+            self.remote_tick();
+            return;
+        }
         if self.cur.is_none() || !self.playing {
             return;
         }
@@ -1372,6 +1583,19 @@ impl Engine {
                 }
             }
             return;
+        }
+
+        // Following the system output: when it changes (AirPlay speakers chosen in
+        // Control Center, headphones plugged in or connected), move there.
+        if self.audio.device.is_none() && self.last_default_check.elapsed() >= DEFAULT_CHECK {
+            self.last_default_check = Instant::now();
+            if let (Some(out), Some(now)) = (&self.out, crate::output::default_device_name()) {
+                if !out.exclusive && out.device != now {
+                    log::info!("system output changed to {now}");
+                    self.reopen_here();
+                    return;
+                }
+            }
         }
 
         // Watchdog: the device stopped (unplugged, taken over by another app).
@@ -1485,7 +1709,7 @@ mod dop_tests {
 
 #[cfg(test)]
 mod shuffle_tests {
-    use super::shuffle_groups;
+    use super::*;
 
     #[test]
     fn albums_stay_in_order() {
@@ -1502,5 +1726,73 @@ mod shuffle_tests {
             let b = q.iter().position(|&x| x == 4).unwrap();
             assert_eq!(q[b + 1], 5);
         }
+    }
+
+    #[test]
+    fn casting_follows_the_queue() {
+        let dir = std::env::temp_dir().join(format!("yorify-remote-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Arc::new(Db::open(&dir.join("t.db")).unwrap());
+        {
+            let c = db.conn.lock();
+            for id in 1..=3 {
+                c.execute(
+                    "INSERT INTO tracks (id, path, mtime, size, title, artist, album, duration_ms, album_id, added_at)
+                     VALUES (?1, ?2, 0, 0, 'T', 'A', 'Al', 60000, 1, 0)",
+                    rusqlite::params![id, format!("/nowhere/{id}.flac")],
+                )
+                .unwrap();
+            }
+        }
+        let player = Player::spawn(db.clone(), crate::eq::Equalizer::new(Default::default()), 0.5, AudioSettings::default(), None, |_| {});
+        let (tx, rx) = std::sync::mpsc::channel();
+        let status = Arc::new(parking_lot::Mutex::new(RemoteStatus::default()));
+        player.send(Cmd::SetRemote(Some(RemoteCtl { tx, status: status.clone(), name: "TV".into() })));
+        let next = || rx.recv_timeout(Duration::from_secs(5)).expect("a command for the device");
+        assert!(matches!(next(), RemoteCmd::Volume(v) if (v - 0.5).abs() < 1e-6));
+
+        // The files don't exist here: the device fetches them, so nothing is decoded.
+        player.send(Cmd::PlayQueue { ids: vec![1, 2, 3], start: 0, shuffle: false });
+        assert!(matches!(next(), RemoteCmd::Load { track_id: 1, at_ms: 0, play: true }));
+        // The device played most of the song, then reported it finished.
+        status.lock().position_ms = 40_000;
+        status.lock().playing = true;
+        std::thread::sleep(Duration::from_millis(300));
+        status.lock().ended = true;
+        assert!(matches!(next(), RemoteCmd::Load { track_id: 2, .. }));
+        let shared = player.shared.clone();
+        let until = Instant::now() + Duration::from_secs(5);
+        while shared.lock().state.track_id != Some(2) {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(shared.lock().state.casting.as_deref(), Some("TV"));
+        // Song 1 counts as played.
+        let plays: i64 = db.conn.lock().query_row("SELECT COUNT(*) FROM plays WHERE track_id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(plays, 1);
+
+        player.send(Cmd::Next);
+        assert!(matches!(next(), RemoteCmd::Load { track_id: 3, .. }));
+        status.lock().playing = true;
+        player.send(Cmd::Toggle);
+        assert!(matches!(next(), RemoteCmd::Pause));
+        player.send(Cmd::Seek(12_000));
+        assert!(matches!(next(), RemoteCmd::Seek(12_000)));
+        player.send(Cmd::Volume(0.25));
+        assert!(matches!(next(), RemoteCmd::Volume(v) if (v - 0.25).abs() < 1e-6));
+
+        // Back to this computer: the device is let go, the place is kept.
+        player.send(Cmd::SetRemote(None));
+        assert!(matches!(next(), RemoteCmd::Stop));
+        let until = Instant::now() + Duration::from_secs(5);
+        while shared.lock().state.casting.is_some() {
+            assert!(Instant::now() < until);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = shared.lock().state.clone();
+        assert_eq!((st.track_id, st.playing, st.position_ms), (Some(3), false, 12_000));
+        drop(player);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

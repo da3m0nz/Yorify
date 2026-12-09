@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api, type Lyrics } from "../lib/api";
   import { t } from "../lib/i18n.svelte";
-  import { lyricsState, modal, player } from "../lib/state.svelte";
+  import { lyricsState, modal, player, toast } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
 
   // `editable`: false where the lyrics editor can't open (the mini player).
@@ -67,6 +67,39 @@
     return ans;
   });
 
+  // Choosing lines to copy or put on a share card.
+  let picking = $state(false);
+  let picked = $state<number[]>([]);
+  const MAX_SHARE = 6;
+  function pick(i: number) {
+    picked = picked.includes(i) ? picked.filter((x) => x !== i) : [...picked, i].sort((a, b) => a - b);
+  }
+  function stopPicking() {
+    picking = false;
+    picked = [];
+  }
+  const pickedText = () => picked.map((i) => lyrics?.lines[i]?.text ?? "").filter((l) => l.trim());
+  async function copyLines() {
+    await navigator.clipboard.writeText(pickedText().join("\n")).catch(() => {});
+    toast(t("lyrics.copied"));
+    stopPicking();
+  }
+  function shareLines() {
+    const id = player.s.track_id;
+    if (id != null) modal.share = { trackId: id, lines: pickedText().slice(0, MAX_SHARE) };
+    stopPicking();
+  }
+  // A new song ends the choice.
+  // (player.s is replaced on every update, so compare the id itself.)
+  let pickedFor: number | null = null;
+  $effect(() => {
+    const id = player.s.track_id;
+    if (id !== pickedFor) {
+      pickedFor = id;
+      stopPicking();
+    }
+  });
+
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
   // Keep the active line in view, unless the listener is scrolling by hand.
@@ -110,8 +143,19 @@
     </button>{/if}
   </div>
 {:else}
+  {#if picking}
+    <div class="picker" role="toolbar" aria-label={t("lyrics.choose")}>
+      <span class="count tabular">{picked.length ? t("lyrics.chosen", { n: picked.length }) : t("lyrics.chooseHint")}</span>
+      <button class="btn" disabled={!picked.length} onclick={copyLines}>{t("lyrics.copy")}</button>
+      <button class="btn primary" disabled={!picked.length || picked.length > MAX_SHARE} title={picked.length > MAX_SHARE ? t("lyrics.tooMany", { n: MAX_SHARE }) : ""} onclick={shareLines}>
+        {t("lyrics.share")}
+      </button>
+      <button class="icon-btn" aria-label={t("action.cancel")} onclick={stopPicking}><Icon name="close" size={16} /></button>
+    </div>
+  {/if}
   <div
     class="scroll"
+    class:picking
     class:synced={lyrics.synced}
     class:big
     bind:this={scroller}
@@ -124,20 +168,26 @@
           class="line"
           class:active={i === active}
           class:past={i < active}
+          class:picked={picked.includes(i)}
+          aria-pressed={picking ? picked.includes(i) : undefined}
           data-i={i}
           dir="auto"
           onclick={() => {
+            if (picking) return pick(i);
             userScrollUntil = 0;
             if (line.time_ms != null) player.seek(line.time_ms);
           }}>{line.text || "♪"}</button
         >
+      {:else if picking}
+        <button class="plain pickable" class:picked={picked.includes(i)} aria-pressed={picked.includes(i)} dir="auto" onclick={() => pick(i)}>{line.text || " "}</button>
       {:else}
         <p class="plain" dir="auto">{line.text || " "}</p>
       {/if}
     {/each}
     <p class="source">
       {sourceLabel(lyrics.source)}{#if editable} ·
-      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button>{/if}
+      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button>{#if !picking} ·
+      <button class="edit" onclick={() => (picking = true)}>{t("lyrics.choose")}</button>{/if}{/if}
     </p>
   </div>
 {/if}
@@ -193,6 +243,35 @@
   }
   .write {
     margin-top: 8px;
+  }
+  .picker {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .picker .count {
+    flex: 1;
+    font-size: 13px;
+    color: var(--text-2);
+  }
+  .pickable {
+    display: block;
+    width: 100%;
+    text-align: start;
+    padding: 0 8px;
+    margin: 0 -8px;
+    border-radius: var(--radius-sm);
+  }
+  .picking .line.active,
+  .picking .line {
+    color: var(--text-3);
+  }
+  .picking .line.picked,
+  .pickable.picked {
+    color: var(--text);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
   }
   .edit {
     color: var(--accent-text);

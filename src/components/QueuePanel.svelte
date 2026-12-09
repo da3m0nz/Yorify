@@ -41,7 +41,7 @@
       {@const tr = player.queue[idx]}
       <h3 class="label">{t("queue.nowPlaying")}</h3>
       <div class="item current">
-        <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
+        <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="40px" radius="6px" />
         <div class="meta">
           <div class="ti ellipsis"><bdi>{tr.title}</bdi></div>
           <div class="a ellipsis"><bdi>{name(tr.artist)}</bdi></div>
@@ -60,7 +60,7 @@
           ondblclick={() => api.jumpTo(idx + 1 + i)}
           onpointerdown={(e) => startDrag(e, { ids: [tr.id], label: tr.title, from: { list: "queue", index: idx + 1 + i } })}
         >
-          <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
+          <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="40px" radius="6px" />
           <div class="meta">
             <div class="ti ellipsis"><bdi>{tr.title}</bdi></div>
             <div class="a ellipsis"><bdi>{name(tr.artist)}</bdi></div>
