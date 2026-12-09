@@ -1303,8 +1303,9 @@ impl Db {
         rows.collect()
     }
 
-    /// Sub-folders (with song counts) and songs directly inside `dir`.
-    pub fn folder(&self, dir: &str) -> rusqlite::Result<(Vec<Group>, Vec<Track>)> {
+    /// Every song inside `dir` and its sub-folders, in path order, and the
+    /// prefix (`dir` with a trailing separator) their paths start with.
+    fn songs_under(&self, dir: &str) -> rusqlite::Result<(String, Vec<Track>)> {
         let c = self.conn.lock();
         let sep = if dir.contains('\\') && !dir.contains('/') {
             '\\'
@@ -1316,7 +1317,9 @@ impl Db {
         } else {
             format!("{dir}{sep}")
         };
-        let like = format!("{}%", prefix.replace('%', "\\%").replace('_', "\\_"));
+        // Windows paths are full of backslashes, the LIKE escape character, so
+        // they are escaped too (before 1.4.1 every Windows folder looked empty).
+        let like = format!("{}%", prefix.replace('\\', "\\\\").replace('%', "\\%").replace('_', "\\_"));
         let mut st = c.prepare_cached(&format!(
             "SELECT {TRACK_COLS} FROM tracks t LEFT JOIN albums a ON a.id = t.album_id
              WHERE t.path LIKE ?1 ESCAPE '\\' ORDER BY t.path"
@@ -1324,6 +1327,17 @@ impl Db {
         let all = st
             .query_map([&like], row_to_track)?
             .collect::<Result<Vec<_>, _>>()?;
+        Ok((prefix, all))
+    }
+
+    /// Every song inside `dir`, sub-folders included (a folder played as a playlist).
+    pub fn folder_tracks(&self, dir: &str) -> rusqlite::Result<Vec<Track>> {
+        Ok(self.songs_under(dir)?.1)
+    }
+
+    /// Sub-folders (with song counts) and songs directly inside `dir`.
+    pub fn folder(&self, dir: &str) -> rusqlite::Result<(Vec<Group>, Vec<Track>)> {
+        let (prefix, all) = self.songs_under(dir)?;
         let mut subs: Vec<Group> = vec![];
         let mut here = vec![];
         for t in all {
@@ -1393,5 +1407,47 @@ impl Db {
             .iter()
             .map(|p| st.query_row([p], |r| r.get(0)).optional())
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn add(db: &Db, id: i64, path: &str) {
+        db.conn
+            .lock()
+            .execute(
+                "INSERT INTO tracks (id, path, mtime, size, title, artist, album, duration_ms, album_id, added_at)
+                 VALUES (?1, ?2, 0, 0, 'Song', 'Artist', 'Album', 1000, 1, 0)",
+                rusqlite::params![id, path],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn folders_with_windows_and_unix_paths() {
+        let db = Db::open_memory().unwrap();
+        // Windows: backslashes, and names with the LIKE wildcards % and _.
+        add(&db, 1, r"C:\Music\Playlists\Road_trip\a.flac");
+        add(&db, 2, r"C:\Music\Playlists\Road_trip\b.flac");
+        add(&db, 3, r"C:\Music\Playlists\100% Chill\c.mp3");
+        add(&db, 4, r"C:\Music\Playlists\100% Chill\Live\d.mp3");
+        add(&db, 5, r"C:\Music\Playlists\loose.mp3");
+        add(&db, 6, r"C:\Music\PlaylistsOld\x.mp3");
+        add(&db, 7, r"C:\Music\Playlists\RoadXtrip\y.mp3");
+        // Unix.
+        add(&db, 8, "/home/me/Music/Mix/e.ogg");
+
+        let (subs, here) = db.folder(r"C:\Music\Playlists").unwrap();
+        let names: Vec<(&str, i64)> = subs.iter().map(|g| (g.key.as_str(), g.track_count)).collect();
+        assert_eq!(names, [("100% Chill", 2), ("RoadXtrip", 1), ("Road_trip", 2)]);
+        assert_eq!(here.iter().map(|t| t.id).collect::<Vec<_>>(), [5]);
+
+        // A folder as a playlist: its songs and those of its sub-folders.
+        let ids = |v: Vec<Track>| v.iter().map(|t| t.id).collect::<Vec<_>>();
+        assert_eq!(ids(db.folder_tracks(r"C:\Music\Playlists\100% Chill").unwrap()), [4, 3]);
+        assert_eq!(ids(db.folder_tracks(r"C:\Music\Playlists\Road_trip\").unwrap()), [1, 2]);
+        assert_eq!(ids(db.folder_tracks("/home/me/Music").unwrap()), [8]);
     }
 }
