@@ -40,6 +40,7 @@ mod tray;
 mod updates;
 mod startup;
 mod popup;
+mod cast;
 mod watcher;
 pub mod waveform;
 
@@ -285,6 +286,9 @@ pub fn run() {
             startup::autostart_enabled,
             commands::get_activity,
             commands::save_image,
+            commands::cast_devices,
+            commands::cast_start,
+            commands::cast_stop,
             startup::set_autostart,
             popup::popup_hide,
             popup::popup_hold,

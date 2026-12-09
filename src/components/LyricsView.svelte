@@ -90,9 +90,14 @@
     stopPicking();
   }
   // A new song ends the choice.
+  // (player.s is replaced on every update, so compare the id itself.)
+  let pickedFor: number | null = null;
   $effect(() => {
-    player.s.track_id;
-    stopPicking();
+    const id = player.s.track_id;
+    if (id !== pickedFor) {
+      pickedFor = id;
+      stopPicking();
+    }
   });
 
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -181,8 +186,8 @@
     {/each}
     <p class="source">
       {sourceLabel(lyrics.source)}{#if editable} ·
-      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button> ·
-      <button class="edit" onclick={() => (picking = true)}>{t("lyrics.choose")}</button>{/if}
+      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button>{#if !picking} ·
+      <button class="edit" onclick={() => (picking = true)}>{t("lyrics.choose")}</button>{/if}{/if}
     </p>
   </div>
 {/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
   // A listening recap for the last 7 days or this year, as a picture to share.
   import { api, type Listening } from "../lib/api";
-  import { CARD_W, canvas, background, cover, drawCover, font, fontsReady, footer, mainColour, text, wrap } from "../lib/cards";
+  import { CARD_W, canvas, background, cover, drawCover, font, fontsReady, footer, genColour, mainColour, text, wrap } from "../lib/cards";
   import { name, num, t } from "../lib/i18n.svelte";
   import { modal } from "../lib/state.svelte";
   import CardPreview from "./CardPreview.svelte";
@@ -21,7 +21,7 @@
     await fontsReady();
     const topAlbum = d.top_albums[0]?.[0];
     const art = await cover(topAlbum?.cover_album_id);
-    const colour = mainColour(art);
+    const colour = art ? mainColour(art) : (genColour(topAlbum?.cover_album_id, topAlbum?.name ?? "") ?? mainColour(null));
     const [c, g] = canvas();
     background(g, colour, art);
     const m = 72;
@@ -60,14 +60,14 @@
     const topArtist = d.top_artists[0];
     if (topArtist) {
       const aImg = await cover(topArtist.cover_album_id);
-      drawCover(g, aImg, m, y, 120, 60, mainColour(aImg), true);
+      drawCover(g, aImg, m, y, 120, 60, mainColour(aImg), true, { id: null, title: topArtist.name });
       g.fillStyle = "rgba(255,255,255,0.6)";
       font(g, 600, 24);
       text(g, t("recap.topArtist").toUpperCase(), m + 150, y + 48);
       g.fillStyle = "#fff";
       font(g, 700, 44);
       text(g, wrap(g, name(topArtist.name), CARD_W - m * 2 - 150, 1)[0] ?? "", m + 150, y + 98);
-      y += 170;
+      y += 162;
     }
     g.fillStyle = "rgba(255,255,255,0.6)";
     font(g, 600, 24);
@@ -75,22 +75,22 @@
     y += 24;
     for (const [i, [tr, plays]] of d.top_songs.slice(0, 5).entries()) {
       const img = await cover(tr.album_id, tr.has_cover);
-      drawCover(g, img, m + 52, y, 72, 10, mainColour(img));
+      drawCover(g, img, m + 52, y, 64, 10, mainColour(img), false, { id: tr.album_id, title: tr.album });
       g.fillStyle = "rgba(255,255,255,0.6)";
       font(g, 700, 30);
-      text(g, String(i + 1), m, y + 48);
+      text(g, String(i + 1), m, y + 44);
       g.fillStyle = "#fff";
       font(g, 600, 32);
       const w = CARD_W - m * 2 - 52 - 96 - 120;
-      text(g, wrap(g, tr.title, w, 1)[0] ?? "", m + 148, y + 32);
+      text(g, wrap(g, tr.title, w, 1)[0] ?? "", m + 140, y + 28);
       g.fillStyle = "rgba(255,255,255,0.65)";
       font(g, 500, 26);
-      text(g, wrap(g, name(tr.artist), w, 1)[0] ?? "", m + 148, y + 66);
+      text(g, wrap(g, name(tr.artist), w, 1)[0] ?? "", m + 140, y + 60);
       font(g, 500, 26);
       g.textAlign = "right";
-      g.fillText(t("recap.playsShort", { n: plays }), CARD_W - m, y + 48);
+      g.fillText(t("recap.playsShort", { n: plays }), CARD_W - m, y + 44);
       g.textAlign = "left";
-      y += 92;
+      y += 80;
     }
     await footer(g, "");
     png = c.toDataURL("image/png");

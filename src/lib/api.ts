@@ -115,10 +115,20 @@ export interface PlayerState {
   gain_db: number | null;
   queue_version: number;
   error: string | null;
+  /** The device Yorify is casting to, if any. */
+  casting: string | null;
   speed: number;
   dop: boolean;
   sleep_ms: number | null;
   stop_after: boolean;
+}
+
+/** A Chromecast or other Google Cast device on the network. */
+export interface CastDevice {
+  name: string;
+  host: string;
+  port: number;
+  model: string;
 }
 
 export interface ScanProgress {
@@ -647,6 +657,9 @@ export const api = {
   /** Yorify starts again in the other profile. */
   switchProfile: (id: string) => invoke<void>("switch_profile", { id }),
   discordAvailable: () => invoke<boolean>("discord_available"),
+  castDevices: () => invoke<CastDevice[]>("cast_devices"),
+  castStart: (device: CastDevice) => invoke<void>("cast_start", { device }),
+  castStop: () => invoke<void>("cast_stop"),
   autostartEnabled: () => invoke<boolean>("autostart_enabled"),
   setAutostart: (on: boolean) => invoke<void>("set_autostart", { on }),
   acoustidBuiltIn: () => invoke<boolean>("acoustid_built_in"),

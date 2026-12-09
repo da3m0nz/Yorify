@@ -125,7 +125,7 @@
     <div class="stage">
       {#if view === "art"}
         <div class="art">
-          <Cover id={tr?.album_id} has={!!tr?.has_cover} size="100%" radius="12px" />
+          <Cover id={tr?.album_id} has={!!tr?.has_cover} title={tr?.album ?? ""} size="100%" radius="12px" />
         </div>
       {:else if view === "lyrics"}
         <div class="sheet lyrics"><LyricsView editable={false} /></div>
@@ -135,7 +135,7 @@
             <h2 class="label">{t("queue.upNext")}</h2>
             {#each upcoming as q, i (q.id + ":" + i)}
               <button class="q" ondblclick={() => api.jumpTo(s.index + 1 + i)} title={t("mini.playThis")}>
-                <Cover id={q.album_id} has={q.has_cover} size="36px" radius="6px" />
+                <Cover id={q.album_id} has={q.has_cover} title={q.album} size="36px" radius="6px" />
                 <span class="q-meta">
                   <span class="q-title ellipsis"><bdi>{q.title}</bdi></span>
                   <span class="q-artist ellipsis"><bdi>{name(q.artist)}</bdi></span>
@@ -216,7 +216,7 @@
     </div>
   {:else}
     <div class="row">
-      <div class="thumb"><Cover id={tr?.album_id} has={!!tr?.has_cover} size="56px" radius="8px" /></div>
+      <div class="thumb"><Cover id={tr?.album_id} has={!!tr?.has_cover} title={tr?.album ?? ""} size="56px" radius="8px" /></div>
       <div class="lines">
         <div class="title ellipsis"><bdi>{tr?.title ?? t("player.nothing")}</bdi></div>
         <div class="artist ellipsis">{#if tr}<bdi>{name(tr.artist)}</bdi>{/if}</div>

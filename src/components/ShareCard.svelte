@@ -1,7 +1,7 @@
 <script lang="ts">
   // A picture of a song (and a few lyric lines) to share, saved as PNG.
   import { api, type Track } from "../lib/api";
-  import { CARD_W, canvas, background, cover, drawCover, font, fontsReady, footer, mainColour, text, wrap } from "../lib/cards";
+  import { CARD_W, canvas, background, cover, drawCover, font, fontsReady, footer, genColour, isRtl, mainColour, text, wrap } from "../lib/cards";
   import { name, t } from "../lib/i18n.svelte";
   import { modal } from "../lib/state.svelte";
   import CardPreview from "./CardPreview.svelte";
@@ -13,7 +13,8 @@
   async function draw(tr: Track, userName: string) {
     await fontsReady();
     const art = await cover(tr.album_id, tr.has_cover);
-    const colour = mainColour(art);
+    const colour = art ? mainColour(art) : (genColour(tr.album_id, tr.album) ?? mainColour(null));
+    const gen = { id: tr.album_id, title: tr.album };
     const [c, g] = canvas();
     background(g, colour, art);
     const artist = name(tr.artist);
@@ -21,7 +22,7 @@
     const width = CARD_W - m * 2;
     if (!lines.length) {
       const size = 760;
-      drawCover(g, art, (CARD_W - size) / 2, 140, size, 36, colour);
+      drawCover(g, art, (CARD_W - size) / 2, 140, size, 36, colour, false, gen);
       g.fillStyle = "#fff";
       font(g, 700, 60);
       let y = 1010;
@@ -34,7 +35,7 @@
       text(g, wrap(g, artist, width, 1)[0] ?? "", CARD_W / 2, y + 4, "center");
     } else {
       const size = 168;
-      drawCover(g, art, m, 112, size, 20, colour);
+      drawCover(g, art, m, 112, size, 20, colour, false, gen);
       g.fillStyle = "#fff";
       font(g, 700, 44);
       text(g, wrap(g, tr.title, width - size - 32, 1)[0] ?? "", m + size + 32, 186);
@@ -56,7 +57,9 @@
       let y = top + fs;
       for (const w of wrapped) {
         for (const l of w) {
-          text(g, l, m, y);
+          // Persian lines sit on the right, as they are read.
+          if (isRtl(l)) text(g, l, CARD_W - m, y, "right");
+          else text(g, l, m, y);
           y += fs * 1.22;
         }
         y += fs * 0.45;

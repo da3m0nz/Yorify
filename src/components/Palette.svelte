@@ -59,7 +59,7 @@
     { id: "a:fav", group: "palette.actions", label: t("keys.favorite"), icon: "heart", run: act("favorite") },
     { id: "a:mini", group: "palette.actions", label: t("keys.mini"), icon: "mini", run: act("mini") },
     { id: "a:vis", group: "palette.actions", label: t("keys.visualizer"), icon: "bars", run: act("visualizer") },
-    { id: "a:share", group: "palette.actions", label: t("share.song"), icon: "upload", run: shareSong },
+    { id: "a:share", group: "palette.actions", label: t("share.song"), icon: "share", run: shareSong },
     { id: "a:recap", group: "palette.actions", label: t("recap.week"), icon: "stats", run: () => (modal.recap = "week") },
     { id: "a:new", group: "palette.actions", label: t("whatsNew.title"), icon: "sparkle", run: () => (modal.whatsNew = "") },
   ]);

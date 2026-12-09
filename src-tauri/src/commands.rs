@@ -1752,3 +1752,33 @@ pub fn switch_profile(s: State<AppState>, app: AppHandle, id: String) -> R<()> {
 pub fn discord_available() -> bool {
     crate::discord::available()
 }
+
+// ---------------- casting ----------------
+
+/// Chromecast and other Google Cast devices on the network.
+#[tauri::command]
+pub async fn cast_devices() -> Vec<crate::cast::CastDevice> {
+    tauri::async_runtime::spawn_blocking(|| crate::cast::discover(std::time::Duration::from_millis(3500)))
+        .await
+        .unwrap_or_default()
+}
+
+/// Plays on a Cast device from now on, carrying on from the same place.
+#[tauri::command]
+pub async fn cast_start(s: State<'_, AppState>, device: crate::cast::CastDevice) -> R<()> {
+    let db = s.db.clone();
+    let cache = s.data_dir.join("cast");
+    let covers = s.covers_dir.clone();
+    let volume = s.player.shared.lock().state.volume;
+    let ctl = tauri::async_runtime::spawn_blocking(move || crate::cast::start(device, db, cache, covers, volume))
+        .await
+        .map_err(e)??;
+    s.player.send(crate::player::Cmd::SetRemote(Some(ctl)));
+    Ok(())
+}
+
+/// Plays on this computer again.
+#[tauri::command]
+pub fn cast_stop(s: State<AppState>) {
+    s.player.send(crate::player::Cmd::SetRemote(None));
+}

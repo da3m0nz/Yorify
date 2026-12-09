@@ -1,6 +1,7 @@
 <script lang="ts">
   import { coverUrl } from "../lib/api";
   import Icon from "./Icon.svelte";
+  import { genColours, genCover } from "../lib/gencover";
 
   let {
     id,
@@ -21,24 +22,12 @@
     title?: string;
   } = $props();
 
-  // Albums without artwork get their own colours, picked from the id (or the name),
-  // so every album keeps the same look and neighbours rarely match.
-  function seed(): number {
-    let h = 2166136261;
-    const key = title || String(id ?? "");
-    for (let i = 0; i < key.length; i++) h = Math.imul(h ^ key.charCodeAt(i), 16777619);
-    return h >>> 0;
-  }
+  // Albums without artwork get their own colours and their first letter.
   const gen = $derived.by(() => {
-    if (id == null && !title) return null;
-    const n = seed();
-    const hue = n % 360;
-    const turn = 25 + ((n >> 9) % 50);
-    const angle = 120 + ((n >> 17) % 90);
-    return {
-      bg: `linear-gradient(${angle}deg, hsl(${hue} 55% 58%), hsl(${(hue + turn) % 360} 50% 32%))`,
-      letter: [...(title.replace(/^(the|a|an)\s+/i, "").trim() || "")][0]?.toUpperCase() ?? "",
-    };
+    const g = genCover(id, title);
+    if (!g) return null;
+    const [a, b] = genColours(g);
+    return { bg: `linear-gradient(${g.angle}deg, ${a}, ${b})`, letter: g.letter };
   });
 
   // Keyed by id (not reset in an effect): a cached image can fire onload before

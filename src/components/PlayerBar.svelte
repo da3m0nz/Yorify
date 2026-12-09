@@ -7,6 +7,7 @@
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import { wheelVolume } from "../lib/wheel";
+  import CastButton from "./CastButton.svelte";
   import Slider from "./Slider.svelte";
 
   let { floating = false }: { floating?: boolean } = $props();
@@ -115,6 +116,7 @@
           .join(" · ")}>{quality(tr)}{s.dop ? " · DoP" : ""}{s.exclusive ? " · EX" : ""}</span
       >
     {/if}
+    <CastButton />
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>
       <Icon name="lyrics" size={18} />
     </button>

@@ -70,7 +70,7 @@
             class="icon-btn sm"
             aria-label={t("share.song")}
             title={t("share.song")}
-            onclick={() => (modal.share = { trackId: tr.id, lines: [] })}><Icon name="upload" size={16} /></button
+            onclick={() => (modal.share = { trackId: tr.id, lines: [] })}><Icon name="share" size={16} /></button
           >
         </div>
         {#if showSpectrum && player.s.playing}

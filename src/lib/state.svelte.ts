@@ -80,6 +80,7 @@ const emptyState: PlayerState = {
   sleep_ms: null,
   stop_after: false,
   error: null,
+  casting: null,
 };
 
 class Player {

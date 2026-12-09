@@ -80,7 +80,7 @@
         <button aria-pressed={period === "all"} onclick={() => (period = "all")}>{t("stats.all")}</button>
       </div>
       <button class="btn" onclick={() => (modal.recap = period === "month" ? "week" : "year")}>
-        <Icon name="upload" size={16} />
+        <Icon name="share" size={16} />
         {t("recap.share")}
       </button>
       {#if period === "year" && data && data.years.length > 1}
@@ -145,7 +145,7 @@
             <li>
               <button class="row" onclick={() => player.playTracks(data!.top_songs.map((x) => x[0]), i)}>
                 <span class="no tabular">{num(i + 1)}</span>
-                <Cover id={tr.album_id} has={tr.has_cover} size="40px" radius="6px" />
+                <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="40px" radius="6px" />
                 <span class="txt">
                   <span class="ellipsis"><bdi>{tr.title}</bdi></span>
                   <span class="ellipsis sub2"><bdi>{name(tr.artist)}</bdi></span>
@@ -163,7 +163,7 @@
             <li>
               <button class="row" onclick={() => nav.go({ name: "artist", artist: a.name })}>
                 <span class="no tabular">{num(i + 1)}</span>
-                <Cover id={a.cover_album_id ?? 0} has={a.cover_album_id != null} size="40px" radius="20px" />
+                <Cover id={a.cover_album_id ?? 0} has={a.cover_album_id != null} title={a.name} size="40px" radius="20px" />
                 <span class="txt"><span class="ellipsis"><bdi>{name(a.name)}</bdi></span><span class="sub2">{hours(a.ms)}</span></span>
                 <span class="n tabular">{count(a.plays, "play")}</span>
               </button>
@@ -178,7 +178,7 @@
       <div class="albums">
         {#each data.top_albums as [a, id]}
           <button class="album" onclick={() => nav.go({ name: "album", id })}>
-            <Cover {id} has={a.cover_album_id != null} size="100%" radius="var(--radius)" />
+            <Cover {id} has={a.cover_album_id != null} title={a.name} size="100%" radius="var(--radius)" />
             <span class="ellipsis t"><bdi>{name(a.name)}</bdi></span>
             <span class="sub2">{count(a.plays, "play")}</span>
           </button>

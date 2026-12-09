@@ -771,6 +771,9 @@
   .setting.off {
     color: var(--text-3);
   }
+  .setting.off input {
+    opacity: 0.45;
+  }
   .setting {
     display: flex;
     align-items: center;

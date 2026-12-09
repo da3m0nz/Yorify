@@ -92,6 +92,9 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Profiles.** Separate libraries, each with its own folders, playlists, play counts and settings: one for audiobooks, or one per person.
 - **Last.fm scrobbling, Discord** (show what's playing on your profile), and **automatic updates**: new versions download in the background and install when you quit Yorify (Settings → Updates).
 - **A clean, modern look.** The player sits at the bottom, at the top with the song in a small display in the middle, or floating over the page. Two styles, Default and Glass (see-through panels over the blurred artwork of the song that is playing), each light or dark or following the system, and an accent color that can follow the artwork. Skins (see [docs/skins.md](docs/skins.md)), keyboard shortcuts and screen-reader labels.
+- **Play on other devices.** Send the music to a Chromecast, a Google speaker or a TV with Chromecast built in from the **Play on** button; the queue, seeking and volume keep working from Yorify. On a Mac, AirPlay speakers work too: choose one in Sound settings and Yorify follows it.
+- **Quick and friendly.** ⌘/Ctrl+K finds any song, album, artist, playlist or action. Scroll over the volume to change it. A small popup shows the next song while you work in another app. Yorify can open at login, quietly in the tray, greets you by name, and shows what's new after each update. Albums without artwork get a colorful cover of their own.
+- **Share what you love.** Make an image card of a song, or of a few lyric lines you choose, and a recap card of your month or year, then save it or copy it. Listening stats show a 12-week activity grid and your listening streaks.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
 
@@ -106,6 +109,7 @@ These are the defaults; change any of them in Settings → Keyboard shortcuts.
 | `⇧` + `→` / `←` | Seek 10 seconds |
 | `⌘/Ctrl` + `↑` / `↓` | Volume |
 | `⌘/Ctrl` + `F` | Search |
+| `⌘/Ctrl` + `K` | Quick search and actions |
 
 Global shortcuts (work while Yorify is in the background; turn them off in Settings):
 

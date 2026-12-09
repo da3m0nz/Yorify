@@ -9,6 +9,7 @@
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import { wheelVolume } from "../lib/wheel";
+  import CastButton from "./CastButton.svelte";
   import Slider from "./Slider.svelte";
 
   const tr = $derived(player.track);
@@ -133,6 +134,7 @@
       </button>
       <Slider label={t("player.volume")} valueText={`${Math.round(s.volume * 100)}%`} value={s.volume} step={0.05} oninput={(v) => player.setVolume(v)} />
     </div>
+    <CastButton />
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} title={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>
       <Icon name="lyrics" size={18} />
     </button>
