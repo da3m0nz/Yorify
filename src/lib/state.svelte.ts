@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, type CheckSummary, type FolderPlaylist, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
 import { time } from "./format";
+import { covers } from "./covers.svelte";
 
 // ---------------- navigation ----------------
 
@@ -197,6 +198,11 @@ class Library {
       this.version++;
       this.loadFolderLists();
     });
+    // A cover picture in a folder was added, changed or removed.
+    await listen("covers-changed", () => {
+      covers.epoch++;
+      this.loadFolderLists();
+    });
     await listen("library-changed", () => {
       this.version++;
       this.loadFolderLists();
@@ -283,6 +289,14 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   };
   const rename: MenuItem = { label: t("action.renameFiles"), action: () => openOrganize(ids) };
   const convert: MenuItem = { label: t("action.convert"), action: () => (modal.convert = ids) };
+  // Copy to a USB stick or a phone's folder, as the files are (the converter's "Copy").
+  const copyTo: MenuItem = {
+    label: t("action.copyTo"),
+    action: () => {
+      localStorage.setItem("convertFormat", "copy");
+      modal.convert = ids;
+    },
+  };
   const check: MenuItem = { label: t("check.menu"), action: () => checkFiles(ids) };
   const save: MenuItem = {
     label: t("stats.write"),
@@ -338,13 +352,14 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       check,
       rename,
       convert,
+      copyTo,
       { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
       { label: t("share.song"), action: () => (modal.share = { trackId: one.id, lines: [] }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, check, rename, convert);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, check, rename, convert, copyTo);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
 }

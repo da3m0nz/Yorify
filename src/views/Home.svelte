@@ -36,7 +36,7 @@
       <img class="logo" src={appIcon} alt="" width="96" height="96" />
       <h2>{t("home.welcome")}</h2>
       <p>{t("home.welcomeText")}</p>
-      <button class="btn primary" style="margin-top:24px" onclick={addFolder}>
+      <button class="btn primary" style="margin-top:24px" onclick={() => addFolder()}>
         <Icon name="folder" size={18} /> {t("home.addFolder")}
       </button>
     </div>

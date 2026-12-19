@@ -86,6 +86,9 @@ pub fn spawn_scan(app: &AppHandle) {
                     let _ = app.emit("backup-matched", found);
                 }
                 let _ = app.emit("scan-done", summary);
+                if crate::watcher::COVERS_DIRTY.swap(false, Ordering::SeqCst) {
+                    let _ = app.emit("covers-changed", ());
+                }
             }
             Err(err) => {
                 let _ = app.emit("scan-error", err.to_string());
@@ -864,6 +867,8 @@ pub fn get_folder(s: State<AppState>, dir: String) -> R<FolderView> {
                     album_count: 0,
                     track_count: 0,
                     cover_album_id: None,
+                    covers: vec![],
+                    art: None,
                 })
                 .collect();
         return Ok(FolderView {
@@ -871,7 +876,10 @@ pub fn get_folder(s: State<AppState>, dir: String) -> R<FolderView> {
             tracks: vec![],
         });
     }
-    let (folders, tracks) = s.db.folder(&dir).map_err(e)?;
+    let (mut folders, tracks) = s.db.folder(&dir).map_err(e)?;
+    for g in &mut folders {
+        g.art = scanner::folder_art(&s.covers_dir, std::path::Path::new(&join_dir(&dir, &g.key)));
+    }
     Ok(FolderView { folders, tracks })
 }
 
@@ -884,6 +892,10 @@ pub struct FolderPlaylist {
     pub parent: String,
     pub track_count: i64,
     pub cover_album_id: Option<i64>,
+    /// Up to four albums with artwork, for a 2×2 picture.
+    pub covers: Vec<i64>,
+    /// The folder's own cover picture, if it has one.
+    pub art: Option<String>,
 }
 
 fn join_dir(dir: &str, name: &str) -> String {
@@ -902,11 +914,13 @@ pub fn get_folder_playlists(s: State<AppState>) -> R<Vec<FolderPlaylist>> {
     for parent in app_settings(&s.db).playlist_folders {
         let (subs, _) = s.db.folder(&parent).map_err(e)?;
         out.extend(subs.into_iter().map(|g| FolderPlaylist {
+            art: scanner::folder_art(&s.covers_dir, std::path::Path::new(&join_dir(&parent, &g.key))),
             path: join_dir(&parent, &g.key),
             name: g.key,
             parent: parent.clone(),
             track_count: g.track_count,
             cover_album_id: g.cover_album_id,
+            covers: g.covers,
         }));
     }
     out.sort_by_cached_key(|p| p.name.to_lowercase());
@@ -1475,6 +1489,25 @@ pub struct AppSettings {
     pub start_in_tray: bool,
     /// The first-run setup was finished or skipped.
     pub onboarded: bool,
+    /// Effect settings saved by name (Effects → Save preset).
+    pub fx_presets: Vec<FxPreset>,
+    /// How long the song popup stays up, in seconds (1–10).
+    pub popup_seconds: u32,
+    /// Size of the song popup (0.8–1.6).
+    pub popup_scale: f64,
+    /// How see-through the song popup is (0.3–1, 1 is solid).
+    pub popup_opacity: f64,
+    /// Where you dragged the song popup (logical x, y); None is the corner.
+    pub popup_pos: Option<(f64, f64)>,
+    /// The bar that slides out from an edge of the screen: "off", "bottom", "left" or "right".
+    pub edge_bar: String,
+}
+
+#[derive(Serialize, serde::Deserialize, Clone, Debug, Default)]
+#[serde(default)]
+pub struct FxPreset {
+    pub name: String,
+    pub fx: crate::fx::FxSettings,
 }
 
 fn keys(pairs: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
@@ -1499,6 +1532,12 @@ impl Default for AppSettings {
             popup: true,
             start_in_tray: true,
             onboarded: false,
+            fx_presets: vec![],
+            popup_seconds: 5,
+            popup_scale: 1.0,
+            popup_opacity: 1.0,
+            popup_pos: None,
+            edge_bar: "off".into(),
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1550,11 +1589,15 @@ pub fn get_app_settings(s: State<AppState>) -> AppSettings {
 #[tauri::command]
 pub fn set_app_settings(s: State<AppState>, app: AppHandle, mut settings: AppSettings) -> R<()> {
     // Playlist folders change from the Folders page and the sidebar, never from Settings.
-    settings.playlist_folders = app_settings(&s.db).playlist_folders;
+    // The popup's place changes only by dragging it.
+    let stored = app_settings(&s.db);
+    settings.playlist_folders = stored.playlist_folders;
+    settings.popup_pos = stored.popup_pos;
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
     crate::ffmpeg::set_hdcd(settings.hdcd);
     s.discord.set_enabled(settings.discord);
+    crate::edge::apply(&app);
     let failed = crate::tray::register_shortcuts(&app, settings.global_shortcuts, &settings.global_keys);
     if !failed.is_empty() {
         return Err(format!("Another app already uses {}.", failed.join(", ")));

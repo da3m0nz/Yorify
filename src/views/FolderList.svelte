@@ -4,7 +4,7 @@
   import { longDuration } from "../lib/format";
   import { count, t, sep } from "../lib/i18n.svelte";
   import { library, nav, player } from "../lib/state.svelte";
-  import Cover from "../components/Cover.svelte";
+  import FolderArt from "../components/FolderArt.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackList from "../components/TrackList.svelte";
 
@@ -33,13 +33,7 @@
 <div class="page" class:tinted={!!color} style={color ? `--c:${color}` : undefined}>
   <div class="hero fade-in">
     <div class="art">
-      {#if mosaic.length >= 4}
-        <div class="mosaic">
-          {#each mosaic as tr (tr.album_id)}<Cover id={tr.album_id} radius="0" />{/each}
-        </div>
-      {:else}
-        <Cover id={mosaic[0]?.album_id} has={!!mosaic[0]} size="200px" radius="12px" shadow />
-      {/if}
+      <FolderArt covers={mosaic.map((tr) => tr.album_id)} art={info?.art ?? null} title={name} size="200px" radius="12px" shadow />
     </div>
     <div class="text">
       <div class="kind">{t("kind.folderPlaylist")}</div>
@@ -79,14 +73,6 @@
   }
   .text {
     min-width: 0;
-  }
-  .mosaic {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    width: 200px;
-    border-radius: var(--radius);
-    overflow: hidden;
-    box-shadow: var(--shadow);
   }
   .kind {
     font-size: 13px;

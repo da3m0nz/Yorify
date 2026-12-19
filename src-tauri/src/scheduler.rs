@@ -4,8 +4,7 @@
 //! put the computer to sleep, hibernate or shut it down.
 //!
 //! It runs in its own thread, so it works while the window is closed to the
-//! tray. Waking a sleeping computer isn't possible from here: alarms need
-//! the computer on (or set to wake by the system's own power settings).
+//! tray. Alarms can wake a sleeping computer on Windows and macOS (wake.rs).
 
 use crate::db::Db;
 use crate::player::{Cmd, Shared};
@@ -45,6 +44,8 @@ pub struct Task {
     pub ramp_secs: u32,
     /// The minute it last ran, so a time task runs once in its minute.
     pub last_run: Option<String>,
+    /// "play" at a time: wake the computer from sleep for it (wake.rs).
+    pub wake: bool,
 }
 
 impl Default for Task {
@@ -63,6 +64,7 @@ impl Default for Task {
             volume: 0.6,
             ramp_secs: 60,
             last_run: None,
+            wake: true,
         }
     }
 }
@@ -73,10 +75,11 @@ pub struct Scheduler {
 
 impl Scheduler {
     pub fn load(db: &Db) -> Arc<Self> {
-        let tasks = db
+        let tasks: Vec<Task> = db
             .get_setting("schedule")
             .and_then(|v| serde_json::from_str(&v).ok())
             .unwrap_or_default();
+        crate::wake::update(&tasks, false);
         Arc::new(Scheduler {
             tasks: Mutex::new(tasks),
         })
@@ -105,6 +108,7 @@ impl Scheduler {
                 }
             }
         }
+        crate::wake::update(&tasks, true);
         *self.tasks.lock() = tasks;
         self.save(db)
     }
@@ -283,6 +287,8 @@ pub fn start(
                     }
                 }
                 if changed {
+                    // The next alarm's wake-up (Windows; macOS keeps its own).
+                    crate::wake::update(&sched.tasks.lock(), false);
                     let _ = sched.save(&db);
                     let _ = app.emit("schedule-changed", ());
                 }

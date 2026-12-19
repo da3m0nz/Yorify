@@ -1,6 +1,8 @@
 <script lang="ts">
-  import { api, EQ_BANDS, type EqPreset, type EqSettings, type FxSettings } from "../lib/api";
+  import { api, EQ_BANDS, eqBands, eqQ, resampleGains, type EqPreset, type EqSettings, type FxSettings } from "../lib/api";
   import { t, type Key } from "../lib/i18n.svelte";
+  import { ask, toast } from "../lib/state.svelte";
+  import Icon from "./Icon.svelte";
   import SidePanel from "./SidePanel.svelte";
   import VSlider from "./VSlider.svelte";
   import CorrectionPanel from "./CorrectionPanel.svelte";
@@ -27,6 +29,58 @@
     Object.assign(fx, { reverb: 0, echo: 0, echo_ms: 300, chorus: 0, flanger: 0, bass: 0, enhancer: 0, voice_remover: false, pitch: 0 });
     pushFx();
   }
+
+  // The order the effects run in; moving one changes the sound (echo into reverb, or reverb into echo).
+  const STAGE_LABEL: Record<string, Key> = {
+    voice: "fx.voiceRemover",
+    bass: "fx.bass",
+    enhancer: "fx.enhancer",
+    chorus: "fx.chorus",
+    flanger: "fx.flanger",
+    echo: "fx.echo",
+    reverb: "fx.reverb",
+  };
+  let orderOpen = $state(false);
+  function move(i: number, by: number) {
+    if (!fx) return;
+    const j = i + by;
+    if (j < 0 || j >= fx.order.length) return;
+    const o = [...fx.order];
+    [o[i], o[j]] = [o[j], o[i]];
+    fx.order = o;
+    pushFx();
+  }
+
+  // Effect presets, saved with the app settings.
+  let fxPresets = $state<{ name: string; fx: FxSettings }[]>([]);
+  let fxPreset = $state("");
+  api.appSettings().then((s) => (fxPresets = s.fx_presets ?? []));
+  async function savePresets(list: { name: string; fx: FxSettings }[]) {
+    const s = await api.appSettings();
+    await api.setAppSettings({ ...s, fx_presets: list });
+    fxPresets = list;
+  }
+  async function saveFxPreset() {
+    if (!fx) return;
+    const name = (await ask(t("fx.presetName"), fxPreset || ""))?.trim();
+    if (!name) return;
+    const snap = $state.snapshot(fx);
+    await savePresets([...fxPresets.filter((p) => p.name !== name), { name, fx: { ...snap, enabled: true } }].sort((a, b) => a.name.localeCompare(b.name)));
+    fxPreset = name;
+    toast(t("fx.presetSaved", { name }));
+  }
+  function applyFxPreset(name: string) {
+    fxPreset = name;
+    const p = fxPresets.find((x) => x.name === name);
+    if (!fx || !p) return;
+    Object.assign(fx, { ...p.fx, enabled: true });
+    pushFx();
+  }
+  async function deleteFxPreset() {
+    if (!fxPreset) return;
+    await savePresets(fxPresets.filter((p) => p.name !== fxPreset));
+    fxPreset = "";
+  }
   api.eqPresets().then((p) => (presets = p));
 
   // Send changes at most every 40 ms while dragging; the engine applies them live.
@@ -39,16 +93,24 @@
     }, 40);
   }
 
+  // 10 or 18 bands; presets are made for 10 and spread over 18.
+  const bands = $derived(eqBands(eq?.gains.length ?? 10));
+  const presetGains = (p: EqPreset) => (bands.length === 10 ? [...p.gains] : resampleGains(p.gains, EQ_BANDS, bands));
+  function setBandCount(n: number) {
+    if (!eq || eq.gains.length === n) return;
+    eq.gains = resampleGains(eq.gains, eqBands(eq.gains.length), eqBands(n));
+    push();
+  }
   function setBand(i: number, v: number) {
     if (!eq) return;
     eq.gains[i] = v;
-    eq.preset = presets.find((p) => p.gains.every((g, k) => g === eq!.gains[k]))?.id ?? "custom";
+    eq.preset = presets.find((p) => presetGains(p).every((g, k) => g === eq!.gains[k]))?.id ?? "custom";
     push();
   }
   function applyPreset(id: string) {
     const p = presets.find((p) => p.id === id);
     if (!eq || !p) return;
-    eq.gains = [...p.gains];
+    eq.gains = presetGains(p);
     eq.preset = id;
     if (!eq.enabled && id !== "flat") eq.enabled = true;
     push();
@@ -71,8 +133,8 @@
         eq.gains.forEach((g, i) => {
           if (g === 0) return;
           const A = Math.pow(10, g / 40),
-            w0 = (2 * Math.PI * EQ_BANDS[i]) / FS,
-            alpha = Math.sin(w0) / (2 * 1.41),
+            w0 = (2 * Math.PI * bands[i]) / FS,
+            alpha = Math.sin(w0) / (2 * eqQ(bands, i)),
             cos = Math.cos(w0);
           const b = [1 + alpha * A, -2 * cos, 1 - alpha * A],
             a = [1 + alpha / A, -2 * cos, 1 - alpha / A];
@@ -126,8 +188,13 @@
       </svg>
 
       <!-- Frequency runs low to high, left to right, in every language. -->
-      <div class="bands" dir="ltr">
-        {#each EQ_BANDS as hz, i}
+      <div class="seg" role="radiogroup" aria-label={t("eq.bands")}>
+        {#each [10, 18] as n}
+          <button role="radio" aria-checked={eq.gains.length === n} class:on={eq.gains.length === n} onclick={() => setBandCount(n)}>{t("eq.nBands", { n })}</button>
+        {/each}
+      </div>
+      <div class="bands" dir="ltr" style="grid-template-columns:repeat({bands.length}, 1fr)" class:many={bands.length > 10}>
+        {#each bands as hz, i}
           <div class="band">
             <span class="db tabular">{String((eq.gains[i] > 0 ? "+" : "") + Math.round(eq.gains[i]))}</span>
             <div class="slot">
@@ -171,6 +238,16 @@
           <span class="switch-label">{t("eq.on")}</span>
         </label>
       </div>
+      <div class="row fxrow presets">
+        <select class="select" value={fxPreset} onchange={(e) => applyFxPreset((e.target as HTMLSelectElement).value)} aria-label={t("fx.preset")}>
+          <option value="">{fxPresets.length ? t("fx.choosePreset") : t("fx.noPresets")}</option>
+          {#each fxPresets as p (p.name)}<option value={p.name}>{p.name}</option>{/each}
+        </select>
+        <button class="btn sm" onclick={saveFxPreset}>{t("fx.savePreset")}</button>
+        {#if fxPreset}
+          <button class="icon-btn" aria-label={t("fx.deletePreset", { name: fxPreset })} title={t("fx.deletePreset", { name: fxPreset })} onclick={deleteFxPreset}><Icon name="trash" size={15} /></button>
+        {/if}
+      </div>
       {#each AMOUNTS as k}
         <label class="row fxrow">
           <span>{t(`fx.${k}`)}</span>
@@ -201,6 +278,23 @@
         <span>{t("fx.voiceRemover")}</span>
         <input type="checkbox" class="toggle" disabled={!fx.enabled} bind:checked={fx.voice_remover} onchange={pushFx} />
       </label>
+      <button class="disclose" aria-expanded={orderOpen} onclick={() => (orderOpen = !orderOpen)}>
+        <Icon name="chev-right" size={12} />
+        <span>{t("fx.order")}</span>
+      </button>
+      {#if orderOpen}
+        <p class="note">{t("fx.orderText")}</p>
+        <ol class="order">
+          {#each fx.order as name, i (name)}
+            <li>
+              <span class="tabular n">{i + 1}</span>
+              <span class="name">{t(STAGE_LABEL[name] ?? "fx.title")}</span>
+              <button class="icon-btn sm" disabled={i === 0} aria-label={t("fx.moveUp", { name: t(STAGE_LABEL[name] ?? "fx.title") })} onclick={() => move(i, -1)}><Icon name="chev-up" size={14} /></button>
+              <button class="icon-btn sm" disabled={i === fx.order.length - 1} aria-label={t("fx.moveDown", { name: t(STAGE_LABEL[name] ?? "fx.title") })} onclick={() => move(i, 1)}><Icon name="chev-down" size={14} /></button>
+            </li>
+          {/each}
+        </ol>
+      {/if}
       <p class="note">{t("fx.note")}</p>
       <div class="foot">
         <button class="btn" onclick={resetFx}>{t("eq.reset")}</button>
@@ -230,6 +324,58 @@
   .fx {
     border-top: 1px solid var(--border);
     padding-top: 16px;
+  }
+  .presets .select {
+    flex: 1;
+    min-width: 0;
+  }
+  .disclose {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 16px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    font: inherit;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .disclose :global(svg) {
+    transition: transform 0.15s ease;
+  }
+  .disclose[aria-expanded="true"] :global(svg) {
+    transform: rotate(90deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .disclose :global(svg) {
+      transition: none;
+    }
+  }
+  .order {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+  }
+  .order li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 36px;
+    padding: 0 4px 0 8px;
+    border-radius: var(--radius-sm);
+  }
+  .order li:nth-child(odd) {
+    background: var(--bg-hover);
+  }
+  .order .n {
+    width: 16px;
+    color: var(--text-3);
+    font-size: 12px;
+  }
+  .order .name {
+    flex: 1;
   }
   .fx h3 {
     margin: 0;
@@ -276,6 +422,35 @@
     display: grid;
     grid-template-columns: repeat(10, 1fr);
     height: 220px;
+  }
+  .many .hz,
+  .many .db {
+    font-size: 9px;
+  }
+  .seg {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    margin: 0 0 12px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--bg-hover);
+  }
+  .seg button {
+    height: 26px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .seg button.on {
+    background: var(--bg-elev);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   }
   .band {
     display: flex;

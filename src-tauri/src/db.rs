@@ -1227,6 +1227,12 @@ pub struct Group {
     pub album_count: i64,
     pub track_count: i64,
     pub cover_album_id: Option<i64>,
+    /// Folders: up to four different albums with artwork, for a 2×2 picture.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<i64>,
+    /// Folders: the folder's own cover picture (see `scanner::folder_art`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
 }
 
 /// Built-in smart playlists, filled from the library each time they're opened.
@@ -1257,6 +1263,8 @@ impl Db {
                 album_count: r.get(1)?,
                 track_count: r.get(2)?,
                 cover_album_id: r.get(3)?,
+                covers: vec![],
+                art: None,
             })
         })?;
         rows.collect()
@@ -1276,6 +1284,8 @@ impl Db {
                 album_count: r.get(1)?,
                 track_count: r.get(2)?,
                 cover_album_id: r.get(3)?,
+                covers: vec![],
+                art: None,
             })
         })?;
         rows.collect()
@@ -1352,12 +1362,17 @@ impl Db {
                             if g.cover_album_id.is_none() && t.has_cover {
                                 g.cover_album_id = Some(t.album_id);
                             }
+                            if t.has_cover && g.covers.len() < 4 && !g.covers.contains(&t.album_id) {
+                                g.covers.push(t.album_id);
+                            }
                         }
                         _ => subs.push(Group {
                             key: name.to_string(),
                             album_count: 0,
                             track_count: 1,
                             cover_album_id: t.has_cover.then_some(t.album_id),
+                            covers: if t.has_cover { vec![t.album_id] } else { vec![] },
+                            art: None,
                         }),
                     }
                 }

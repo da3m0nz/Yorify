@@ -2,6 +2,7 @@
   import { followBackups } from "./lib/backup";
   import { appAction, keyState, loadKeys, runAction } from "./lib/keys.svelte";
   import { listen } from "@tauri-apps/api/event";
+  import { invoke } from "@tauri-apps/api/core";
   import { onMount } from "svelte";
   import { loadSkins } from "./lib/skins.svelte";
   import { getCurrentWebview } from "@tauri-apps/api/webview";
@@ -58,6 +59,8 @@
   import RecapCard from "./components/RecapCard.svelte";
   import { showWhatsNewOnce } from "./lib/whatsnew";
   import AudioCd from "./views/AudioCd.svelte";
+  import Edge from "./views/Edge.svelte";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
 
   let sidebar = $state<ReturnType<typeof Sidebar>>();
   // Waveform and artwork colour of the playing song, for every player surface.
@@ -67,13 +70,28 @@
   const mini = location.hash === "#mini";
   // The track-change popup (popup.rs) is a tiny window of its own.
   const popup = location.hash === "#popup";
+  // The edge bar (edge.rs) is one too.
+  const edge = location.hash === "#edge";
 
   let dropping = $state(false);
+  /** Plays dropped or opened songs; folders are added to the library. */
+  async function openPaths(paths: string[]) {
+    const r = await api.addPaths(paths);
+    if (r.folders) {
+      library.hasFolders = true;
+      toast(t("toast.addedFolders", { n: r.folders }));
+    }
+    if (r.track_ids.length) {
+      player.playIds(r.track_ids);
+      toast(t("toast.playingDropped"));
+    }
+    library.version++;
+  }
   onMount(() => {
     // The chosen skin, in the main window and the mini player.
     loadSkins();
     player.init();
-    if (mini || popup) return;
+    if (mini || popup || edge) return;
     followBackups();
     library.init();
     // New versions download by themselves (see updates.rs); show when one is ready.
@@ -93,27 +111,23 @@
       else if (e.payload.type === "leave") dropping = false;
       else if (e.payload.type === "drop") {
         dropping = false;
-        const r = await api.addPaths(e.payload.paths);
-        if (r.folders) {
-          library.hasFolders = true;
-          toast(t("toast.addedFolders", { n: r.folders }));
-        }
-        if (r.track_ids.length) {
-          player.playIds(r.track_ids);
-          toast(t("toast.playingDropped"));
-        }
-        library.version++;
+        await openPaths(e.payload.paths);
       }
     });
+    // Songs and folders given on the command line, now or by a later launch (cli.rs).
+    const takeCli = () => invoke<string[]>("take_cli_paths").then((p) => { if (p.length) openPaths(p); });
+    takeCli();
+    const unlistenCli = listen("cli-open", takeCli);
     return () => {
       clearTimeout(timer);
       unlisten.then((f) => f());
+      unlistenCli.then((f) => f());
     };
   });
 
   // Keep the tray / menu bar menu and tooltip in step with the song and language.
   $effect(() => {
-    if (mini || popup) return;
+    if (mini || popup || edge) return;
     const tr = player.track;
     const text = tr ? `${tr.title} — ${name(tr.artist)}` : "";
     api
@@ -134,7 +148,7 @@
   const routeKey = $derived(nav.current.name === "search" ? "search" : JSON.stringify(nav.current));
 
   function onKey(e: KeyboardEvent) {
-    if (popup) return;
+    if (popup || edge) return;
     if (mini) {
       if (e.code === "Space") {
         e.preventDefault();
@@ -143,6 +157,11 @@
       return;
     }
     if (keyState.recording) return;
+    if (fullFromEdge && e.key === "Escape") {
+      fullFromEdge = false;
+      getCurrentWindow().setFullscreen(false).catch(() => {});
+      return;
+    }
     const typing = (e.target as HTMLElement)?.closest("input, textarea, select");
     const action = appAction(e);
     if (action === "search") {
@@ -161,15 +180,21 @@
   }
 
   // Keys set in Settings; system-wide keys that need the window arrive as "shortcut".
-  if (!mini && !popup) {
+  // The edge bar's arrow opens Now Playing in full screen; Escape leaves full screen.
+  let fullFromEdge = false;
+  if (!mini && !popup && !edge) {
     loadKeys();
     listen<string>("shortcut", (e) => runAction(e.payload));
+    listen("open-now", () => {
+      fullFromEdge = true;
+      nav.go({ name: "now" });
+    });
   }
 </script>
 
 <svelte:window onkeydown={onKey} oncontextmenu={(e) => e.preventDefault()} onmouseup={(e) => {
   // Mouse back/forward buttons.
-  if (mini || popup) return;
+  if (mini || popup || edge) return;
   if (e.button === 3) nav.back();
   if (e.button === 4) nav.forward();
 }} />
@@ -178,6 +203,8 @@
   <MiniPlayer />
 {:else if popup}
   <Popup />
+{:else if edge}
+  <Edge />
 {:else}
 
 {#if theme.style === "glass"}

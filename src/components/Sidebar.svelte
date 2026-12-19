@@ -4,6 +4,7 @@
   import { num, t, type Key } from "../lib/i18n.svelte";
   import { ask, confirmAction, conversion, drag, library, modal, nav, openMenu, restartToUpdate, toast, updates, type Route } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
+  import FolderArt from "./FolderArt.svelte";
   import { compact } from "../lib/layout.svelte";
   import { loadProfiles, newProfile, profiles, switchProfile } from "../lib/profiles.svelte";
 
@@ -79,6 +80,16 @@
   }
 
   let smartOpen = $state(localStorage.getItem("smartOpen") === "1");
+  // Folders shown as playlists and playlists made in Yorify sit in two tabs.
+  let plTab = $state<"folders" | "created">(localStorage.getItem("playlistTab") === "created" ? "created" : "folders");
+  const bothKinds = $derived(library.folderLists.length > 0 && library.playlists.length > 0);
+  // While songs are dragged, show the playlists they can be dropped on.
+  const showCreated = $derived(!bothKinds || plTab === "created" || drag.active);
+  const showFolders = $derived(!bothKinds || (plTab === "folders" && !drag.active));
+  function setTab(tab: "folders" | "created") {
+    plTab = tab;
+    localStorage.setItem("playlistTab", tab);
+  }
 
   async function newPlaylist() {
     const name = await ask(t("nav.newPlaylist"), t("playlist.defaultName"), t("action.create"));
@@ -148,7 +159,14 @@
           ])}><Icon name="plus" size={16} /></button>
     </div>
   </div>
+  {#if bothKinds && !compact()}
+    <div class="tabs" role="tablist" aria-label={t("nav.playlists")}>
+      <button role="tab" aria-selected={showFolders} class:on={showFolders} onclick={() => setTab("folders")}>{t("nav.tabFolders")}</button>
+      <button role="tab" aria-selected={showCreated} class:on={showCreated} onclick={() => setTab("created")}>{t("nav.tabCreated")}</button>
+    </div>
+  {/if}
   <div class="playlists">
+    {#if showCreated}
     {#each library.playlists as p (p.id)}
       <button
         class="item pl"
@@ -187,7 +205,9 @@
         <span class="ellipsis"><bdi>{p.name}</bdi></span>
       </button>
     {/each}
+    {/if}
     <!-- Folders shown as playlists (Folders → Show in Playlists). -->
+    {#if showFolders}
     {#each library.folderLists as f (f.path)}
       <button
         class="item pl"
@@ -205,10 +225,11 @@
             },
           ])}
       >
-        <Icon name="folder" size={17} />
+        <span class="pl-art"><FolderArt covers={f.covers} art={f.art} title={f.name} size="20px" radius="4px" /></span>
         <span class="ellipsis"><bdi>{f.name}</bdi></span>
       </button>
     {/each}
+    {/if}
     {#if !library.playlists.length && !library.folderLists.length}
       <p class="hint">{t("nav.playlistHint")}</p>
     {/if}
@@ -437,6 +458,40 @@
     justify-content: space-between;
     margin: 16px 0 4px;
     padding-inline-start: 10px;
+  }
+  .pl-art {
+    display: flex;
+    flex: none;
+    width: 20px;
+  }
+  .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    margin: 4px 0 6px;
+    padding: 2px;
+    border-radius: 8px;
+    background: var(--bg-hover);
+  }
+  .tabs button {
+    height: 24px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .tabs button.on {
+    background: var(--bg-elev);
+    color: var(--text);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+  }
+  .tabs button:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
   }
   .group h2 {
     margin: 0;

@@ -1,13 +1,19 @@
 <script lang="ts" module>
   import { open } from "@tauri-apps/plugin-dialog";
+  import { invoke } from "@tauri-apps/api/core";
   import { api } from "../lib/api";
   import { library } from "../lib/state.svelte";
 
   /** Asks for music folders and adds them; returns the chosen paths. */
-  export async function addFolder(): Promise<string[]> {
+  export async function addFolder(asPlaylists = false): Promise<string[]> {
     const picked = await open({ directory: true, multiple: true });
     const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-    for (const p of paths) await api.addFolder(p);
+    for (const p of paths) {
+      await api.addFolder(p);
+      // Each folder inside it shows under Playlists (filled in as the scan finds songs).
+      if (asPlaylists) await api.setPlaylistFolder(p, true);
+    }
+    if (asPlaylists && paths.length) await library.loadFolderLists();
     if (paths.length) {
       library.hasFolders = true;
       library.scan = { phase: "discover", done: 0, total: 0 };
@@ -37,6 +43,7 @@
   import { deleteProfile, loadProfiles, newProfile, profiles, renameProfile, switchProfile } from "../lib/profiles.svelte";
 
   let folders = $state<string[]>([]);
+  let addAsPlaylists = $state(localStorage.getItem("addAsPlaylists") === "1");
   let stats = $state<Stats | null>(null);
   let version = $state("");
   getVersion().then((v) => (version = v));
@@ -158,6 +165,10 @@
         <div class="folder">
           <Icon name="folder" size={18} />
           <span class="ellipsis" dir="ltr" title={f}>{f}</span>
+          <label class="as-pl" title={t("settings.asPlaylistsText")}>
+            <input type="checkbox" class="toggle" checked={library.playlistFolders.includes(f)} onchange={() => library.togglePlaylistFolder(f)} />
+            <span>{t("settings.asPlaylists")}</span>
+          </label>
           <button class="icon-btn" aria-label="{t('action.remove')}: {f}" onclick={() => remove(f)}><Icon name="trash" size={16} /></button>
         </div>
       {:else}
@@ -165,7 +176,11 @@
       {/each}
     </div>
     <div class="row">
-      <button class="btn primary" onclick={addFolder}><Icon name="plus" size={16} /> {t("settings.addFolder")}</button>
+      <button class="btn primary" onclick={() => addFolder(addAsPlaylists)}><Icon name="plus" size={16} /> {t("settings.addFolder")}</button>
+      <label class="add-pl">
+        <input type="checkbox" bind:checked={addAsPlaylists} onchange={() => localStorage.setItem("addAsPlaylists", addAsPlaylists ? "1" : "0")} />
+        <span>{t("settings.addAsPlaylists")}</span>
+      </label>
       <button
         class="btn"
         disabled={!!library.scan || !folders.length}
@@ -590,6 +605,68 @@
         <input type="checkbox" class="toggle" bind:checked={app.popup} onchange={saveApp} />
       </label>
       <p class="hint">{t("settings.popupText")}</p>
+      {#if app.popup}
+        <div class="setting">
+          <span>{t("settings.popupSeconds")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.popupSeconds")}
+              value={app.popup_seconds - 1}
+              max={9}
+              step={1}
+              valueText={t("settings.seconds", { n: app.popup_seconds })}
+              oninput={(v) => (app!.popup_seconds = Math.round(v) + 1)}
+              onchange={saveApp}
+            />
+            <span class="val tabular">{t("settings.seconds", { n: app.popup_seconds })}</span>
+          </div>
+        </div>
+        <div class="setting">
+          <span>{t("settings.popupSize")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.popupSize")}
+              value={app.popup_scale - 0.8}
+              max={0.8}
+              step={0.1}
+              valueText="{Math.round(app.popup_scale * 100)}%"
+              oninput={(v) => (app!.popup_scale = Math.round((v + 0.8) * 10) / 10)}
+              onchange={async () => { await saveApp(); invoke("popup_preview"); }}
+            />
+            <span class="val tabular">{Math.round(app.popup_scale * 100)}%</span>
+          </div>
+        </div>
+        <div class="setting">
+          <span>{t("settings.popupOpacity")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.popupOpacity")}
+              value={app.popup_opacity - 0.3}
+              max={0.7}
+              step={0.05}
+              valueText="{Math.round(app.popup_opacity * 100)}%"
+              oninput={(v) => (app!.popup_opacity = Math.round((v + 0.3) * 20) / 20)}
+              onchange={async () => { await saveApp(); invoke("popup_preview"); }}
+            />
+            <span class="val tabular">{Math.round(app.popup_opacity * 100)}%</span>
+          </div>
+        </div>
+        <p class="hint">{t("settings.popupMoveText")}</p>
+        <div class="row">
+          <button class="btn" onclick={() => invoke("popup_preview")}>{t("settings.popupPreview")}</button>
+          <button class="btn" onclick={() => invoke("popup_reset")}>{t("settings.popupReset")}</button>
+        </div>
+      {/if}
+      <label class="setting">
+        <span>{t("settings.edgeBar")}</span>
+        <select class="select" bind:value={app.edge_bar} onchange={saveApp}>
+          <option value="off">{t("settings.off")}</option>
+          <option value="bottom">{t("settings.edgeBottom")}</option>
+          <option value="left">{t("settings.edgeLeft")}</option>
+          <option value="right">{t("settings.edgeRight")}</option>
+        </select>
+      </label>
+      <p class="hint">{t("settings.edgeBarText")}</p>
       <label class="setting">
         <span>{t("settings.closeToTray")}</span>
         <input type="checkbox" class="toggle" bind:checked={app.close_to_tray} onchange={saveApp} />
@@ -741,9 +818,22 @@
     background: var(--bg-hover);
     color: var(--text-2);
   }
-  .folder span {
+  .folder > span {
     flex: 1;
     color: var(--text);
+  }
+  .as-pl,
+  .add-pl {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-2);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .add-pl {
+    font-size: 13px;
   }
   .row {
     display: flex;

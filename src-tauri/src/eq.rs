@@ -1,6 +1,7 @@
-//! 10-band graphic equalizer.
+//! 10- or 18-band graphic equalizer.
 //!
-//! * Peaking biquad filters (RBJ cookbook) at the classic octave centres.
+//! * Peaking biquad filters (RBJ cookbook) at the classic octave centres, or
+//!   18 bands at about half-octave steps.
 //! * Automatic headroom: the output is lowered by the largest boost, so raising
 //!   a band never clips.
 //! * When the EQ is off (or flat) samples pass through untouched, so playback
@@ -20,15 +21,39 @@ use std::time::Duration;
 pub const BANDS: [f32; 10] = [
     31.0, 62.0, 125.0, 250.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 16000.0,
 ];
+/// The 18 bands, about half an octave apart (the low end keeps octave steps).
+pub const BANDS_18: [f32; 18] = [
+    31.0, 63.0, 87.0, 125.0, 175.0, 250.0, 350.0, 500.0, 700.0, 1000.0, 1400.0, 2000.0, 2800.0,
+    4000.0, 5600.0, 8000.0, 11200.0, 16000.0,
+];
 pub const MAX_DB: f32 = 12.0;
-const Q: f32 = 1.41; // one octave wide
+
+/// The band centres for a number of gains (10 or 18).
+pub fn bands(n: usize) -> &'static [f32] {
+    if n == 18 {
+        &BANDS_18
+    } else {
+        &BANDS
+    }
+}
+
+/// Each band is as wide as the distance to its neighbours, so the bands meet
+/// without gaps or big overlaps (Q 1.41 for octave bands).
+pub fn q_of(bands: &[f32], i: usize) -> f32 {
+    let lo = if i > 0 { bands[i] / bands[i - 1] } else { bands[1] / bands[0] };
+    let hi = if i + 1 < bands.len() { bands[i + 1] / bands[i] } else { lo };
+    let n = (lo * hi).log2() / 2.0; // bandwidth in octaves
+    let k = 2f32.powf(n);
+    k.sqrt() / (k - 1.0)
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct EqSettings {
     pub enabled: bool,
     /// Extra gain in dB applied before the bands (-12..12).
     pub preamp: f32,
-    pub gains: [f32; 10],
+    /// 10 or 18 gains, one per band (see `bands`).
+    pub gains: Vec<f32>,
     /// Name of the preset the gains came from, or "custom".
     pub preset: String,
 }
@@ -38,7 +63,7 @@ impl Default for EqSettings {
         EqSettings {
             enabled: false,
             preamp: 0.0,
-            gains: [0.0; 10],
+            gains: vec![0.0; 10],
             preset: "flat".into(),
         }
     }
@@ -47,6 +72,9 @@ impl Default for EqSettings {
 impl EqSettings {
     pub fn clamped(mut self) -> Self {
         self.preamp = clamp_db(self.preamp);
+        if self.gains.len() != 10 && self.gains.len() != 18 {
+            self.gains.resize(10, 0.0);
+        }
         for g in &mut self.gains {
             *g = clamp_db(*g);
         }
@@ -86,14 +114,14 @@ struct Coeffs {
 }
 
 impl Coeffs {
-    fn peaking(freq: f32, gain_db: f32, rate: u32) -> Option<Coeffs> {
+    fn peaking(freq: f32, gain_db: f32, q: f32, rate: u32) -> Option<Coeffs> {
         if gain_db == 0.0 || freq >= rate as f32 * 0.45 {
             return None; // identity: skip the band entirely
         }
         let a = 10f32.powf(gain_db / 40.0);
         let w0 = 2.0 * std::f32::consts::PI * freq / rate as f32;
         let (sin, cos) = w0.sin_cos();
-        let alpha = sin / (2.0 * Q);
+        let alpha = sin / (2.0 * q);
         let a0 = 1.0 + alpha / a;
         Some(Coeffs {
             b0: (1.0 + alpha * a) / a0,
@@ -125,10 +153,12 @@ struct Bank {
 
 impl Bank {
     fn rebuild(&mut self, s: &EqSettings, version: u64, rate: u32, channels: u16) {
-        let filters: Vec<Coeffs> = BANDS
+        let centres = bands(s.gains.len());
+        let filters: Vec<Coeffs> = centres
             .iter()
             .zip(s.gains.iter())
-            .filter_map(|(f, g)| Coeffs::peaking(*f, *g, rate))
+            .enumerate()
+            .filter_map(|(i, (f, g))| Coeffs::peaking(*f, *g, q_of(centres, i), rate))
             .collect();
         if filters.len() != self.filters.len() || channels != self.channels || rate != self.rate {
             self.mem = vec![Mem::default(); filters.len() * channels as usize];
@@ -427,5 +457,26 @@ mod tests {
         let flat = level(31.0, EqSettings::default());
         let cut = level(31.0, s);
         assert!(20.0 * (cut / flat).log10() < -9.0);
+    }
+
+    #[test]
+    fn eighteen_bands() {
+        assert!((q_of(&BANDS, 4) - 1.414).abs() < 0.01);
+        // Half-octave bands are narrower.
+        assert!(q_of(&BANDS_18, 10) > 2.5);
+        let mut s = EqSettings {
+            enabled: true,
+            gains: vec![0.0; 18],
+            ..Default::default()
+        };
+        s.gains[12] = 9.0; // 2.8 kHz, a band the 10-band EQ doesn't have
+        let flat = level(2800.0, EqSettings::default());
+        let db = |x: f32| 20.0 * (x / flat).log10();
+        // At the band itself the headroom cancels the boost; an octave away it's 9 dB lower.
+        assert!(db(level(2800.0, s.clone())).abs() < 0.7);
+        assert!(db(level(1000.0, s.clone())) < -7.0);
+        // Old settings with another number of gains fall back to 10 bands.
+        let odd = EqSettings { gains: vec![1.0; 7], ..Default::default() }.clamped();
+        assert_eq!(odd.gains.len(), 10);
     }
 }
