@@ -81,11 +81,13 @@
 
   let smartOpen = $state(localStorage.getItem("smartOpen") === "1");
   // Folders shown as playlists and playlists made in Yorify sit in two tabs.
-  let plTab = $state<"folders" | "created">(localStorage.getItem("playlistTab") === "created" ? "created" : "folders");
-  const bothKinds = $derived(library.folderLists.length > 0 && library.playlists.length > 0);
+  // Until you pick one, the Folders tab opens only when it has something in it.
+  const savedTab = localStorage.getItem("playlistTab");
+  let plTab = $state<"folders" | "created" | null>(savedTab === "folders" || savedTab === "created" ? savedTab : null);
+  const tab = $derived(plTab ?? (library.folderLists.length ? "folders" : "created"));
   // While songs are dragged, show the playlists they can be dropped on.
-  const showCreated = $derived(!bothKinds || plTab === "created" || drag.active);
-  const showFolders = $derived(!bothKinds || (plTab === "folders" && !drag.active));
+  const showCreated = $derived(compact() || tab === "created" || drag.active);
+  const showFolders = $derived(compact() || (tab === "folders" && !drag.active));
   function setTab(tab: "folders" | "created") {
     plTab = tab;
     localStorage.setItem("playlistTab", tab);
@@ -159,7 +161,7 @@
           ])}><Icon name="plus" size={16} /></button>
     </div>
   </div>
-  {#if bothKinds && !compact()}
+  {#if !compact()}
     <div class="tabs" role="tablist" aria-label={t("nav.playlists")}>
       <button role="tab" aria-selected={showFolders} class:on={showFolders} onclick={() => setTab("folders")}>{t("nav.tabFolders")}</button>
       <button role="tab" aria-selected={showCreated} class:on={showCreated} onclick={() => setTab("created")}>{t("nav.tabCreated")}</button>
@@ -230,8 +232,11 @@
       </button>
     {/each}
     {/if}
-    {#if !library.playlists.length && !library.folderLists.length}
+    {#if !compact() && showCreated && !showFolders && !library.playlists.length}
       <p class="hint">{t("nav.playlistHint")}</p>
+    {:else if !compact() && showFolders && !library.folderLists.length}
+      <p class="hint">{t("nav.folderTabHint")}</p>
+      <button class="hint-link" onclick={() => nav.go({ name: "settings" })}>{t("nav.folderTabSettings")}</button>
     {/if}
   </div>
 
@@ -463,6 +468,19 @@
     display: flex;
     flex: none;
     width: 20px;
+  }
+  .hint-link {
+    margin: 0 12px 8px;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 12px;
+    color: var(--accent-text, var(--accent));
+    cursor: pointer;
+  }
+  .hint-link:hover {
+    text-decoration: underline;
   }
   .tabs {
     display: grid;

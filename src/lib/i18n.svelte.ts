@@ -11,6 +11,8 @@ const en = {
   "nav.playlists": "Playlists",
   "nav.tabFolders": "Folders",
   "nav.tabCreated": "Created",
+  "nav.folderTabHint": "Folders you show as playlists appear here.",
+  "nav.folderTabSettings": "Choose folders in Settings",
   "nav.library": "Library",
   "nav.settings": "Settings",
   "nav.back": "Back",
