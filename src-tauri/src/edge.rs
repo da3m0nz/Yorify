@@ -3,7 +3,7 @@
 //! hide again a few seconds after the pointer leaves or when you click
 //! elsewhere. Set in Settings ("Edge bar"), off by default.
 
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::AppState;
 
@@ -41,7 +41,8 @@ pub fn apply(app: &AppHandle) {
             None => match WebviewWindowBuilder::new(&a, LABEL, WebviewUrl::App("index.html#edge".into()))
                 .title("Yorify")
                 .inner_size(HANDLE_LONG, HANDLE_THICK)
-                .resizable(false)
+                .min_inner_size(HANDLE_LONG, HANDLE_THICK)
+                .max_inner_size(HANDLE_LONG, HANDLE_THICK)
                 .maximizable(false)
                 .minimizable(false)
                 .decorations(false)
@@ -89,7 +90,8 @@ fn place(w: &tauri::WebviewWindow, mode: &str, open: bool) {
             (SIDE_W, h, px, y + (ah - h) / 2.0)
         }
     };
-    let _ = w.set_size(LogicalSize::new(ww, wh));
+    // Held by an equal minimum and maximum, as the mini player is (GTK).
+    crate::tray::resize(w, ww, wh);
     let _ = w.set_position(LogicalPosition::new(px, py));
 }
 

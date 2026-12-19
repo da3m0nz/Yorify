@@ -63,7 +63,7 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && setOpen(false)} />
 
 {#if !open}
-  <button class="handle" class:side aria-label={t("edge.open")} title={t("edge.open")} onclick={() => setOpen(true)}>
+  <button class="handle" class:side aria-label={t("edge.open")} title={t("edge.open")} onpointerdown={() => setOpen(true)} onclick={() => setOpen(true)}>
     <span class="grip" aria-hidden="true"></span>
   </button>
 {:else}

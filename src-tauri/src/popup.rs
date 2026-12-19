@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewUrl, WebviewWindowBuilder};
 
 use crate::player::PlayerState;
 use crate::AppState;
@@ -64,7 +64,8 @@ fn show(app: &AppHandle, preview: bool) {
         None => match WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#popup".into()))
             .title("Yorify")
             .inner_size(w_, h_)
-            .resizable(false)
+            .min_inner_size(w_, h_)
+            .max_inner_size(w_, h_)
             .maximizable(false)
             .minimizable(false)
             .decorations(false)
@@ -83,7 +84,7 @@ fn show(app: &AppHandle, preview: bool) {
             }
         },
     };
-    let _ = w.set_size(LogicalSize::new(w_, h_));
+    crate::tray::resize(&w, w_, h_);
     let _ = w.set_zoom(zoom);
     place(&w, set.popup_pos, w_, h_);
     let _ = w.emit_to(LABEL, "popup-show", set.popup_opacity.clamp(0.3, 1.0));

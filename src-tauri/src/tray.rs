@@ -174,7 +174,7 @@ pub fn expand_mini(app: AppHandle) {
 /// Sets the mini player's size. Its size is held by an equal minimum and
 /// maximum, not by "not resizable": GTK fixes a non-resizable window at the
 /// size it has at that moment, before a new size has been applied.
-fn resize(w: &tauri::WebviewWindow, width: f64, height: f64) {
+pub(crate) fn resize(w: &tauri::WebviewWindow, width: f64, height: f64) {
     let size = tauri::LogicalSize::new(width, height);
     let _ = w.set_max_size(None::<tauri::LogicalSize<f64>>);
     let _ = w.set_min_size(None::<tauri::LogicalSize<f64>>);
