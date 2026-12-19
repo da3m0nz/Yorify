@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset=".github/brand/banner-dark.svg">
-    <img src=".github/brand/banner-light.svg" alt="Yorify: A fast, beautiful player for your own music." width="100%">
+    <img src=".github/brand/banner-light.svg" alt="Yorify · A music player for your local library" width="100%">
   </picture>
 </p>
 
@@ -12,15 +12,20 @@
 </p>
 
 <p align="center">
+  <a href="#screenshots"><b>Screenshots</b></a> &nbsp;·&nbsp;
   <a href="#download"><b>Download</b></a> &nbsp;·&nbsp;
   <a href="#features"><b>Features</b></a> &nbsp;·&nbsp;
   <a href="#build-from-source"><b>Build from source</b></a> &nbsp;·&nbsp;
   <a href="#contributors"><b>Contributors</b></a>
 </p>
 
-Yorify plays the music on your own computer, beautifully and fast. Point it at your music folder and you get the feel of a streaming app (albums, artists, instant search, playlists, synced lyrics) for the files you own, in full quality. It runs on Windows, macOS and Linux.
+**Yorify** turns the music folders on your computer into a searchable library on Windows, macOS and Linux. Play an album gaplessly, follow synced lyrics or build a playlist from tags you already use.
 
-<p align="center"><img src="docs/screenshot-en.png" alt="Yorify: home page and player" width="900"></p>
+## Screenshots
+
+<p align="center"><img src="docs/screenshots/home.webp" alt="Yorify home with recently played and recently added albums" width="920"></p>
+
+[Open the Songs view](docs/screenshots/songs.webp) to see filters, track details and the player. Both screenshots use the current interface with a sample library and simulated playback state.
 
 ## Download
 
@@ -61,11 +66,24 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 
 ## Features
 
-- **Your library, instantly.** Yorify reads your folders once (about 20,000 songs in under 10 seconds), then opens in a fraction of a second. It watches the folders, so new or changed songs appear on their own.
-- **Fast everywhere.** Search answers in a few milliseconds, and the album grid and song list stay smooth with tens of thousands of items.
+- **Add a folder** on first launch. Albums and artists come from file tags, with artwork from embedded images or `cover.jpg`.
+- **Find music** with `Ctrl+K` or `⌘K`. Try `genre is jazz and year > 1990` to narrow the results.
+- **Listen** with ReplayGain, a 10- or 18-band equalizer and optional headphone correction. Put a matching `.lrc` file beside a song for timed lyrics.
+- **Manage your files** with the tag editor, duplicate finder and format converter. Back up your ratings, favorites and playlists before moving computers.
+
+<details>
+<summary>Browsing, search and album artwork</summary>
+
+- **Folder monitoring.** Yorify indexes your music folders and watches for new or changed files.
 - **Albums done right.** Multi-disc albums in `CD1`/`Disc 2` folders are merged, compilations stay together, and artwork comes from a `cover`, `folder` or `front` picture in the folder (JPEG, PNG, WebP, GIF or BMP) or from the file, and changes as soon as you add or replace the picture.
 - **Browse your way:** albums, artists, songs, genres, decades and your folders, a tree browser you arrange yourself (genre › artist › album, year › album, format, quality, rating…), plus smart playlists (most played this month, recently added, never played, forgotten favorites, hi-res, most played). Choose which columns the song list shows, and shuffle by song, by album or by folder. Folders show a 2×2 mosaic of their first albums, or their own `cover` picture. If you keep one folder per playlist, Folders → **Show in Playlists** (or the tick when you add a folder) lists those folders as playlists, on their own **Folders** tab in the sidebar.
 - **Search like a pro.** Type words to search everything, or ask exact questions: `genre is jazz and year > 1990`, `rating >= 4 and not artist has live`, `added within 30`, `format is flac and bitdepth >= 24`.
+
+</details>
+
+<details>
+<summary>Formats, playback, lyrics and audio processing</summary>
+
 - **Full quality.** FLAC, ALAC, AAC/M4A, MP3, WAV, AIFF, OGG, Opus, WavPack, APE and DSD (DSF/DFF); with [ffmpeg](https://ffmpeg.org) installed, also Musepack, TAK, TTA, WMA, AC3, DTS, Matroska audio and Speex. Gapless playback, and the output follows each file's own sample rate (44.1, 48, 96, 192 kHz…) when your device supports it. Choose the output device (your DAC), and on Windows use exclusive mode for bit-perfect playback. DSD can go to your DAC unchanged as DoP.
 - **CUE sheets.** A whole CD in one FLAC, APE or WavPack file with a `.cue` sheet, or with the sheet inside its tags, shows as separate songs, and still plays gapless.
 - **ZIP archives, SACD images and HDCD.** Songs inside `.zip` files play without unpacking them yourself, and show up like any other album. SACD `.iso` images show as albums with their songs, titles and artists, and play in stereo (DSD, or DST through ffmpeg). Checking files finds HDCD CDs among your rips; with ffmpeg installed, they play decoded, with their full dynamic range.
@@ -76,16 +94,34 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Equalizer.** Ten or eighteen bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
 - **Headphone correction and convolution.** Pick your headphones from the more than 8,000 AutoEQ profiles to make them sound neutral, or open any EqualizerAPO `ParametricEQ.txt`. Play through an impulse response (a room correction, a speaker or a space) with a mix and a level.
 - **Effects and sound options.** Reverb, echo, chorus, flanger, bass boost, enhancer, voice remover (karaoke) and pitch shift without a speed change. Put the effects in the order you like and save them as presets. Fades on pause and seek, a gap between songs, skipping silence, surround mixed to stereo, a fixed output sample rate, and peak normalization.
+
+</details>
+
+<details>
+<summary>Player controls, shortcuts and queue</summary>
+
 - **A mini player you can live in.** Big artwork, every playback control, volume, synced lyrics and the queue in a small rounded window that stays on top if you like, shrinks to a single bar, and fades when you leave it alone. Yorify minimizes while it is open.
 - **Now Playing, visualizer and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a full-screen visualizer (bars, a ring around the artwork, the wave or a soft glow, in the artwork's colors), controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and, if you like, the song's waveform in the seek bar.
 - **Your keys.** Change every shortcut, inside Yorify and system-wide (they work while Yorify is in the background).
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
 - **Picks up where you left off.** The queue and position are restored when you open Yorify again.
 - **Drag and drop.** Drop files or folders onto the window to play them, drag songs onto a playlist, and drag to reorder playlists and the queue. Select many songs with ⌘/Ctrl and ⇧.
+
+</details>
+
+<details>
+<summary>Tagging, playlists, file management and conversion</summary>
+
 - **Edit your music.** Change titles, artists, albums, genres, years, composer, BPM, key, comments, lyrics, any custom field and covers for one song or many; find tags online (MusicBrainz), identify a song by its sound (AcoustID), tag a whole album from its MusicBrainz release, and find album artwork (iTunes). Batch changes: find and replace, capitals, build a field from others, number tracks, remove a field. Fill tags from file names, and undo the last change. Add chapters to long files.
 - **Playlists your way.** Smart playlists you build from rules, tabs for the playlists you have open, grouping by album, bookmarks anywhere in a song, ratings from how often you listen, and M3U, PLS and XSPF import and export.
 - **Keep it tidy.** Star ratings, filters and sorting by format, quality, bitrate, year and rating, duplicate songs, missing files, and renaming files into folders from their tags, with a preview first. Check every file for damage, see each song's and album's dynamic range (DR), and save ratings, play counts and ReplayGain into the files so other players see them too.
 - **Convert for your phone.** MP3 (LAME: V0, 320 or 192 kbps), Opus, Ogg Vorbis, FLAC or WAV, or any command-line encoder you have, with tags and artwork. Normalize loudness on the way, merge songs into one file with a CUE sheet, or just copy songs to a folder or a device as they are. Your originals stay as they are.
+
+</details>
+
+<details>
+<summary>Scheduling, statistics, backups and integrations</summary>
+
 - **Scheduler and alarm clock.** Pause, quit, or put the computer to sleep or shut it down at a time, after a while, or when the music or a conversion ends; wake up to music that rises slowly, and Yorify can wake the computer from sleep for it (Windows and macOS).
 - **Your listening.** Listening time, top songs, artists, albums and genres, by month, year or all time.
 - **Back up and restore.** One file holds your ratings, favorites, play counts and history, playlists, bookmarks, chapters, lyrics and settings, and a restore finds your songs even after they moved. Back up every week by itself, if you like.
@@ -97,6 +133,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Share what you love.** Make an image card of a song, or of a few lyric lines you choose, and a recap card of your month or year, then save it or copy it. Listening stats show a 12-week activity grid and your listening streaks.
 - **Safe with external drives.** If a music drive isn't connected, its albums stay in your library.
 
+</details>
 
 ### Keyboard shortcuts
 
@@ -140,7 +177,7 @@ On Linux, `yorify` is on your path. On Windows, run the program in `C:\Program F
 Requirements: [Node.js 22+](https://nodejs.org), [Rust](https://rustup.rs) and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your OS (on Linux also `libasound2-dev`).
 
 ```bash
-npm install
+npm ci
 npm run tauri dev      # run the app with hot reload
 npm run tauri build    # build an installer for the current OS
 ```

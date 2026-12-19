@@ -1,6 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 44 44">
-  <!-- macOS menu bar template: black on transparent; the system tints it. Sleeve + record. -->
-  <circle cx="27" cy="22" r="12.5" fill="none" stroke="#000" stroke-width="3"/>
-  <circle cx="27" cy="22" r="3" fill="#000"/>
-  <rect x="4" y="11" width="22" height="22" rx="3" fill="#000"/>
-</svg>
+<svg width="44" height="44" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><title>Yorify</title><g fill="#000000"><g transform="rotate(-13 64 64)"><path d="M20 71V62A44 44 0 0 1 108 62V71" stroke="#000000" stroke-width="10" fill="none"/><rect x="11" y="57" width="16" height="35" rx="8"/><rect x="101" y="57" width="16" height="35" rx="8"/><path fill-rule="evenodd" d="M32 73A32 29 0 1 0 96 73A32 29 0 1 0 32 73ZM41.00000 72.00000A7.6 7.6 0 1 1 55.00000 68.00000Q56.00000 70.00000 53.00000 70.00000Q48.00000 70.00000 43.00000 73.00000Q41.00000 74.00000 41.00000 72.00000ZM87.00000 72.00000A7.6 7.6 0 1 0 73.00000 68.00000Q72.00000 70.00000 75.00000 70.00000Q80.00000 70.00000 85.00000 73.00000Q87.00000 74.00000 87.00000 72.00000ZM59.00000 81.00000L69.00000 81.00000A5.0 5.0 0 0 1 59.00000 81.00000Z"/></g></g></svg>
