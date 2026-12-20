@@ -86,6 +86,9 @@ pub fn spawn_scan(app: &AppHandle) {
                     let _ = app.emit("backup-matched", found);
                 }
                 let _ = app.emit("scan-done", summary);
+                if app_settings(&db).analyze_songs {
+                    start_analysis_now(&app, false);
+                }
                 if crate::watcher::COVERS_DIRTY.swap(false, Ordering::SeqCst) {
                     let _ = app.emit("covers-changed", ());
                 }
@@ -763,6 +766,78 @@ pub fn analyze_loudness(s: State<AppState>, app: AppHandle) {
 #[tauri::command]
 pub fn cancel_loudness(s: State<AppState>) {
     s.loudness_cancel.store(true, Ordering::SeqCst);
+}
+
+// ---------------- song analysis (tempo, key, energy) ----------------
+
+#[tauri::command]
+pub fn analysis_status(s: State<AppState>) -> crate::analysis::Status {
+    crate::analysis::status(&s.db)
+}
+
+/// Analyzes songs in the background (`analysis-progress`, `analysis-done`);
+/// `all` analyzes every song again.
+#[tauri::command]
+pub fn start_analysis(app: AppHandle, all: bool) {
+    start_analysis_now(&app, all);
+}
+
+pub fn start_analysis_now(app: &AppHandle, all: bool) {
+    use crate::analysis::{CANCEL, RUNNING};
+    if RUNNING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    CANCEL.store(false, Ordering::SeqCst);
+    let db = app.state::<AppState>().db.clone();
+    let app = app.clone();
+    std::thread::Builder::new()
+        .name("analysis".into())
+        .spawn(move || {
+            let app2 = app.clone();
+            let progress = move |p: crate::analysis::Progress| {
+                let _ = app2.emit("analysis-progress", p);
+            };
+            let n = crate::analysis::run(&db, all, &CANCEL, &progress).unwrap_or(0);
+            RUNNING.store(false, Ordering::SeqCst);
+            let _ = app.emit("analysis-done", n);
+        })
+        .ok();
+}
+
+#[tauri::command]
+pub fn cancel_analysis() {
+    crate::analysis::CANCEL.store(true, Ordering::SeqCst);
+}
+
+// ---------------- radio and mixes ----------------
+
+/// A radio from one song: the song, then similar ones.
+#[tauri::command]
+pub async fn song_radio(s: State<'_, AppState>, id: i64) -> R<Vec<i64>> {
+    let db = s.db.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::radio::song_radio(&db, id))
+        .await
+        .map_err(e)?
+        .map_err(e)
+}
+
+#[tauri::command]
+pub async fn artist_radio(s: State<'_, AppState>, artist: String) -> R<Vec<i64>> {
+    let db = s.db.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::radio::artist_radio(&db, &artist))
+        .await
+        .map_err(e)?
+        .map_err(e)
+}
+
+/// Today's mixes for Home.
+#[tauri::command]
+pub async fn get_mixes(s: State<'_, AppState>) -> R<Vec<crate::radio::Mix>> {
+    let db = s.db.clone();
+    tauri::async_runtime::spawn_blocking(move || crate::radio::mixes(&db))
+        .await
+        .map_err(e)?
+        .map_err(e)
 }
 
 // ---------------- converting ----------------
@@ -1499,6 +1574,10 @@ pub struct AppSettings {
     pub popup_opacity: f64,
     /// Where you dragged the song popup (logical x, y); None is the corner.
     pub popup_pos: Option<(f64, f64)>,
+    /// Analyze every song's tempo, key and energy in the background (for the radio, mixes and transitions).
+    pub analyze_songs: bool,
+    /// When the queue ends, keep playing similar songs from the library.
+    pub autoplay: bool,
     /// The bar that slides out from an edge of the screen: "off", "bottom", "left" or "right".
     pub edge_bar: String,
 }
@@ -1538,6 +1617,8 @@ impl Default for AppSettings {
             popup_opacity: 1.0,
             popup_pos: None,
             edge_bar: "off".into(),
+            analyze_songs: true,
+            autoplay: true,
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),
@@ -1596,6 +1677,7 @@ pub fn set_app_settings(s: State<AppState>, app: AppHandle, mut settings: AppSet
     s.db.set_setting("app", &serde_json::to_string(&settings).map_err(e)?)
         .map_err(e)?;
     crate::ffmpeg::set_hdcd(settings.hdcd);
+    crate::radio::set_autoplay(settings.autoplay);
     s.discord.set_enabled(settings.discord);
     crate::edge::apply(&app);
     let failed = crate::tray::register_shortcuts(&app, settings.global_shortcuts, &settings.global_keys);

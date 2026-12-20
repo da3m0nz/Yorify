@@ -39,6 +39,8 @@ pub mod tempo;
 mod tray;
 mod updates;
 mod startup;
+mod analysis;
+mod radio;
 mod edge;
 mod popup;
 mod cast;
@@ -230,6 +232,7 @@ pub fn run() {
             ));
             let settings = commands::app_settings(&db);
             ffmpeg::set_hdcd(settings.hdcd);
+            radio::set_autoplay(settings.autoplay);
             let converting = Arc::new(AtomicBool::new(false));
             let schedule = scheduler::Scheduler::load(&db);
             scheduler::start(
@@ -310,6 +313,12 @@ pub fn run() {
             popup::popup_save_pos,
             popup::popup_preview,
             popup::popup_reset,
+            commands::analysis_status,
+            commands::song_radio,
+            commands::artist_radio,
+            commands::get_mixes,
+            commands::start_analysis,
+            commands::cancel_analysis,
             edge::edge_open,
             edge::edge_open_app,
             edge::edge_mode,

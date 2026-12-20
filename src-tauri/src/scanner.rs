@@ -551,6 +551,7 @@ pub fn upsert_tracks(
                 bitrate=excluded.bitrate, channels=excluded.channels, codec=excluded.codec,
                 album_id=excluded.album_id,
                 cue_start=excluded.cue_start, cue_end=excluded.cue_end,
+                analyzed=CASE WHEN duration_ms = excluded.duration_ms THEN analyzed ELSE 0 END,
                 rating=CASE WHEN rating = 0 THEN excluded.rating ELSE rating END,
                 play_count=MAX(play_count, excluded.play_count),
                 rg_track_gain=COALESCE(excluded.rg_track_gain, rg_track_gain),

@@ -370,6 +370,15 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE tracks ADD COLUMN problem TEXT;",
     // 6: HDCD found by a file check (1), not found (0), not checked (NULL).
     "ALTER TABLE tracks ADD COLUMN hdcd INTEGER;",
+    // 7: what listening to a song found (analysis.rs): tempo, first beat, key,
+    // energy and where the sound starts and fades; analyzed is 0 (not yet), 1 or -1 (failed).
+    "ALTER TABLE tracks ADD COLUMN analyzed INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN bpm REAL;
+     ALTER TABLE tracks ADD COLUMN beat_ms REAL;
+     ALTER TABLE tracks ADD COLUMN music_key TEXT;
+     ALTER TABLE tracks ADD COLUMN energy REAL;
+     ALTER TABLE tracks ADD COLUMN intro_ms REAL;
+     ALTER TABLE tracks ADD COLUMN outro_ms REAL;",
 ];
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {

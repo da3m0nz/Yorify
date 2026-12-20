@@ -463,6 +463,8 @@ struct Engine {
     repeat: Repeat,
     volume: f32,
     gain_db: Option<f32>,
+    /// Queue length when Autoplay last added songs (so it adds once per end of queue).
+    autoplay_at: usize,
     queue_version: u64,
     error: Option<String>,
     last_emit: Instant,
@@ -573,6 +575,7 @@ impl Engine {
             repeat: Repeat::Off,
             volume: volume.clamp(0.0, 1.0),
             gain_db: None,
+            autoplay_at: 0,
             queue_version: 0,
             error: None,
             last_emit: Instant::now(),
@@ -1014,6 +1017,29 @@ impl Engine {
         self.publish();
     }
 
+    /// Autoplay: when the last song in the queue plays, adds similar ones (radio.rs).
+    fn top_up(&mut self) {
+        if !crate::radio::AUTOPLAY.load(std::sync::atomic::Ordering::Relaxed)
+            || self.repeat != Repeat::Off
+            || self.queue.is_empty()
+            || self.index + 1 < self.queue.len()
+            || self.autoplay_at == self.queue.len()
+        {
+            return;
+        }
+        self.autoplay_at = self.queue.len();
+        let more = crate::radio::autoplay(&self.db, &self.queue, 10);
+        if more.is_empty() {
+            return;
+        }
+        log::info!("autoplay: {} similar songs added", more.len());
+        self.queue.extend(&more);
+        self.original.extend(&more);
+        self.autoplay_at = self.queue.len();
+        self.queue_changed();
+        self.publish();
+    }
+
     fn next_index(&self, manual: bool) -> Option<usize> {
         if self.queue.is_empty() {
             return None;
@@ -1163,6 +1189,7 @@ impl Engine {
             }
             Cmd::Next => {
                 self.count_play_if_due();
+                self.top_up();
                 self.pending_pos = None;
                 match self.next_index(true) {
                     Some(i) => self.start(i),
@@ -1478,6 +1505,9 @@ impl Engine {
     fn tick(&mut self) {
         // Drop songs that finished fading out.
         self.fading.retain(|s| !s.empty());
+        if self.playing {
+            self.top_up();
+        }
 
         // Sleep timer: fade out over the last seconds, then pause.
         if let Some(at) = self.sleep_at {
