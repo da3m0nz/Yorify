@@ -69,6 +69,12 @@
   import i64 from "@phosphor-icons/core/assets/regular/share-network.svg?raw";
   import i65 from "@phosphor-icons/core/assets/bold/caret-up-bold.svg?raw";
   import i66 from "@phosphor-icons/core/assets/bold/caret-down-bold.svg?raw";
+  import i67 from "@phosphor-icons/core/assets/regular/radio.svg?raw";
+  import i68 from "@phosphor-icons/core/assets/regular/image.svg?raw";
+  import i69 from "@phosphor-icons/core/assets/regular/confetti.svg?raw";
+  import i70 from "@phosphor-icons/core/assets/regular/globe.svg?raw";
+  import i71 from "@phosphor-icons/core/assets/regular/bell-simple.svg?raw";
+  import i72 from "@phosphor-icons/core/assets/regular/file-arrow-up.svg?raw";
   const svgs: Record<string, string> = {
     "home": i0,
     "album": i1,
@@ -137,6 +143,12 @@
     "share": i64,
     "chev-up": i65,
     "chev-down": i66,
+    "radio": i67,
+    "image": i68,
+    "confetti": i69,
+    "globe": i70,
+    "bell": i71,
+    "import": i72,
   };
   // Only the drawing: the size and colour come from here.
   const inner = (raw: string) => raw.replace(/^<svg[^>]*>/, "").replace(/<\/svg>\s*$/, "");

@@ -162,6 +162,8 @@ export interface AudioSettings {
   replaygain: RgMode;
   rg_preamp: number;
   crossfade: number;
+  /** Blend analyzed songs on the beat. */
+  automix: boolean;
   speed: number;
   balance: number;
   mono: boolean;
@@ -228,6 +230,23 @@ export interface AppSettings {
   popup_pos: [number, number] | null;
   /** The bar that slides out from an edge of the screen. */
   edge_bar: "off" | "bottom" | "left" | "right";
+  /** Work out tempo, key and energy of new songs in the background. */
+  analyze_songs: boolean;
+  /** When the queue runs out, keep playing similar songs. */
+  autoplay: boolean;
+}
+export interface AnalysisStatus {
+  analyzed: number;
+  total: number;
+  running: boolean;
+}
+/** A mix made from listening history ("daily-1", "on-repeat", "time-capsule", "forgotten"). */
+export interface Mix {
+  id: string;
+  title: string;
+  artists: string[];
+  track_ids: number[];
+  covers: number[];
 }
 /** A sub-folder of a playlist folder, shown as a playlist. */
 export interface FolderPlaylist {
@@ -677,6 +696,12 @@ export const api = {
   lastfmComplete: () => invoke<string>("lastfm_complete_auth"),
   lastfmLogout: () => invoke<void>("lastfm_logout"),
 
+  analysisStatus: () => invoke<AnalysisStatus>("analysis_status"),
+  startAnalysis: (all = false) => invoke<void>("start_analysis", { all }),
+  cancelAnalysis: () => invoke<void>("cancel_analysis"),
+  songRadio: (id: number) => invoke<number[]>("song_radio", { id }),
+  artistRadio: (artist: string) => invoke<number[]>("artist_radio", { artist }),
+  mixes: () => invoke<Mix[]>("get_mixes"),
   appSettings: () => invoke<AppSettings>("get_app_settings"),
   defaultAppSettings: () => invoke<AppSettings>("default_app_settings"),
   setAppSettings: (settings: AppSettings) => invoke<void>("set_app_settings", { settings }),

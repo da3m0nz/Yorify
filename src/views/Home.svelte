@@ -1,12 +1,14 @@
 <script lang="ts">
   import { api, type Album, type Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
-  import { count, t, type Key, sep } from "../lib/i18n.svelte";
+  import { count, name, t, type Key, sep } from "../lib/i18n.svelte";
   import appIcon from "../assets/icon.png";
-  import { library, nav } from "../lib/state.svelte";
+  import { library, nav, player } from "../lib/state.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import Icon from "../components/Icon.svelte";
   import { addFolder } from "./Settings.svelte";
+  import FolderArt from "../components/FolderArt.svelte";
+  import { loadMixes, mixes } from "../lib/mixes.svelte";
 
   let data = $state<{ recent: Album[]; played: Album[]; discover: Album[] } | null>(null);
   let stats = $state<Stats | null>(null);
@@ -15,6 +17,7 @@
     library.version;
     api.home().then((d) => (data = d));
     api.stats().then((s) => (stats = s));
+    loadMixes(true);
   });
 
   let userName = $state("");
@@ -54,6 +57,38 @@
       </div>
       <button class="btn primary" onclick={shuffleAll}><Icon name="shuffle" size={16} /> {t("home.shuffleAll")}</button>
     </div>
+
+    {#if mixes.list?.length}
+      <h2 class="section-title">{t("home.madeForYou")}</h2>
+      <div class="shelf fade-in">
+        {#each mixes.list as m (m.id)}
+          <div class="slot mix">
+            <div
+              class="mix-card"
+              role="button"
+              tabindex="0"
+              aria-label={m.title}
+              onclick={() => nav.go({ name: "mix", id: m.id })}
+              onkeydown={(e) => e.key === "Enter" && nav.go({ name: "mix", id: m.id })}
+            >
+              <div class="art">
+                <FolderArt covers={m.covers} title={m.title} shadow />
+                <button
+                  class="play"
+                  aria-label="{t('action.play')}: {m.title}"
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    player.playIds(m.track_ids);
+                  }}><Icon name="play" size={20} /></button
+                >
+              </div>
+              <div class="title ellipsis"><bdi>{m.title}</bdi></div>
+              <div class="artists ellipsis"><bdi>{m.artists.slice(0, 3).map(name).join(", ")}</bdi></div>
+            </div>
+          </div>
+        {/each}
+      </div>
+    {/if}
 
     {#if data}
       {#each [["home.recentlyPlayed", data.played], ["home.recentlyAdded", data.recent], ["home.rediscover", data.discover]] as [key, albums]}
@@ -107,5 +142,54 @@
   }
   .slot {
     scroll-snap-align: start;
+  }
+  .mix-card {
+    outline: none;
+    cursor: default;
+  }
+  .mix-card .art {
+    position: relative;
+    margin-bottom: 8px;
+  }
+  .mix-card:focus-visible .art {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: var(--radius);
+  }
+  .mix-card .title {
+    font-weight: 600;
+    font-size: 14px;
+  }
+  .mix-card .artists {
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .play {
+    position: absolute;
+    inset-inline-end: 8px;
+    bottom: 8px;
+    width: 42px;
+    height: 42px;
+    padding-inline-start: 2px;
+    box-shadow: var(--shadow);
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: var(--accent);
+    color: var(--on-accent);
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 0.15s ease, transform 0.15s ease;
+  }
+  .mix-card:hover .play,
+  .mix-card:focus-visible .play,
+  .play:focus-visible {
+    opacity: 1;
+    transform: none;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .play {
+      transition: none;
+    }
   }
 </style>

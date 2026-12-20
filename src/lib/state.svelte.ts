@@ -26,7 +26,8 @@ export type Route =
   | { name: "tools" }
   | { name: "stats" }
   | { name: "browse" }
-  | { name: "cd" };
+  | { name: "cd" }
+  | { name: "mix"; id: string };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);
@@ -336,6 +337,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
     },
   ];
   if (one) {
+    items.push({ label: t("radio.start"), action: () => import("./mixes.svelte").then((m) => m.startRadio({ song: one.id })) });
     items.push(
       { label: "", separator: true },
       {

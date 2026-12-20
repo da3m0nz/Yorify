@@ -406,6 +406,53 @@ pub fn run(db: &Db, all: bool, cancel: &AtomicBool, progress: &dyn Fn(Progress))
     Ok(total)
 }
 
+/// An AutoMix transition: when the playing song starts to fade, how long the
+/// blend lasts, and where the next song starts (ms, seconds, ms).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MixPlan {
+    pub at_ms: f32,
+    pub secs: f32,
+    pub next_from_ms: f32,
+}
+
+/// Plans a blend from song `a` (`a_len` ms long) into song `b`. The blend
+/// ends where `a` starts to fade and skips the silence at the start of `b`.
+/// When both tempos are known and close (or one is double the other), it
+/// lasts 8 or 16 beats and starts on a beat of both songs, so the beats line up.
+pub fn mix_plan(a: &Analysis, a_len: f32, b: &Analysis, b_len: f32) -> Option<MixPlan> {
+    if a_len < 30_000.0 || b_len < 30_000.0 {
+        return None;
+    }
+    let end = a.outro_ms.unwrap_or(a_len).clamp(a_len * 0.6, a_len);
+    // Leading silence only; a long quiet intro is part of the song.
+    let intro = b.intro_ms.unwrap_or(0.0).clamp(0.0, (b_len * 0.15).min(20_000.0));
+    let beats = match (a.bpm, a.beat_ms, b.bpm, b.beat_ms) {
+        (Some(ta), Some(pa), Some(tb), Some(pb)) if ta > 0.0 && tb > 0.0 => {
+            let r = ta / tb;
+            let close = [0.5f32, 1.0, 2.0].iter().any(|m| (r / m - 1.0).abs() <= 0.06);
+            close.then_some((60_000.0 / ta, pa, 60_000.0 / tb, pb))
+        }
+        _ => None,
+    };
+    let plan = match beats {
+        Some((ba, pa, bb, pb)) => {
+            let n = if 8.0 * ba < 4_000.0 { 16.0 } else { 8.0 };
+            let len = (n * ba).min(12_000.0);
+            // The last beat of `a` at or before the planned start.
+            let k = ((end - len - pa) / ba).floor();
+            let at = pa + k * ba;
+            // The first beat of `b` at or after its sound starts.
+            let kb = ((intro - pb) / bb).ceil().max(0.0);
+            MixPlan { at_ms: at, secs: len / 1000.0, next_from_ms: pb + kb * bb }
+        }
+        None => {
+            let len = 6_000.0;
+            MixPlan { at_ms: end - len, secs: len / 1000.0, next_from_ms: intro }
+        }
+    };
+    (plan.at_ms > a_len * 0.5 && plan.next_from_ms < b_len * 0.3).then_some(plan)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -483,5 +530,27 @@ mod tests {
         assert!((a.intro_ms.unwrap() - 2000.0).abs() <= 100.0, "{:?}", a.intro_ms);
         assert!(a.outro_ms.unwrap() > 30_000.0);
         assert!(a.energy.unwrap() > 0.0);
+    }
+
+    #[test]
+    fn mixes_on_the_beat() {
+        let a = Analysis { bpm: Some(120.0), beat_ms: Some(130.0), outro_ms: Some(200_000.0), ..Default::default() };
+        let b = Analysis { bpm: Some(122.0), beat_ms: Some(40.0), intro_ms: Some(900.0), ..Default::default() };
+        let p = mix_plan(&a, 210_000.0, &b, 180_000.0).unwrap();
+        // 8 beats of 500 ms, on a beat of `a`, ending at or after the fade.
+        assert!((p.secs - 4.0).abs() < 1e-3);
+        assert!(((p.at_ms - 130.0) / 500.0).fract().abs() < 1e-3);
+        assert!(p.at_ms + p.secs * 1000.0 <= 200_000.0 && p.at_ms + p.secs * 1000.0 > 199_400.0);
+        // `b` starts on its own beat, once its sound has started.
+        let bb = 60_000.0 / 122.0;
+        assert!(p.next_from_ms >= 900.0 && p.next_from_ms < 900.0 + bb);
+        assert!((((p.next_from_ms - 40.0) / bb).round() * bb + 40.0 - p.next_from_ms).abs() < 1e-2);
+        // Far apart tempos: a plain blend.
+        let c = Analysis { bpm: Some(90.0), beat_ms: Some(0.0), ..Default::default() };
+        let q = mix_plan(&a, 210_000.0, &c, 180_000.0).unwrap();
+        assert_eq!(q.secs, 6.0);
+        assert_eq!(q.next_from_ms, 0.0);
+        // Short songs aren't mixed.
+        assert!(mix_plan(&a, 20_000.0, &c, 180_000.0).is_none());
     }
 }

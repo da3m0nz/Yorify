@@ -6,6 +6,7 @@
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackList from "../components/TrackList.svelte";
+  import { startRadio } from "../lib/mixes.svelte";
 
   let { artist }: { artist: string } = $props();
   let albums = $state<Album[]>([]);
@@ -38,6 +39,7 @@
       <div class="buttons">
         <button class="btn primary" onclick={() => playAll(false)}><Icon name="play" size={16} /> {t("action.play")}</button>
         <button class="btn" onclick={() => playAll(true)}><Icon name="shuffle" size={16} /> {t("action.shuffle")}</button>
+        <button class="btn" onclick={() => startRadio({ artist })}><Icon name="radio" size={16} /> {t("radio.artist")}</button>
       </div>
     </div>
   </div>

@@ -13,6 +13,7 @@
   import TagEditor from "./components/TagEditor.svelte";
   import Folders from "./views/Folders.svelte";
   import FolderList from "./views/FolderList.svelte";
+  import MixView from "./views/MixView.svelte";
   import Genres from "./views/Genres.svelte";
   import GroupView from "./views/GroupView.svelte";
   import MiniPlayer from "./views/MiniPlayer.svelte";
@@ -245,6 +246,7 @@
             {:else if r.name === "smart"}<SmartView id={r.id} />
             {:else if r.name === "now"}<NowPlaying />
             {:else if r.name === "cd"}<AudioCd />
+            {:else if r.name === "mix"}<MixView id={r.id} />
             {/if}
           {/key}
           {#if layout.player !== "top"}<div class="drag-strip" data-tauri-drag-region></div>{/if}

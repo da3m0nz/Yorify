@@ -29,7 +29,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "../lib/open";
-  import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
+  import type { AnalysisStatus, AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { num, t } from "../lib/i18n.svelte";
   import { checkForUpdate, confirmAction, toast, restartToUpdate, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
@@ -82,6 +82,22 @@
     const b = listen<number>("loudness-done", () => {
       measuring = null;
       api.loudnessPending().then((n) => (pending = n));
+    });
+    return () => {
+      a.then((f) => f());
+      b.then((f) => f());
+    };
+  });
+
+  // ---- song analysis (tempo, key, energy) for radio, mixes and AutoMix
+  let songAnalysis = $state<AnalysisStatus | null>(null);
+  let analysisNow = $state<{ done: number; total: number } | null>(null);
+  api.analysisStatus().then((s) => (songAnalysis = s));
+  $effect(() => {
+    const a = listen<{ done: number; total: number }>("analysis-progress", (e) => (analysisNow = e.payload));
+    const b = listen<number>("analysis-done", () => {
+      analysisNow = null;
+      api.analysisStatus().then((s) => (songAnalysis = s));
     });
     return () => {
       a.then((f) => f());
@@ -447,6 +463,11 @@
           <span class="val tabular">{audio.crossfade ? t("settings.seconds", { n: audio.crossfade }) : t("settings.off")}</span>
         </div>
       </div>
+      <label class="setting">
+        <span>{t("settings.automix")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.automix} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.automixText")}</p>
     </section>
     <section>
       <h2>{t("settings.sound")}</h2>
@@ -702,6 +723,47 @@
     <h2>{t("settings.shortcuts")}</h2>
     {#if app}<KeyEditor bind:app />{/if}
   </section>
+
+  {#if app}
+    <section>
+      <h2>{t("settings.radio")}</h2>
+      <label class="setting">
+        <span>{t("settings.autoplay")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.autoplay} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.autoplayText")}</p>
+      <label class="setting">
+        <span>{t("settings.analyzeSongs")}</span>
+        <input
+          type="checkbox"
+          class="toggle"
+          bind:checked={app.analyze_songs}
+          onchange={() => {
+            saveApp();
+            if (app?.analyze_songs) api.startAnalysis();
+            else api.cancelAnalysis();
+          }}
+        />
+      </label>
+      <p class="hint">{t("settings.analyzeSongsText")}</p>
+      <div class="setting">
+        <span role="status" class="tabular">
+          {#if analysisNow}{t("settings.analyzingSongs", { done: analysisNow.done, total: analysisNow.total })}
+          {:else if songAnalysis}{t("settings.songsAnalyzed", { done: songAnalysis.analyzed, total: songAnalysis.total })}{/if}
+        </span>
+        {#if analysisNow || songAnalysis?.running}
+          <button class="btn" onclick={() => api.cancelAnalysis()}>{t("action.stop")}</button>
+        {:else}
+          <div class="row">
+            {#if songAnalysis && songAnalysis.analyzed < songAnalysis.total}
+              <button class="btn" onclick={() => { analysisNow = { done: 0, total: songAnalysis!.total - songAnalysis!.analyzed }; api.startAnalysis(); }}>{t("settings.analyzeNow")}</button>
+            {/if}
+            <button class="btn" onclick={() => { analysisNow = { done: 0, total: songAnalysis?.total ?? 0 }; api.startAnalysis(true); }}>{t("settings.analyzeAgain")}</button>
+          </div>
+        {/if}
+      </div>
+    </section>
+  {/if}
 
   <section>
     <h2>{t("settings.updates")}</h2>
