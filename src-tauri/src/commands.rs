@@ -1129,6 +1129,22 @@ pub async fn edit_tags(
     Ok(r)
 }
 
+/// Imports likes, listening history and playlists from Spotify or Apple Music files.
+#[tauri::command]
+pub async fn import_listening(s: State<'_, AppState>, app: AppHandle, paths: Vec<String>) -> R<crate::importer::Summary> {
+    let db = s.db.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || {
+        let (items, skipped) = crate::importer::read_files(&paths);
+        let mut sum = crate::importer::apply(&db, &items).map_err(e)?;
+        sum.skipped = skipped;
+        Ok::<_, String>(sum)
+    })
+    .await
+    .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}
+
 /// Embeds, removes or saves the artwork of many songs at once.
 #[tauri::command]
 pub async fn artwork_in_files(

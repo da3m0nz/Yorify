@@ -235,6 +235,16 @@ export interface AppSettings {
   /** When the queue runs out, keep playing similar songs. */
   autoplay: boolean;
 }
+export interface ImportSummary {
+  likes: number;
+  plays: number;
+  counts: number;
+  playlists: string[];
+  matched: number;
+  missing_total: number;
+  missing: [string, string][];
+  skipped: string[];
+}
 export interface AnalysisStatus {
   analyzed: number;
   total: number;
@@ -702,6 +712,7 @@ export const api = {
   songRadio: (id: number) => invoke<number[]>("song_radio", { id }),
   artistRadio: (artist: string) => invoke<number[]>("artist_radio", { artist }),
   mixes: () => invoke<Mix[]>("get_mixes"),
+  importListening: (paths: string[]) => invoke<ImportSummary>("import_listening", { paths }),
   artworkInFiles: (ids: number[], action: "embed" | "remove" | "save") =>
     invoke<{ saved: number; failed: [string, string][] }>("artwork_in_files", { ids, action }),
   appSettings: () => invoke<AppSettings>("get_app_settings"),

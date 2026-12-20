@@ -29,7 +29,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "../lib/open";
-  import type { AnalysisStatus, AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
+  import type { AnalysisStatus, ImportSummary, AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { num, t } from "../lib/i18n.svelte";
   import { checkForUpdate, confirmAction, toast, restartToUpdate, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
@@ -104,6 +104,27 @@
       b.then((f) => f());
     };
   });
+
+  // ---- importing from Spotify and Apple Music
+  let importing = $state(false);
+  let imported = $state<ImportSummary | null>(null);
+  async function importListening() {
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: t("import.files"), extensions: ["zip", "json", "csv", "xml"] }],
+    });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (!paths.length) return;
+    importing = true;
+    try {
+      imported = await api.importListening(paths);
+      await library.loadPlaylists();
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      importing = false;
+    }
+  }
 
   // ---- app behavior
   let app = $state<AppSettings | null>(null);
@@ -284,6 +305,37 @@
         </div>
         <p class="hint">{t("backup.autoText")}</p>
       {/if}
+    {/if}
+  </section>
+
+  <section>
+    <h2>{t("import.title")}</h2>
+    <p class="hint">{t("import.text")}</p>
+    <ul class="hint import-list">
+      <li>{t("import.spotify")}</li>
+      <li>{t("import.apple")}</li>
+    </ul>
+    <div class="row">
+      <button class="btn" disabled={importing} onclick={importListening}><Icon name="import" size={16} /> {importing ? t("import.working") : t("import.choose")}</button>
+    </div>
+    {#if imported}
+      <div class="import-result" role="status">
+        <p>{t("import.result", { songs: imported.matched, likes: imported.likes, plays: imported.plays })}</p>
+        {#if imported.counts}<p class="hint">{t("import.counts", { n: imported.counts })}</p>{/if}
+        {#if imported.playlists.length}<p class="hint">{t("import.playlists", { names: imported.playlists.join(", ") })}</p>{/if}
+        {#if imported.skipped.length}<p class="hint">{t("import.skipped", { names: imported.skipped.join(", ") })}</p>{/if}
+        {#if imported.missing_total}
+          <details>
+            <summary>{t("import.missing", { n: imported.missing_total })}</summary>
+            <ul class="missing">
+              {#each imported.missing as [artist, title], i (i)}
+                <li><bdi>{title}</bdi> · <bdi class="hint">{artist}</bdi></li>
+              {/each}
+            </ul>
+            {#if imported.missing_total > imported.missing.length}<p class="hint">{t("import.more", { n: imported.missing_total - imported.missing.length })}</p>{/if}
+          </details>
+        {/if}
+      </div>
     {/if}
   </section>
 
@@ -857,6 +909,33 @@
   h2 {
     margin: 8px 0 8px;
     font-size: 17px;
+  }
+  .import-list {
+    margin: 0 0 12px;
+    padding-inline-start: 20px;
+  }
+  .import-list li + li {
+    margin-top: 4px;
+  }
+  .import-result {
+    margin-top: 16px;
+    padding: 12px 16px;
+    border-radius: var(--radius);
+    background: var(--bg-hover);
+  }
+  .import-result p {
+    margin: 0 0 4px;
+  }
+  .import-result summary {
+    cursor: pointer;
+    margin-top: 8px;
+    font-weight: 600;
+  }
+  .missing {
+    max-height: 240px;
+    overflow: auto;
+    margin: 8px 0 0;
+    padding-inline-start: 20px;
   }
   .hint {
     color: var(--text-2);

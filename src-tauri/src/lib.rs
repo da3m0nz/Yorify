@@ -41,6 +41,7 @@ mod updates;
 mod startup;
 mod analysis;
 mod radio;
+mod importer;
 mod edge;
 mod popup;
 mod cast;
@@ -318,6 +319,7 @@ pub fn run() {
             commands::artist_radio,
             commands::get_mixes,
             commands::artwork_in_files,
+            commands::import_listening,
             commands::start_analysis,
             commands::cancel_analysis,
             edge::edge_open,
