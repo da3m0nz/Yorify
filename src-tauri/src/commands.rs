@@ -1129,6 +1129,23 @@ pub async fn edit_tags(
     Ok(r)
 }
 
+/// Embeds, removes or saves the artwork of many songs at once.
+#[tauri::command]
+pub async fn artwork_in_files(
+    s: State<'_, AppState>,
+    app: AppHandle,
+    ids: Vec<i64>,
+    action: crate::tags::ArtworkAction,
+) -> R<crate::tags::EditResult> {
+    let db = s.db.clone();
+    let covers = s.covers_dir.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || crate::tags::artwork(&db, &covers, &ids, action).map_err(e))
+        .await
+        .map_err(e)??;
+    let _ = app.emit("library-changed", ());
+    Ok(r)
+}
+
 /// A different edit for each song, as when filling tags from file names.
 #[tauri::command]
 pub async fn edit_tags_each(

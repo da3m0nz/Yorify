@@ -97,7 +97,7 @@ fn is_disc_dir(name: &str) -> bool {
 }
 
 /// The folder that represents an album on disk (skipping "CD1"/"Disc 2" subfolders).
-fn album_dir(path: &Path) -> PathBuf {
+pub(crate) fn album_dir(path: &Path) -> PathBuf {
     let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
     match dir.file_name().and_then(|n| n.to_str()) {
         Some(n) if is_disc_dir(n) => dir.parent().map(Path::to_path_buf).unwrap_or(dir),

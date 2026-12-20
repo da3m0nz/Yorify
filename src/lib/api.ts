@@ -702,6 +702,8 @@ export const api = {
   songRadio: (id: number) => invoke<number[]>("song_radio", { id }),
   artistRadio: (artist: string) => invoke<number[]>("artist_radio", { artist }),
   mixes: () => invoke<Mix[]>("get_mixes"),
+  artworkInFiles: (ids: number[], action: "embed" | "remove" | "save") =>
+    invoke<{ saved: number; failed: [string, string][] }>("artwork_in_files", { ids, action }),
   appSettings: () => invoke<AppSettings>("get_app_settings"),
   defaultAppSettings: () => invoke<AppSettings>("default_app_settings"),
   setAppSettings: (settings: AppSettings) => invoke<void>("set_app_settings", { settings }),

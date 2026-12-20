@@ -307,6 +307,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       { label: t("stats.writeGain"), action: () => writeStats(ids, { replaygain: true, rating: false }) },
     ],
   };
+  const artworkMenu: MenuItem = { label: t("artFiles.menu"), submenu: artworkItems(ids) };
   const one = tracks.length === 1 ? tracks[0] : null;
   const items: MenuItem[] = [
     { label: t("action.playNext"), action: () => api.enqueue(ids, true).then(() => toast(t("toast.playingNext"))) },
@@ -351,6 +352,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       rating,
       editInfo,
       save,
+      artworkMenu,
       check,
       rename,
       convert,
@@ -361,7 +363,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       { label: t("share.song"), action: () => (modal.share = { trackId: one.id, lines: [] }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, check, rename, convert, copyTo);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, artworkMenu, check, rename, convert, copyTo);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
 }
@@ -403,6 +405,25 @@ export async function writeStats(ids: number[], what: { replaygain: boolean; rat
   const r = await api.writeStats(ids, what);
   toast(r.failed.length ? t("stats.writtenSome", { n: r.saved, f: r.failed.length }) : t("stats.written", { n: r.saved }));
   if (r.failed.length) console.warn("couldn't write", r.failed);
+}
+
+/** Artwork for many songs at once: into the files, out of them, or into their folders. */
+export function artworkItems(songs: number[] | (() => Promise<number[]>), n = Array.isArray(songs) ? songs.length : 0): MenuItem[] {
+  const run = async (action: "embed" | "remove" | "save") => {
+    if (action === "remove" && !(await confirmAction(t("artFiles.removeTitle"), t("artFiles.removeText", { n }), t("artFiles.remove")))) return;
+    const ids = Array.isArray(songs) ? songs : await songs();
+    if (!ids.length) return;
+    toast(t("artFiles.working", { n: ids.length }));
+    const r = await api.artworkInFiles(ids, action);
+    const key = action === "save" ? "artFiles.saved" : "artFiles.done";
+    toast(r.failed.length ? t("artFiles.some", { n: r.saved, f: r.failed.length }) : t(key, { n: r.saved }));
+    if (r.failed.length) console.warn("artwork", r.failed);
+  };
+  return [
+    { label: t("artFiles.embed"), action: () => run("embed") },
+    { label: t("artFiles.save"), action: () => run("save") },
+    { label: t("artFiles.remove"), action: () => run("remove") },
+  ];
 }
 
 /** Changes one audio setting (speed, balance…) and keeps the rest. */

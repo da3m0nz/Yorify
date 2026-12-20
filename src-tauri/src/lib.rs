@@ -317,6 +317,7 @@ pub fn run() {
             commands::song_radio,
             commands::artist_radio,
             commands::get_mixes,
+            commands::artwork_in_files,
             commands::start_analysis,
             commands::cancel_analysis,
             edge::edge_open,
