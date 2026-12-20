@@ -22,7 +22,10 @@ pub fn set_autoplay(on: bool) {
 #[derive(Debug, Clone, Default)]
 pub struct Song {
     pub id: i64,
+    /// Lower case, for matching.
     pub artist: String,
+    /// As written, for showing.
+    pub artist_name: String,
     pub album_id: i64,
     pub genres: Vec<String>,
     pub year: Option<i64>,
@@ -62,6 +65,7 @@ pub fn songs(db: &Db) -> rusqlite::Result<Vec<Song>> {
         Ok(Song {
             id: r.get(0)?,
             artist: artist_key(if various { &artist } else { &main }),
+            artist_name: if various { artist.trim().to_string() } else { main.trim().to_string() },
             album_id: r.get(2)?,
             genres: genres(&r.get::<_, String>(3)?),
             year: r.get(4)?,
@@ -368,7 +372,7 @@ pub fn mixes(db: &Db) -> rusqlite::Result<Vec<Mix>> {
         let mut count: HashMap<&str, usize> = HashMap::new();
         for id in ids {
             if let Some(s) = by_id.get(id) {
-                *count.entry(&s.artist).or_default() += 1;
+                *count.entry(&s.artist_name).or_default() += 1;
             }
         }
         let mut v: Vec<(&str, usize)> = count.into_iter().collect();
@@ -465,6 +469,7 @@ mod tests {
         Song {
             id,
             artist: artist.into(),
+            artist_name: artist.into(),
             album_id: id,
             genres: genres(genre),
             year: Some(year),

@@ -239,7 +239,7 @@
 
     // Peak and VU meters, left and right.
     const my = top + graphH + gap;
-    const mh = Math.max(96, bottom - my);
+    const mh = Math.min(132, Math.max(96, bottom - my));
     const mw = (W - pad * 2 - gap) / 2;
     bar(ctx, pad, my, mw, mh, t("viz.peak").toUpperCase(), meter.peak, meter.hold, -60, 0, [-60, -40, -20, -12, -6, -3, 0], 0, now, "dBFS");
     bar(ctx, pad + mw + gap, my, mw, mh, "VU", meter.vu, null, -20, 3, [-20, -10, -7, -5, -3, -1, 0, 1, 3], 0, now, "VU");
@@ -281,7 +281,7 @@
         ctx.fillStyle = clip ? "#E2664C" : ink + "0.9)";
         ctx.textAlign = "right";
         const val = (hold ? hold[c] : v[c]);
-        ctx.fillText(val <= lo ? "−∞" : (val > 0 ? "+" : val < 0 ? "−" : "") + Math.abs(val).toFixed(1), x + w - 14, ry + rowH / 2);
+        ctx.fillText(val < lo - 40 ? "−∞" : (val > 0 ? "+" : val < 0 ? "−" : "") + Math.abs(val).toFixed(1), x + w - 14, ry + rowH / 2);
       });
       const ty = y + 32 + 2 * (rowH + 10) + 4;
       ctx.fillStyle = ink + "0.5)";

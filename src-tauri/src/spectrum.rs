@@ -247,7 +247,8 @@ impl<S: Source<Item = f32>> Iterator for Tap<S> {
     #[inline]
     fn next(&mut self) -> Option<f32> {
         let s = self.inner.next()?;
-        if self.an.on.load(Ordering::Relaxed) {
+        // The Now Playing spectrum or the full-screen visualizer.
+        if self.an.active() {
             let ch = self.inner.channels().max(1);
             self.acc += s;
             // Meters: the first channel is left, the second right (mono feeds both).

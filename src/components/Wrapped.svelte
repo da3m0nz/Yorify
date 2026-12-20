@@ -298,15 +298,21 @@
   }
   .stage {
     position: absolute;
-    inset: 48px 0 48px;
-    display: grid;
-    place-items: center;
+    top: 48px;
+    right: 0;
+    bottom: 48px;
+    left: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow-y: auto;
     padding: 0 48px;
     cursor: default;
   }
   .page {
     max-width: 720px;
     width: 100%;
+    margin: auto;
     text-align: center;
     animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1);
   }
@@ -340,8 +346,9 @@
   .huge {
     font-size: clamp(72px, 14vw, 168px);
     font-weight: 800;
-    line-height: 1;
+    line-height: 1.05;
     letter-spacing: -0.03em;
+    margin-bottom: 8px;
   }
   .lead {
     font-size: 18px;
