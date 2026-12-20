@@ -70,6 +70,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Find music** with `Ctrl+K` or `⌘K`. Try `genre is jazz and year > 1990` to narrow the results.
 - **Listen** with ReplayGain, a 10- or 18-band equalizer and optional headphone correction. Put a matching `.lrc` file beside a song for timed lyrics.
 - **Manage your files** with the tag editor, duplicate finder and format converter. Back up your ratings, favorites and playlists before moving computers.
+- **Discover your own library** with song and artist radio, daily mixes, Autoplay and AutoMix, and bring your likes and history over from Spotify or Apple Music.
 
 <details>
 <summary>Browsing, search and album artwork</summary>
@@ -98,10 +99,23 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 </details>
 
 <details>
+<summary>Radio, mixes, discovery and leaving Spotify behind</summary>
+
+- **Song analysis.** Yorify works out each song's tempo (BPM), key and energy in the background, on your computer.
+- **Radio and Autoplay.** Start a radio from any song or artist: similar songs from your library, by genre, era, related artists, tempo, key and energy. When the queue ends, Autoplay keeps the music going with songs like the last ones.
+- **Mixes on Home.** Six Daily Mixes from what you play, On Repeat, Time Capsule (what you loved years ago) and Forgotten Favorites, fresh every day. Play one or save it as a playlist.
+- **AutoMix.** Songs blend on the beat, the way a DJ would: the next song comes in on a beat of the last one, past its silence.
+- **Artist pages.** A photo and a short biography from Wikipedia, and the full discography from MusicBrainz, with the albums you don't have yet. New albums from the artists you play most show up on Home.
+- **Bring your listening.** Import liked songs, your listening history and playlists from Spotify (its privacy download or Exportify) or Apple Music (Library.xml or the Play Activity file). Songs are matched to your library, and you see which ones are missing.
+- **Your year in music.** Story pages with your minutes, top genres, artists and songs, and how you listened, with a playlist of your top 50 and a card to share.
+
+</details>
+
+<details>
 <summary>Player controls, shortcuts and queue</summary>
 
 - **A mini player you can live in.** Big artwork, every playback control, volume, synced lyrics and the queue in a small rounded window that stays on top if you like, shrinks to a single bar, and fades when you leave it alone. Yorify minimizes while it is open.
-- **Now Playing, visualizer and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a full-screen visualizer (bars, a ring around the artwork, the wave or a soft glow, in the artwork's colors), controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and, if you like, the song's waveform in the seek bar.
+- **Now Playing, visualizer and tray.** A full-screen view with big artwork, lyrics and a live spectrum, a full-screen visualizer (bars, a ring around the artwork, the wave or a soft glow, in the artwork's colors, or technical meters: oscilloscope, spectrogram, peak and VU meters), controls in the menu bar or tray, previous, play and next buttons in the Windows taskbar preview, and, if you like, the song's waveform in the seek bar.
 - **Your keys.** Change every shortcut, inside Yorify and system-wide (they work while Yorify is in the background).
 - **Media keys.** Play, pause, next, previous and seeking from your keyboard, headphones, macOS Now Playing, the Windows media overlay and Linux (MPRIS).
 - **Picks up where you left off.** The queue and position are restored when you open Yorify again.
@@ -112,7 +126,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 <details>
 <summary>Tagging, playlists, file management and conversion</summary>
 
-- **Edit your music.** Change titles, artists, albums, genres, years, composer, BPM, key, comments, lyrics, any custom field and covers for one song or many; find tags online (MusicBrainz), identify a song by its sound (AcoustID), tag a whole album from its MusicBrainz release, and find album artwork (iTunes). Batch changes: find and replace, capitals, build a field from others, number tracks, remove a field. Fill tags from file names, and undo the last change. Add chapters to long files.
+- **Edit your music.** Change titles, artists, albums, genres, years, composer, BPM, key, comments, lyrics, any custom field and covers for one song or many; find tags online (MusicBrainz), identify a song by its sound (AcoustID), tag a whole album from its MusicBrainz release, and find album artwork (iTunes). Batch changes: find and replace, capitals, build a field from others, number tracks, remove a field. Fill tags from file names, and undo the last change. Put album artwork into many files at once, take it out, or save it as `cover.jpg`. Add chapters to long files.
 - **Playlists your way.** Smart playlists you build from rules, tabs for the playlists you have open, grouping by album, bookmarks anywhere in a song, ratings from how often you listen, and M3U, PLS and XSPF import and export.
 - **Keep it tidy.** Star ratings, filters and sorting by format, quality, bitrate, year and rating, duplicate songs, missing files, and renaming files into folders from their tags, with a preview first. Check every file for damage, see each song's and album's dynamic range (DR), and save ratings, play counts and ReplayGain into the files so other players see them too.
 - **Convert for your phone.** MP3 (LAME: V0, 320 or 192 kbps), Opus, Ogg Vorbis, FLAC or WAV, or any command-line encoder you have, with tags and artwork. Normalize loudness on the way, merge songs into one file with a CUE sheet, or just copy songs to a folder or a device as they are. Your originals stay as they are.
