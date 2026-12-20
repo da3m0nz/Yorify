@@ -43,6 +43,7 @@
   import Settings from "./views/Settings.svelte";
   import Tools from "./views/Tools.svelte";
   import Stats from "./views/Stats.svelte";
+  import Wrapped from "./components/Wrapped.svelte";
   import Browse from "./views/Browse.svelte";
   import Organize from "./components/Organize.svelte";
   import LyricsEditor from "./components/LyricsEditor.svelte";
@@ -282,6 +283,7 @@
 {#if modal.smart != null}{#key modal.smart}<SmartEditor id={modal.smart} />{/key}{/if}
 {#if modal.bookmarks}<Bookmarks />{/if}
 {#if modal.visualizer}<Visualizer />{/if}
+{#if modal.wrapped}<Wrapped year={modal.wrapped} />{/if}
 {#if modal.palette}<Palette />{/if}
 {#if modal.share}{#key modal.share}<ShareCard trackId={modal.share.trackId} lines={modal.share.lines} />{/key}{/if}
 {#if modal.recap}{#key modal.recap}<RecapCard period={modal.recap} />{/key}{/if}

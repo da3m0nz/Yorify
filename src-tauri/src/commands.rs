@@ -402,6 +402,12 @@ pub async fn get_listening(
     crate::listening::listening(&s.db, from, to, utc_offset).map_err(e)
 }
 
+/// Extra numbers for the year in music.
+#[tauri::command]
+pub async fn get_year_extra(s: State<'_, AppState>, from: i64, to: i64, utc_offset: i64) -> R<crate::listening::YearExtra> {
+    crate::listening::year_extra(&s.db, from, to, utc_offset).map_err(e)
+}
+
 /// Writes a share card (a PNG made by the interface, base64) to the chosen file.
 #[tauri::command]
 pub async fn save_image(path: String, data: String) -> R<()> {

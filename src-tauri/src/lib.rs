@@ -330,6 +330,7 @@ pub fn run() {
             commands::get_mixes,
             commands::artwork_in_files,
             commands::import_listening,
+            commands::get_year_extra,
             commands::artist_online,
             commands::new_releases,
             commands::check_new_releases,

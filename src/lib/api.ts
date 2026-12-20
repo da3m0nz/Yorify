@@ -631,6 +631,8 @@ export const api = {
   activity: (days: number, utcOffset: number) => invoke<Activity>("get_activity", { days, utcOffset }),
   listening: (from: number, to: number, utcOffset: number) =>
     invoke<Listening>("get_listening", { from, to, utcOffset }),
+  yearExtra: (from: number, to: number, utcOffset: number) =>
+    invoke<{ top_ids: number[]; new_artists: number; days: number; top_hour: number | null }>("get_year_extra", { from, to, utcOffset }),
   saveLyrics: (id: number, text: string) => invoke<"file" | "app">("save_lyrics", { id, text }),
   skins: () => invoke<{ folder: string; skins: Skin[]; problems: [string, string][] }>("list_skins"),
   openSkinsFolder: () => invoke<void>("open_skins_folder"),

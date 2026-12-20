@@ -5,7 +5,7 @@
   import { bytes, longDuration } from "../lib/format";
   import { count, name, t, type Key, sep } from "../lib/i18n.svelte";
   import appIcon from "../assets/icon.png";
-  import { library, nav, player } from "../lib/state.svelte";
+  import { library, modal, nav, player } from "../lib/state.svelte";
   import AlbumCard from "../components/AlbumCard.svelte";
   import Icon from "../components/Icon.svelte";
   import { addFolder } from "./Settings.svelte";
@@ -27,6 +27,16 @@
   $effect(() => {
     const off = listen("new-releases", () => api.newReleases().then((r) => (fresh = r)));
     return () => void off.then((f) => f());
+  });
+  // The year in music shows on Home in December (this year) and January (last year),
+  // once there are enough plays to tell a story.
+  let wrappedYear = $state<number | null>(null);
+  $effect(() => {
+    const now = new Date();
+    const y = now.getMonth() === 11 ? now.getFullYear() : now.getMonth() === 0 ? now.getFullYear() - 1 : null;
+    if (y == null) return;
+    const offset = -now.getTimezoneOffset() * 60;
+    api.listening(new Date(y, 0, 1).getTime() / 1000, new Date(y + 1, 0, 1).getTime() / 1000, offset).then((d) => (wrappedYear = d.plays >= 30 ? y : null));
   });
   async function dismiss(id: string) {
     fresh = fresh.filter((r) => r.id !== id);
@@ -70,6 +80,17 @@
       </div>
       <button class="btn primary" onclick={shuffleAll}><Icon name="shuffle" size={16} /> {t("home.shuffleAll")}</button>
     </div>
+
+    {#if wrappedYear && (stats?.tracks ?? 0) > 0}
+      <button class="wrapped-banner fade-in" onclick={() => (modal.wrapped = wrappedYear)}>
+        <Icon name="confetti" size={28} />
+        <span>
+          <b>{t("wrapped.banner", { year: String(wrappedYear) })}</b>
+          <small>{t("wrapped.bannerText")}</small>
+        </span>
+        <Icon name="chev-right" size={18} />
+      </button>
+    {/if}
 
     {#if mixes.list?.length}
       <h2 class="section-title">{t("home.madeForYou")}</h2>
@@ -177,6 +198,44 @@
   }
   .slot {
     scroll-snap-align: start;
+  }
+  .wrapped-banner {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: calc(100% - 64px);
+    margin: 0 32px 8px;
+    padding: 16px 20px;
+    border-radius: var(--radius-lg, 16px);
+    text-align: start;
+    color: #fff;
+    background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 85%, #14140f), color-mix(in srgb, var(--art, var(--accent)) 70%, #14140f));
+    box-shadow: var(--shadow);
+    transition: transform 0.15s ease;
+  }
+  .wrapped-banner:hover {
+    transform: translateY(-1px);
+  }
+  .wrapped-banner:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+  .wrapped-banner span {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+  }
+  .wrapped-banner b {
+    font-size: 17px;
+  }
+  .wrapped-banner small {
+    font-size: 13px;
+    opacity: 0.85;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wrapped-banner {
+      transition: none;
+    }
   }
   .new {
     position: relative;

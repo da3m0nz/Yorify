@@ -79,6 +79,10 @@
         <button aria-pressed={period === "year"} onclick={() => (period = "year")}>{t("stats.year")}</button>
         <button aria-pressed={period === "all"} onclick={() => (period = "all")}>{t("stats.all")}</button>
       </div>
+      <button class="btn" onclick={() => (modal.wrapped = period === "year" ? year : new Date().getFullYear())}>
+        <Icon name="confetti" size={16} />
+        {t("wrapped.open")}
+      </button>
       <button class="btn" onclick={() => (modal.recap = period === "month" ? "week" : "year")}>
         <Icon name="share" size={16} />
         {t("recap.share")}

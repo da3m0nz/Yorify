@@ -197,6 +197,48 @@ pub fn activity(db: &Db, days: i64, now: i64, utc_offset: i64) -> rusqlite::Resu
     Ok(out)
 }
 
+/// Extra numbers for the year in music.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct YearExtra {
+    /// The 50 songs played most, for a playlist.
+    pub top_ids: Vec<i64>,
+    /// Artists first heard in this period.
+    pub new_artists: i64,
+    /// Days with at least one play.
+    pub days: i64,
+    /// The hour (0–23, local) with the most plays.
+    pub top_hour: Option<i64>,
+}
+
+pub fn year_extra(db: &Db, from: i64, to: i64, utc_offset: i64) -> rusqlite::Result<YearExtra> {
+    let c = db.conn.lock();
+    let mut st = c.prepare(
+        "SELECT track_id FROM plays WHERE at >= ?1 AND at < ?2
+         GROUP BY track_id ORDER BY COUNT(*) DESC, MAX(at) DESC LIMIT 50",
+    )?;
+    let top_ids = st.query_map(params![from, to], |r| r.get(0))?.collect::<Result<Vec<i64>, _>>()?;
+    let new_artists = c.query_row(
+        "SELECT COUNT(*) FROM (SELECT MIN(p.at) AS first FROM plays p JOIN tracks t ON t.id = p.track_id
+         GROUP BY lower(t.artist)) WHERE first >= ?1 AND first < ?2",
+        params![from, to],
+        |r| r.get(0),
+    )?;
+    let days = c.query_row(
+        "SELECT COUNT(DISTINCT (at + ?3) / 86400) FROM plays WHERE at >= ?1 AND at < ?2",
+        params![from, to, utc_offset],
+        |r| r.get(0),
+    )?;
+    let top_hour = c
+        .query_row(
+            "SELECT ((at + ?3) % 86400) / 3600 AS h FROM plays WHERE at >= ?1 AND at < ?2
+             GROUP BY h ORDER BY COUNT(*) DESC LIMIT 1",
+            params![from, to, utc_offset],
+            |r| r.get(0),
+        )
+        .ok();
+    Ok(YearExtra { top_ids, new_artists, days, top_hour })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

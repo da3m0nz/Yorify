@@ -544,6 +544,8 @@ export const modal = $state<{
   schedule: boolean;
   /** The full-screen visualizer. */
   visualizer: boolean;
+  /** The year in music, as story pages (the year). */
+  wrapped: number | null;
   /** Quick search (Ctrl+K / ⌘K). */
   palette: boolean;
   /** A share card for the playing song, optionally with lyric lines. */
@@ -565,6 +567,7 @@ export const modal = $state<{
   chapters: null,
   schedule: false,
   visualizer: false,
+  wrapped: null,
   palette: false,
   share: null,
   whatsNew: null,
