@@ -10,8 +10,8 @@
   import { modal, player } from "../lib/state.svelte";
   import Icon from "./Icon.svelte";
 
-  type Visual = { bands: number[]; wave: number[]; level: number };
-  const MODES = ["bars", "ring", "wave", "glow"] as const;
+  type Visual = { bands: number[]; wave: number[]; level: number; peak: [number, number]; rms: [number, number] };
+  const MODES = ["bars", "ring", "wave", "glow", "meters"] as const;
   type Mode = (typeof MODES)[number];
 
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -27,7 +27,7 @@
   const tr = $derived(player.track);
 
   // What the audio thread sent last, and what is on screen (eased toward it).
-  let target: Visual = { bands: new Array(64).fill(0), wave: new Array(256).fill(0), level: 0 };
+  let target: Visual = { bands: new Array(64).fill(0), wave: new Array(256).fill(0), level: 0, peak: [0, 0], rms: [0, 0] };
   const shown = { bands: new Array(64).fill(0), wave: new Array(256).fill(0), level: 0 };
   let cover: HTMLImageElement | null = null;
   let colors = { art: "#E0A23B", accent: "#E0A23B" };
@@ -140,7 +140,172 @@
     if (mode === "bars") bars(ctx, W, H);
     else if (mode === "ring") ring(ctx, W, H);
     else if (mode === "wave") wave(ctx, W, H);
+    else if (mode === "meters") meters(ctx, W, H);
     else glow(ctx, W, H);
+  }
+
+  // ---- Meters: oscilloscope, spectrogram, peak and VU meters.
+  const dB = (x: number) => 20 * Math.log10(Math.max(x, 1e-6));
+  // Peak: falls 20 dB a second, holds its top for 1.5 s. VU: about 300 ms to settle.
+  const meter = { peak: [-90, -90], hold: [-90, -90], holdAt: [0, 0], vu: [-90, -90], clipAt: [0, 0], at: 0 };
+  let history: HTMLCanvasElement | null = null;
+
+  function meters(ctx: CanvasRenderingContext2D, W: number, H: number) {
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - (meter.at || now)) / 1000);
+    meter.at = now;
+    for (const c of [0, 1]) {
+      const p = dB(target.peak[c]);
+      meter.peak[c] = Math.max(p, meter.peak[c] - 20 * dt);
+      if (p >= meter.hold[c] || now - meter.holdAt[c] > 1500) {
+        meter.hold[c] = p;
+        meter.holdAt[c] = now;
+      }
+      if (target.peak[c] >= 0.999) meter.clipAt[c] = now;
+      // 0 VU is -18 dBFS.
+      const vu = dB(target.rms[c]) + 18;
+      meter.vu[c] += (vu - meter.vu[c]) * Math.min(1, dt / 0.3);
+    }
+
+    const pad = Math.max(32, W * 0.04);
+    const top = 80;
+    const bottom = H - 190;
+    const gap = 24;
+    const graphH = Math.max(120, (bottom - top) * 0.6);
+    const scopeW = (W - pad * 2 - gap) * 0.4;
+    const ink = "rgba(242, 241, 236, ";
+    ctx.font = '600 11px Inter, "Vazirmatn", system-ui, sans-serif';
+    ctx.textBaseline = "middle";
+
+    const panel = (x: number, y: number, w: number, h: number, label: string) => {
+      ctx.fillStyle = "rgba(0, 0, 0, 0.35)";
+      ctx.beginPath();
+      ctx.roundRect(x, y, w, h, 12);
+      ctx.fill();
+      ctx.fillStyle = ink + "0.6)";
+      ctx.textAlign = "left";
+      ctx.fillText(label, x + 12, y + 16);
+    };
+
+    // Oscilloscope.
+    const sx = pad;
+    panel(sx, top, scopeW, graphH, t("viz.scope").toUpperCase());
+    const cy = top + graphH / 2 + 8;
+    const amp = (graphH - 40) / 2;
+    ctx.strokeStyle = ink + "0.12)";
+    ctx.lineWidth = 1;
+    for (const k of [-1, -0.5, 0, 0.5, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sx + 12, cy + k * amp);
+      ctx.lineTo(sx + scopeW - 12, cy + k * amp);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = colors.accent;
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    const n = shown.wave.length;
+    for (let i = 0; i < n; i++) {
+      const x = sx + 12 + (i / (n - 1)) * (scopeW - 24);
+      const y = cy - shown.wave[i] * amp;
+      if (i) ctx.lineTo(x, y);
+      else ctx.moveTo(x, y);
+    }
+    ctx.stroke();
+
+    // Spectrogram: time runs left to right, low notes at the bottom.
+    const gx = sx + scopeW + gap;
+    const gw = W - pad - gx;
+    panel(gx, top, gw, graphH, t("viz.spectrogram").toUpperCase());
+    const iw = Math.max(1, Math.floor(gw - 24));
+    const ih = Math.max(1, Math.floor(graphH - 40));
+    if (!history || history.width !== iw || history.height !== ih) {
+      history = document.createElement("canvas");
+      history.width = iw;
+      history.height = ih;
+    }
+    const hctx = history.getContext("2d");
+    if (hctx) {
+      hctx.drawImage(history, -2, 0);
+      hctx.clearRect(iw - 2, 0, 2, ih);
+      const bands = target.bands;
+      const bh = ih / bands.length;
+      for (let i = 0; i < bands.length; i++) {
+        hctx.fillStyle = heat(bands[i]);
+        hctx.fillRect(iw - 2, ih - (i + 1) * bh, 2, Math.ceil(bh));
+      }
+      ctx.drawImage(history, gx + 12, top + 28);
+    }
+
+    // Peak and VU meters, left and right.
+    const my = top + graphH + gap;
+    const mh = Math.min(132, Math.max(96, bottom - my));
+    const mw = (W - pad * 2 - gap) / 2;
+    bar(ctx, pad, my, mw, mh, t("viz.peak").toUpperCase(), meter.peak, meter.hold, -60, 0, [-60, -40, -20, -12, -6, -3, 0], 0, now, "dBFS");
+    bar(ctx, pad + mw + gap, my, mw, mh, "VU", meter.vu, null, -20, 3, [-20, -10, -7, -5, -3, -1, 0, 1, 3], 0, now, "VU");
+
+    function bar(
+      ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, label: string,
+      v: number[], hold: number[] | null, lo: number, hi: number, ticks: number[], red: number, now: number, unit: string,
+    ) {
+      panel(x, y, w, h, label);
+      const lx = x + 36;
+      const lw = w - 36 - 84;
+      const pos = (d: number) => lx + ((Math.min(hi, Math.max(lo, d)) - lo) / (hi - lo)) * lw;
+      const rowH = Math.min(18, (h - 64) / 2);
+      ["L", "R"].forEach((name, c) => {
+        const ry = y + 32 + c * (rowH + 10);
+        ctx.fillStyle = ink + "0.6)";
+        ctx.textAlign = "left";
+        ctx.fillText(name, x + 14, ry + rowH / 2);
+        ctx.fillStyle = ink + "0.08)";
+        ctx.beginPath();
+        ctx.roundRect(lx, ry, lw, rowH, 4);
+        ctx.fill();
+        const end = pos(v[c]);
+        const redAt = pos(red);
+        ctx.fillStyle = colors.accent;
+        ctx.beginPath();
+        ctx.roundRect(lx, ry, Math.max(0, Math.min(end, redAt) - lx), rowH, 4);
+        ctx.fill();
+        if (end > redAt) {
+          ctx.fillStyle = "#E2664C";
+          ctx.fillRect(redAt, ry, end - redAt, rowH);
+        }
+        if (hold && hold[c] > lo) {
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(pos(hold[c]) - 1, ry, 2, rowH);
+        }
+        // The reading, and a red light for a sample at full scale in the last two seconds.
+        const clip = unit === "dBFS" && now - meter.clipAt[c] < 2000;
+        ctx.fillStyle = clip ? "#E2664C" : ink + "0.9)";
+        ctx.textAlign = "right";
+        const val = (hold ? hold[c] : v[c]);
+        ctx.fillText(val < lo - 40 ? "−∞" : (val > 0 ? "+" : val < 0 ? "−" : "") + Math.abs(val).toFixed(1), x + w - 14, ry + rowH / 2);
+      });
+      const ty = y + 32 + 2 * (rowH + 10) + 4;
+      ctx.fillStyle = ink + "0.5)";
+      ctx.textAlign = "center";
+      for (const d of ticks) {
+        ctx.fillRect(pos(d), ty - 2, 1, 4);
+        ctx.fillText((d > 0 ? "+" : d < 0 ? "−" : "") + Math.abs(d), pos(d), ty + 10);
+      }
+    }
+  }
+
+  /** Clear to the accent colour to white, for the spectrogram. */
+  function rgbOf(color: string): [number, number, number] {
+    if (color.startsWith("#") && color.length >= 7) return [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16)) as [number, number, number];
+    const m = color.match(/\d+(\.\d+)?/g);
+    return m && m.length >= 3 ? [+m[0], +m[1], +m[2]] : [224, 162, 59];
+  }
+  function heat(v: number) {
+    const x = Math.max(0, Math.min(1, v));
+    if (x < 0.15) return "rgba(0, 0, 0, 0)";
+    const a = Math.min(1, (x - 0.15) / 0.4);
+    const w = Math.max(0, (x - 0.75) / 0.25) * 0.85;
+    const [r, g, b] = rgbOf(colors.accent).map((c) => Math.round(c + (255 - c) * w));
+    return `rgba(${r}, ${g}, ${b}, ${a.toFixed(3)})`;
   }
 
   function bars(ctx: CanvasRenderingContext2D, W: number, H: number) {

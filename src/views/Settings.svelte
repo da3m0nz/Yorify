@@ -1,13 +1,19 @@
 <script lang="ts" module>
   import { open } from "@tauri-apps/plugin-dialog";
+  import { invoke } from "@tauri-apps/api/core";
   import { api } from "../lib/api";
   import { library } from "../lib/state.svelte";
 
   /** Asks for music folders and adds them; returns the chosen paths. */
-  export async function addFolder(): Promise<string[]> {
+  export async function addFolder(asPlaylists = false): Promise<string[]> {
     const picked = await open({ directory: true, multiple: true });
     const paths = Array.isArray(picked) ? picked : picked ? [picked] : [];
-    for (const p of paths) await api.addFolder(p);
+    for (const p of paths) {
+      await api.addFolder(p);
+      // Each folder inside it shows under Playlists (filled in as the scan finds songs).
+      if (asPlaylists) await api.setPlaylistFolder(p, true);
+    }
+    if (asPlaylists && paths.length) await library.loadFolderLists();
     if (paths.length) {
       library.hasFolders = true;
       library.scan = { phase: "discover", done: 0, total: 0 };
@@ -23,7 +29,7 @@
   import { getVersion } from "@tauri-apps/api/app";
   import { listen } from "@tauri-apps/api/event";
   import { openUrl } from "../lib/open";
-  import type { AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
+  import type { AnalysisStatus, ImportSummary, AppSettings, AudioSettings, Devices, RgMode, Stats } from "../lib/api";
   import { bytes, longDuration } from "../lib/format";
   import { num, t } from "../lib/i18n.svelte";
   import { checkForUpdate, confirmAction, toast, restartToUpdate, nav, player, prefs, RELEASES_URL, setWave, updates } from "../lib/state.svelte";
@@ -37,6 +43,7 @@
   import { deleteProfile, loadProfiles, newProfile, profiles, renameProfile, switchProfile } from "../lib/profiles.svelte";
 
   let folders = $state<string[]>([]);
+  let addAsPlaylists = $state(localStorage.getItem("addAsPlaylists") === "1");
   let stats = $state<Stats | null>(null);
   let version = $state("");
   getVersion().then((v) => (version = v));
@@ -81,6 +88,43 @@
       b.then((f) => f());
     };
   });
+
+  // ---- song analysis (tempo, key, energy) for radio, mixes and AutoMix
+  let songAnalysis = $state<AnalysisStatus | null>(null);
+  let analysisNow = $state<{ done: number; total: number } | null>(null);
+  api.analysisStatus().then((s) => (songAnalysis = s));
+  $effect(() => {
+    const a = listen<{ done: number; total: number }>("analysis-progress", (e) => (analysisNow = e.payload));
+    const b = listen<number>("analysis-done", () => {
+      analysisNow = null;
+      api.analysisStatus().then((s) => (songAnalysis = s));
+    });
+    return () => {
+      a.then((f) => f());
+      b.then((f) => f());
+    };
+  });
+
+  // ---- importing from Spotify and Apple Music
+  let importing = $state(false);
+  let imported = $state<ImportSummary | null>(null);
+  async function importListening() {
+    const picked = await open({
+      multiple: true,
+      filters: [{ name: t("import.files"), extensions: ["zip", "json", "csv", "xml"] }],
+    });
+    const paths = Array.isArray(picked) ? picked : typeof picked === "string" ? [picked] : [];
+    if (!paths.length) return;
+    importing = true;
+    try {
+      imported = await api.importListening(paths);
+      await library.loadPlaylists();
+    } catch (e) {
+      toast(String(e));
+    } finally {
+      importing = false;
+    }
+  }
 
   // ---- app behavior
   let app = $state<AppSettings | null>(null);
@@ -158,6 +202,10 @@
         <div class="folder">
           <Icon name="folder" size={18} />
           <span class="ellipsis" dir="ltr" title={f}>{f}</span>
+          <label class="as-pl" title={t("settings.asPlaylistsText")}>
+            <input type="checkbox" class="toggle" checked={library.playlistFolders.includes(f)} onchange={() => library.togglePlaylistFolder(f)} />
+            <span>{t("settings.asPlaylists")}</span>
+          </label>
           <button class="icon-btn" aria-label="{t('action.remove')}: {f}" onclick={() => remove(f)}><Icon name="trash" size={16} /></button>
         </div>
       {:else}
@@ -165,7 +213,11 @@
       {/each}
     </div>
     <div class="row">
-      <button class="btn primary" onclick={addFolder}><Icon name="plus" size={16} /> {t("settings.addFolder")}</button>
+      <button class="btn primary" onclick={() => addFolder(addAsPlaylists)}><Icon name="plus" size={16} /> {t("settings.addFolder")}</button>
+      <label class="add-pl">
+        <input type="checkbox" bind:checked={addAsPlaylists} onchange={() => localStorage.setItem("addAsPlaylists", addAsPlaylists ? "1" : "0")} />
+        <span>{t("settings.addAsPlaylists")}</span>
+      </label>
       <button
         class="btn"
         disabled={!!library.scan || !folders.length}
@@ -253,6 +305,37 @@
         </div>
         <p class="hint">{t("backup.autoText")}</p>
       {/if}
+    {/if}
+  </section>
+
+  <section>
+    <h2>{t("import.title")}</h2>
+    <p class="hint">{t("import.text")}</p>
+    <ul class="hint import-list">
+      <li>{t("import.spotify")}</li>
+      <li>{t("import.apple")}</li>
+    </ul>
+    <div class="row">
+      <button class="btn" disabled={importing} onclick={importListening}><Icon name="import" size={16} /> {importing ? t("import.working") : t("import.choose")}</button>
+    </div>
+    {#if imported}
+      <div class="import-result" role="status">
+        <p>{t("import.result", { songs: imported.matched, likes: imported.likes, plays: imported.plays })}</p>
+        {#if imported.counts}<p class="hint">{t("import.counts", { n: imported.counts })}</p>{/if}
+        {#if imported.playlists.length}<p class="hint">{t("import.playlists", { names: imported.playlists.join(", ") })}</p>{/if}
+        {#if imported.skipped.length}<p class="hint">{t("import.skipped", { names: imported.skipped.join(", ") })}</p>{/if}
+        {#if imported.missing_total}
+          <details>
+            <summary>{t("import.missing", { n: imported.missing_total })}</summary>
+            <ul class="missing">
+              {#each imported.missing as [artist, title], i (i)}
+                <li><bdi>{title}</bdi> · <bdi class="hint">{artist}</bdi></li>
+              {/each}
+            </ul>
+            {#if imported.missing_total > imported.missing.length}<p class="hint">{t("import.more", { n: imported.missing_total - imported.missing.length })}</p>{/if}
+          </details>
+        {/if}
+      </div>
     {/if}
   </section>
 
@@ -432,6 +515,11 @@
           <span class="val tabular">{audio.crossfade ? t("settings.seconds", { n: audio.crossfade }) : t("settings.off")}</span>
         </div>
       </div>
+      <label class="setting">
+        <span>{t("settings.automix")}</span>
+        <input type="checkbox" class="toggle" bind:checked={audio.automix} onchange={saveAudio} />
+      </label>
+      <p class="hint">{t("settings.automixText")}</p>
     </section>
     <section>
       <h2>{t("settings.sound")}</h2>
@@ -590,6 +678,68 @@
         <input type="checkbox" class="toggle" bind:checked={app.popup} onchange={saveApp} />
       </label>
       <p class="hint">{t("settings.popupText")}</p>
+      {#if app.popup}
+        <div class="setting">
+          <span>{t("settings.popupSeconds")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.popupSeconds")}
+              value={app.popup_seconds - 1}
+              max={9}
+              step={1}
+              valueText={t("settings.seconds", { n: app.popup_seconds })}
+              oninput={(v) => (app!.popup_seconds = Math.round(v) + 1)}
+              onchange={saveApp}
+            />
+            <span class="val tabular">{t("settings.seconds", { n: app.popup_seconds })}</span>
+          </div>
+        </div>
+        <div class="setting">
+          <span>{t("settings.popupSize")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.popupSize")}
+              value={app.popup_scale - 0.8}
+              max={0.8}
+              step={0.1}
+              valueText="{Math.round(app.popup_scale * 100)}%"
+              oninput={(v) => (app!.popup_scale = Math.round((v + 0.8) * 10) / 10)}
+              onchange={async () => { await saveApp(); invoke("popup_preview"); }}
+            />
+            <span class="val tabular">{Math.round(app.popup_scale * 100)}%</span>
+          </div>
+        </div>
+        <div class="setting">
+          <span>{t("settings.popupOpacity")}</span>
+          <div class="slider-row" dir="ltr">
+            <Slider
+              label={t("settings.popupOpacity")}
+              value={app.popup_opacity - 0.3}
+              max={0.7}
+              step={0.05}
+              valueText="{Math.round(app.popup_opacity * 100)}%"
+              oninput={(v) => (app!.popup_opacity = Math.round((v + 0.3) * 20) / 20)}
+              onchange={async () => { await saveApp(); invoke("popup_preview"); }}
+            />
+            <span class="val tabular">{Math.round(app.popup_opacity * 100)}%</span>
+          </div>
+        </div>
+        <p class="hint">{t("settings.popupMoveText")}</p>
+        <div class="row">
+          <button class="btn" onclick={() => invoke("popup_preview")}>{t("settings.popupPreview")}</button>
+          <button class="btn" onclick={() => invoke("popup_reset")}>{t("settings.popupReset")}</button>
+        </div>
+      {/if}
+      <label class="setting">
+        <span>{t("settings.edgeBar")}</span>
+        <select class="select" bind:value={app.edge_bar} onchange={saveApp}>
+          <option value="off">{t("settings.off")}</option>
+          <option value="bottom">{t("settings.edgeBottom")}</option>
+          <option value="left">{t("settings.edgeLeft")}</option>
+          <option value="right">{t("settings.edgeRight")}</option>
+        </select>
+      </label>
+      <p class="hint">{t("settings.edgeBarText")}</p>
       <label class="setting">
         <span>{t("settings.closeToTray")}</span>
         <input type="checkbox" class="toggle" bind:checked={app.close_to_tray} onchange={saveApp} />
@@ -625,6 +775,57 @@
     <h2>{t("settings.shortcuts")}</h2>
     {#if app}<KeyEditor bind:app />{/if}
   </section>
+
+  {#if app}
+    <section>
+      <h2>{t("settings.radio")}</h2>
+      <label class="setting">
+        <span>{t("settings.autoplay")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.autoplay} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.autoplayText")}</p>
+      <label class="setting">
+        <span>{t("settings.artistOnline")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.artist_online} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.artistOnlineText")}</p>
+      <label class="setting">
+        <span>{t("settings.newReleases")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.new_releases} onchange={() => { saveApp(); if (app?.new_releases) api.checkNewReleases(true); }} />
+      </label>
+      <p class="hint">{t("settings.newReleasesText")}</p>
+      <label class="setting">
+        <span>{t("settings.analyzeSongs")}</span>
+        <input
+          type="checkbox"
+          class="toggle"
+          bind:checked={app.analyze_songs}
+          onchange={() => {
+            saveApp();
+            if (app?.analyze_songs) api.startAnalysis();
+            else api.cancelAnalysis();
+          }}
+        />
+      </label>
+      <p class="hint">{t("settings.analyzeSongsText")}</p>
+      <div class="setting">
+        <span role="status" class="tabular">
+          {#if analysisNow}{t("settings.analyzingSongs", { done: analysisNow.done, total: analysisNow.total })}
+          {:else if songAnalysis}{t("settings.songsAnalyzed", { done: songAnalysis.analyzed, total: songAnalysis.total })}{/if}
+        </span>
+        {#if analysisNow || songAnalysis?.running}
+          <button class="btn" onclick={() => api.cancelAnalysis()}>{t("action.stop")}</button>
+        {:else}
+          <div class="row">
+            {#if songAnalysis && songAnalysis.analyzed < songAnalysis.total}
+              <button class="btn" onclick={() => { analysisNow = { done: 0, total: songAnalysis!.total - songAnalysis!.analyzed }; api.startAnalysis(); }}>{t("settings.analyzeNow")}</button>
+            {/if}
+            <button class="btn" onclick={() => { analysisNow = { done: 0, total: songAnalysis?.total ?? 0 }; api.startAnalysis(true); }}>{t("settings.analyzeAgain")}</button>
+          </div>
+        {/if}
+      </div>
+    </section>
+  {/if}
 
   <section>
     <h2>{t("settings.updates")}</h2>
@@ -719,6 +920,33 @@
     margin: 8px 0 8px;
     font-size: 17px;
   }
+  .import-list {
+    margin: 0 0 12px;
+    padding-inline-start: 20px;
+  }
+  .import-list li + li {
+    margin-top: 4px;
+  }
+  .import-result {
+    margin-top: 16px;
+    padding: 12px 16px;
+    border-radius: var(--radius);
+    background: var(--bg-hover);
+  }
+  .import-result p {
+    margin: 0 0 4px;
+  }
+  .import-result summary {
+    cursor: pointer;
+    margin-top: 8px;
+    font-weight: 600;
+  }
+  .missing {
+    max-height: 240px;
+    overflow: auto;
+    margin: 8px 0 0;
+    padding-inline-start: 20px;
+  }
   .hint {
     color: var(--text-2);
     font-size: 13px;
@@ -741,9 +969,22 @@
     background: var(--bg-hover);
     color: var(--text-2);
   }
-  .folder span {
+  .folder > span {
     flex: 1;
     color: var(--text);
+  }
+  .as-pl,
+  .add-pl {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-2);
+    white-space: nowrap;
+    cursor: pointer;
+  }
+  .add-pl {
+    font-size: 13px;
   }
   .row {
     display: flex;

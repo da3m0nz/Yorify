@@ -9,6 +9,9 @@ use std::path::Path;
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
 
+/// Set when a cover picture changed, so the next scan tells the interface to reload artwork.
+pub static COVERS_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 #[derive(Default)]
 pub struct LibraryWatcher {
     inner: Mutex<Option<Debouncer<RecommendedWatcher>>>,
@@ -31,7 +34,27 @@ impl LibraryWatcher {
         let handle = app.clone();
         let debouncer = new_debouncer(Duration::from_secs(2), move |res: DebounceEventResult| {
             let changed = match res {
-                Ok(DebouncedEventBatch::Events(events)) => events.iter().any(|e| relevant(&e.path)),
+                Ok(DebouncedEventBatch::Events(events)) => {
+                    // A cover picture added, changed or removed: those albums get new artwork.
+                    let mut pictures = false;
+                    let state = handle.state::<crate::AppState>();
+                    let mut dirs: Vec<&Path> = events
+                        .iter()
+                        .filter(|e| crate::scanner::is_image(&e.path))
+                        .filter_map(|e| e.path.parent())
+                        .collect();
+                    dirs.sort();
+                    dirs.dedup();
+                    for d in dirs {
+                        if crate::scanner::recheck_covers_in(&state.db, d).is_ok() {
+                            pictures = true;
+                        }
+                    }
+                    if pictures {
+                        COVERS_DIRTY.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                    pictures || events.iter().any(|e| relevant(&e.path))
+                }
                 Ok(DebouncedEventBatch::Rescan) => true,
                 Ok(_) => false,
                 Err(e) => {

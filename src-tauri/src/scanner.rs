@@ -97,7 +97,7 @@ fn is_disc_dir(name: &str) -> bool {
 }
 
 /// The folder that represents an album on disk (skipping "CD1"/"Disc 2" subfolders).
-fn album_dir(path: &Path) -> PathBuf {
+pub(crate) fn album_dir(path: &Path) -> PathBuf {
     let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
     match dir.file_name().and_then(|n| n.to_str()) {
         Some(n) if is_disc_dir(n) => dir.parent().map(Path::to_path_buf).unwrap_or(dir),
@@ -551,6 +551,7 @@ pub fn upsert_tracks(
                 bitrate=excluded.bitrate, channels=excluded.channels, codec=excluded.codec,
                 album_id=excluded.album_id,
                 cue_start=excluded.cue_start, cue_end=excluded.cue_end,
+                analyzed=CASE WHEN duration_ms = excluded.duration_ms THEN analyzed ELSE 0 END,
                 rating=CASE WHEN rating = 0 THEN excluded.rating ELSE rating END,
                 play_count=MAX(play_count, excluded.play_count),
                 rg_track_gain=COALESCE(excluded.rg_track_gain, rg_track_gain),
@@ -937,14 +938,15 @@ const COVER_NAMES: &[&str] = &[
     "albumart",
     "albumartsmall",
 ];
-const IMG_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp"];
+pub(crate) const IMG_EXTS: &[&str] = &["jpg", "jpeg", "png", "webp", "gif", "bmp"];
 const MAX_IMAGE_BYTES: u64 = 40 << 20;
 
-pub(crate) fn folder_image(track: &Path) -> Option<PathBuf> {
-    let dirs = [track.parent()?.to_path_buf(), album_dir(track)];
-    for dir in dirs.iter() {
+/// The folder's own picture: `cover.jpg`, `folder.png` and the like (any image
+/// whose name says it's the cover). With `any`, falls back to the first image.
+pub(crate) fn dir_image(dir: &Path, any: bool) -> Option<PathBuf> {
+    {
         let Ok(rd) = std::fs::read_dir(dir) else {
-            continue;
+            return None;
         };
         let images: Vec<PathBuf> = rd
             .filter_map(Result::ok)
@@ -976,11 +978,27 @@ pub(crate) fn folder_image(track: &Path) -> Option<PathBuf> {
                     .iter()
                     .find(|p| ["cover", "front", "folder"].iter().any(|w| stem(p).contains(w)))
             });
-        if let Some(p) = named.or(images.first()) {
-            return Some(p.clone());
+        if any { named.or(images.first()).cloned() } else { named.cloned() }
+    }
+}
+
+pub(crate) fn folder_image(track: &Path) -> Option<PathBuf> {
+    let dirs = [track.parent()?.to_path_buf(), album_dir(track)];
+    // A picture named as the cover beats any other image in either folder.
+    for any in [false, true] {
+        if let Some(p) = dirs.iter().find_map(|d| dir_image(d, any)) {
+            return Some(p);
         }
     }
     None
+}
+
+/// Whether `path` is a picture file that could be a folder's artwork.
+pub fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| IMG_EXTS.contains(&e.to_ascii_lowercase().as_str()))
+        .unwrap_or(false)
 }
 
 pub(crate) fn embedded_image(track: &Path) -> Option<Vec<u8>> {
@@ -1065,9 +1083,59 @@ fn decode_rgb(bytes: &[u8]) -> Option<image::RgbImage> {
 }
 
 fn make_cover(track: &Path, out: &Path) -> Option<String> {
-    let bytes = embedded_image(track)
+    // A cover picture you put in the folder wins over the one inside the files;
+    // other images in the folder are used only when the files have none.
+    let dirs = [track.parent().map(Path::to_path_buf), Some(album_dir(track))];
+    let named = dirs.iter().flatten().find_map(|d| dir_image(d, false));
+    let bytes = named
+        .and_then(|p| std::fs::read(p).ok())
+        .or_else(|| embedded_image(track))
         .or_else(|| folder_image(track).and_then(|p| std::fs::read(p).ok()))?;
     cover_from_bytes(&bytes, out)
+}
+
+/// Artwork for a folder shown as a playlist, from its own cover picture:
+/// a thumbnail in `covers/folders`, remade when the picture changes. Returns its name.
+pub fn folder_art(covers_dir: &Path, dir: &Path) -> Option<String> {
+    let img = dir_image(dir, false)?;
+    let key = format!("{:016x}", fnv1a(&img.to_string_lossy()) as u64);
+    let out = covers_dir.join("folders").join(format!("{key}.jpg"));
+    let changed = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    if changed(&out).is_none() || changed(&img) > changed(&out) {
+        std::fs::create_dir_all(out.parent()?).ok()?;
+        let bytes = std::fs::read(&img).ok()?;
+        cover_from_bytes(&bytes, &out)?;
+    }
+    Some(key)
+}
+
+/// Marks the albums with songs in `dir`, or one folder below it (CD1, CD2),
+/// for new artwork.
+pub fn recheck_covers_in(db: &Db, dir: &Path) -> rusqlite::Result<usize> {
+    let mut d = dir.to_string_lossy().to_string();
+    let sep = if d.contains('\\') && !d.contains('/') { '\\' } else { '/' };
+    if !d.ends_with(sep) {
+        d.push(sep);
+    }
+    let ids: Vec<i64> = {
+        let c = db.conn.lock();
+        let mut st = c.prepare("SELECT path, album_id FROM tracks WHERE substr(path, 1, length(?1)) = ?1")?;
+        let rows = st.query_map([&d], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?;
+        let mut ids: Vec<i64> = rows
+            .filter_map(Result::ok)
+            .filter(|(p, _)| p[d.len()..].matches(['/', '\\']).count() <= 1)
+            .map(|(_, id)| id)
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    };
+    let c = db.conn.lock();
+    let mut st = c.prepare_cached("UPDATE albums SET cover_checked = 0 WHERE id = ?")?;
+    for id in &ids {
+        st.execute([id])?;
+    }
+    Ok(ids.len())
 }
 
 /// Turns any image into the 512 px artwork thumbnail; returns its accent colour.
@@ -1201,6 +1269,30 @@ pub fn extract_covers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folder_pictures() {
+        let dir = std::env::temp_dir().join(format!("yorify-art-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("CD1")).unwrap();
+        let png = |p: &Path, c: [u8; 3]| image::RgbImage::from_pixel(64, 64, image::Rgb(c)).save(p).unwrap();
+        png(&dir.join("booklet-01.png"), [0, 0, 255]);
+        let song = dir.join("CD1").join("01.flac");
+        // No cover-named picture: only "any image" finds the booklet.
+        assert_eq!(dir_image(&dir, false), None);
+        assert_eq!(folder_image(&song), Some(dir.join("booklet-01.png")));
+        // A picture named cover wins, in any supported format, even one folder up.
+        png(&dir.join("Cover.bmp"), [255, 0, 0]);
+        assert_eq!(dir_image(&dir, false), Some(dir.join("Cover.bmp")));
+        assert_eq!(folder_image(&song), Some(dir.join("Cover.bmp")));
+        // A playlist folder's own picture becomes a thumbnail, remade when it changes.
+        let covers = dir.join("covers");
+        let key = folder_art(&covers, &dir).unwrap();
+        let thumb = covers.join("folders").join(format!("{key}.jpg"));
+        assert!(thumb.exists());
+        assert_eq!(folder_art(&covers, &dir.join("CD1")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn disc_folders_are_merged() {

@@ -162,6 +162,8 @@ export interface AudioSettings {
   replaygain: RgMode;
   rg_preamp: number;
   crossfade: number;
+  /** Blend analyzed songs on the beat. */
+  automix: boolean;
   speed: number;
   balance: number;
   mono: boolean;
@@ -186,6 +188,8 @@ export interface FxSettings {
   enhancer: number;
   voice_remover: boolean;
   pitch: number;
+  /** The order the effects run in. */
+  order: string[];
 }
 export interface Devices {
   devices: string[];
@@ -217,6 +221,58 @@ export interface AppSettings {
   start_in_tray: boolean;
   /** The first-run setup was finished or skipped. */
   onboarded: boolean;
+  /** Effect settings saved by name. */
+  fx_presets: { name: string; fx: FxSettings }[];
+  /** Song popup: seconds on screen (1–10), size (0.8–1.6), opacity (0.3–1), dragged position. */
+  popup_seconds: number;
+  popup_scale: number;
+  popup_opacity: number;
+  popup_pos: [number, number] | null;
+  /** The bar that slides out from an edge of the screen. */
+  edge_bar: "off" | "bottom" | "left" | "right";
+  /** Work out tempo, key and energy of new songs in the background. */
+  analyze_songs: boolean;
+  /** When the queue runs out, keep playing similar songs. */
+  autoplay: boolean;
+  /** Look up new albums from the artists played most, once a day. */
+  new_releases: boolean;
+  /** A photo, biography and full discography on artist pages. */
+  artist_online: boolean;
+}
+export interface ImportSummary {
+  likes: number;
+  plays: number;
+  counts: number;
+  playlists: string[];
+  matched: number;
+  missing_total: number;
+  missing: [string, string][];
+  skipped: string[];
+}
+export interface Release {
+  id: string;
+  title: string;
+  date: string;
+  kind: string;
+  extra: string[];
+}
+export interface ArtistOnline {
+  info: { mbid: string; name: string; about: string; bio: string; photo: string | null; wiki_url: string | null; releases: Release[] };
+  discography: (Release & { album_id: number | null })[];
+}
+export type NewRelease = Release & { artist: string };
+export interface AnalysisStatus {
+  analyzed: number;
+  total: number;
+  running: boolean;
+}
+/** A mix made from listening history ("daily-1", "on-repeat", "time-capsule", "forgotten"). */
+export interface Mix {
+  id: string;
+  title: string;
+  artists: string[];
+  track_ids: number[];
+  covers: number[];
 }
 /** A sub-folder of a playlist folder, shown as a playlist. */
 export interface FolderPlaylist {
@@ -225,6 +281,8 @@ export interface FolderPlaylist {
   parent: string;
   track_count: number;
   cover_album_id: number | null;
+  covers: number[];
+  art: string | null;
 }
 
 export interface Profile {
@@ -247,6 +305,9 @@ export interface Group {
   album_count: number;
   track_count: number;
   cover_album_id: number | null;
+  /** Folders: up to four albums with artwork, and the folder's own picture. */
+  covers?: number[];
+  art?: string;
 }
 export interface TagFields {
   id: number;
@@ -316,6 +377,8 @@ export interface ScheduleTask {
   volume: number;
   ramp_secs: number;
   last_run: string | null;
+  /** An alarm at a time: wake the computer from sleep for it (Windows and macOS). */
+  wake: boolean;
 }
 export interface Chapter {
   start_ms: number;
@@ -411,6 +474,27 @@ export interface EqPreset {
   gains: number[];
 }
 export const EQ_BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+/** The 18-band equalizer, about half an octave apart (same as eq.rs). */
+export const EQ_BANDS_18 = [31, 63, 87, 125, 175, 250, 350, 500, 700, 1000, 1400, 2000, 2800, 4000, 5600, 8000, 11200, 16000];
+export const eqBands = (n: number) => (n === 18 ? EQ_BANDS_18 : EQ_BANDS);
+/** Band width from the distance to the neighbours (same as eq.rs `q_of`). */
+export function eqQ(bands: number[], i: number) {
+  const lo = i > 0 ? bands[i] / bands[i - 1] : bands[1] / bands[0];
+  const hi = i + 1 < bands.length ? bands[i + 1] / bands[i] : lo;
+  const k = Math.pow(2, Math.log2(lo * hi) / 2);
+  return Math.sqrt(k) / (k - 1);
+}
+/** Moves gains from one set of bands to another, along a log-frequency line. */
+export function resampleGains(gains: number[], from: number[], to: number[]) {
+  return to.map((f) => {
+    if (f <= from[0]) return gains[0];
+    if (f >= from[from.length - 1]) return gains[gains.length - 1];
+    const j = from.findIndex((x) => x >= f);
+    if (from[j] === f) return gains[j];
+    const t = Math.log2(f / from[j - 1]) / Math.log2(from[j] / from[j - 1]);
+    return Math.round((gains[j - 1] + t * (gains[j] - gains[j - 1])) * 2) / 2;
+  });
+}
 
 export type AlbumSort = "title" | "artist" | "year" | "recent";
 export type TrackSort =
@@ -468,7 +552,7 @@ export interface Skin {
   dark: Record<string, string>;
 }
 
-export type ConvertFormat = "mp3-v0" | "mp3-320" | "mp3-192" | "flac" | "wav" | "opus" | "ogg" | "external";
+export type ConvertFormat = "mp3-v0" | "mp3-320" | "mp3-192" | "flac" | "wav" | "opus" | "ogg" | "external" | "copy";
 export interface ConvertOptions {
   normalize: boolean;
   merge: boolean;
@@ -547,6 +631,8 @@ export const api = {
   activity: (days: number, utcOffset: number) => invoke<Activity>("get_activity", { days, utcOffset }),
   listening: (from: number, to: number, utcOffset: number) =>
     invoke<Listening>("get_listening", { from, to, utcOffset }),
+  yearExtra: (from: number, to: number, utcOffset: number) =>
+    invoke<{ top_ids: number[]; new_artists: number; days: number; top_hour: number | null }>("get_year_extra", { from, to, utcOffset }),
   saveLyrics: (id: number, text: string) => invoke<"file" | "app">("save_lyrics", { id, text }),
   skins: () => invoke<{ folder: string; skins: Skin[]; problems: [string, string][] }>("list_skins"),
   openSkinsFolder: () => invoke<void>("open_skins_folder"),
@@ -638,6 +724,19 @@ export const api = {
   lastfmComplete: () => invoke<string>("lastfm_complete_auth"),
   lastfmLogout: () => invoke<void>("lastfm_logout"),
 
+  analysisStatus: () => invoke<AnalysisStatus>("analysis_status"),
+  startAnalysis: (all = false) => invoke<void>("start_analysis", { all }),
+  cancelAnalysis: () => invoke<void>("cancel_analysis"),
+  songRadio: (id: number) => invoke<number[]>("song_radio", { id }),
+  artistRadio: (artist: string) => invoke<number[]>("artist_radio", { artist }),
+  mixes: () => invoke<Mix[]>("get_mixes"),
+  artistOnline: (artist: string, refresh = false) => invoke<ArtistOnline>("artist_online", { artist, refresh }),
+  newReleases: () => invoke<NewRelease[]>("new_releases"),
+  checkNewReleases: (force = false) => invoke<NewRelease[]>("check_new_releases", { force }),
+  dismissNewRelease: (id: string) => invoke<void>("dismiss_new_release", { id }),
+  importListening: (paths: string[]) => invoke<ImportSummary>("import_listening", { paths }),
+  artworkInFiles: (ids: number[], action: "embed" | "remove" | "save") =>
+    invoke<{ saved: number; failed: [string, string][] }>("artwork_in_files", { ids, action }),
   appSettings: () => invoke<AppSettings>("get_app_settings"),
   defaultAppSettings: () => invoke<AppSettings>("default_app_settings"),
   setAppSettings: (settings: AppSettings) => invoke<void>("set_app_settings", { settings }),

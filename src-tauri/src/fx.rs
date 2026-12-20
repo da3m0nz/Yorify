@@ -29,7 +29,12 @@ pub struct FxSettings {
     pub voice_remover: bool,
     /// Pitch in semitones (-12..12), tempo unchanged.
     pub pitch: f32,
+    /// The order the effects run in (see `STAGES`); missing ones keep their usual place.
+    pub order: Vec<String>,
 }
+
+/// The effects that can be reordered, in their usual order.
+pub const STAGES: [&str; 7] = ["voice", "bass", "enhancer", "chorus", "flanger", "echo", "reverb"];
 
 impl Default for FxSettings {
     fn default() -> Self {
@@ -44,6 +49,7 @@ impl Default for FxSettings {
             enhancer: 0.0,
             voice_remover: false,
             pitch: 0.0,
+            order: STAGES.iter().map(|s| s.to_string()).collect(),
         }
     }
 }
@@ -59,7 +65,28 @@ impl FxSettings {
         self.bass = c(self.bass, 0.0, 12.0);
         self.enhancer = c(self.enhancer, 0.0, 1.0);
         self.pitch = c(self.pitch, -12.0, 12.0);
+        // Known names once each, then any that are missing in their usual place.
+        let mut order: Vec<String> = vec![];
+        for n in &self.order {
+            if STAGES.contains(&n.as_str()) && !order.contains(n) {
+                order.push(n.clone());
+            }
+        }
+        for n in STAGES {
+            if !order.iter().any(|o| o == n) {
+                order.push(n.to_string());
+            }
+        }
+        self.order = order;
         self
+    }
+    /// The stage numbers (indexes into `STAGES`) in the chosen order.
+    fn stages(&self) -> [u8; 7] {
+        let mut out = [0u8; 7];
+        for (i, n) in self.order.iter().take(7).enumerate() {
+            out[i] = STAGES.iter().position(|s| s == n).unwrap_or(i) as u8;
+        }
+        out
     }
     fn active(&self) -> bool {
         self.enabled
@@ -255,6 +282,7 @@ struct Chain {
     lfo: f32,
     reverb: Reverb,
     makeup: f32,
+    stages: [u8; 7],
 }
 
 impl Chain {
@@ -273,68 +301,81 @@ impl Chain {
             // Bass boost is offset so it doesn't clip; effects that add energy are scaled down.
             makeup: 10f32.powf(-s.bass / 20.0) / (1.0 + 0.5 * (s.reverb + s.echo + s.chorus * 0.5)),
             rate: r,
+            stages: s.stages(),
             s,
         }
     }
 
     #[inline]
-    fn frame(&mut self, l: f32, r: f32) -> (f32, f32) {
+    fn stage(&mut self, n: u8, l: f32, r: f32) -> (f32, f32) {
         let s = &self.s;
         let (mut l, mut r) = (l, r);
-        if s.voice_remover {
-            // The centre (vocals) cancels in L − R; keep the bass, which is usually centred too.
-            let lo = self.vocal_lo.run(0.5 * (l + r));
-            let side = 0.5 * (l - r);
-            l = side + lo;
-            r = -side + lo;
-        }
-        if s.bass > 0.0 {
-            l = self.bass[0].run(l);
-            r = self.bass[1].run(r);
-        }
-        if s.enhancer > 0.0 {
-            // Add soft harmonics of the high band.
-            let hl = l - self.hi_lp[0].run(l);
-            let hr = r - self.hi_lp[1].run(r);
-            l += s.enhancer * 0.6 * (3.0 * hl).tanh();
-            r += s.enhancer * 0.6 * (3.0 * hr).tanh();
-        }
-        self.lfo = (self.lfo + 1.0 / self.rate) % 1000.0;
         let t = self.lfo * std::f32::consts::TAU;
-        if s.chorus > 0.0 {
-            self.mod_line[0].push(l);
-            self.mod_line[1].push(r);
-            let base = 0.018 * self.rate;
-            let depth = 0.004 * self.rate;
-            let cl = self.mod_line[0].read(base + depth * (0.8 * t).sin());
-            let cr = self.mod_line[1].read(base + depth * (0.8 * t).cos());
-            l += s.chorus * 0.6 * cl;
-            r += s.chorus * 0.6 * cr;
+        match n {
+            0 if s.voice_remover => {
+                // The centre (vocals) cancels in L − R; keep the bass, which is usually centred too.
+                let lo = self.vocal_lo.run(0.5 * (l + r));
+                let side = 0.5 * (l - r);
+                l = side + lo;
+                r = -side + lo;
+            }
+            1 if s.bass > 0.0 => {
+                l = self.bass[0].run(l);
+                r = self.bass[1].run(r);
+            }
+            2 if s.enhancer > 0.0 => {
+                // Add soft harmonics of the high band.
+                let hl = l - self.hi_lp[0].run(l);
+                let hr = r - self.hi_lp[1].run(r);
+                l += s.enhancer * 0.6 * (3.0 * hl).tanh();
+                r += s.enhancer * 0.6 * (3.0 * hr).tanh();
+            }
+            3 if s.chorus > 0.0 => {
+                self.mod_line[0].push(l);
+                self.mod_line[1].push(r);
+                let base = 0.018 * self.rate;
+                let depth = 0.004 * self.rate;
+                let cl = self.mod_line[0].read(base + depth * (0.8 * t).sin());
+                let cr = self.mod_line[1].read(base + depth * (0.8 * t).cos());
+                l += s.chorus * 0.6 * cl;
+                r += s.chorus * 0.6 * cr;
+            }
+            4 if s.flanger > 0.0 => {
+                let d = 0.001 * self.rate + 0.003 * self.rate * (0.5 + 0.5 * (0.25 * t).sin());
+                let fl = self.flange[0].read(d);
+                let fr = self.flange[1].read(d);
+                self.flange[0].push(l + fl * 0.5);
+                self.flange[1].push(r + fr * 0.5);
+                l += s.flanger * 0.7 * fl;
+                r += s.flanger * 0.7 * fr;
+            }
+            5 if s.echo > 0.0 => {
+                let d = s.echo_ms / 1000.0 * self.rate;
+                let el = self.echo[0].read(d);
+                let er = self.echo[1].read(d);
+                self.echo[0].push(l + el * 0.35);
+                self.echo[1].push(r + er * 0.35);
+                l += s.echo * 0.6 * el;
+                r += s.echo * 0.6 * er;
+            }
+            6 if s.reverb > 0.0 => {
+                let input = 0.5 * (l + r);
+                let wl = self.reverb.run(0, input);
+                let wr = self.reverb.run(1, input);
+                l += s.reverb * 0.5 * wl;
+                r += s.reverb * 0.5 * wr;
+            }
+            _ => {}
         }
-        if s.flanger > 0.0 {
-            let d = 0.001 * self.rate + 0.003 * self.rate * (0.5 + 0.5 * (0.25 * t).sin());
-            let fl = self.flange[0].read(d);
-            let fr = self.flange[1].read(d);
-            self.flange[0].push(l + fl * 0.5);
-            self.flange[1].push(r + fr * 0.5);
-            l += s.flanger * 0.7 * fl;
-            r += s.flanger * 0.7 * fr;
-        }
-        if s.echo > 0.0 {
-            let d = s.echo_ms / 1000.0 * self.rate;
-            let el = self.echo[0].read(d);
-            let er = self.echo[1].read(d);
-            self.echo[0].push(l + el * 0.35);
-            self.echo[1].push(r + er * 0.35);
-            l += s.echo * 0.6 * el;
-            r += s.echo * 0.6 * er;
-        }
-        if s.reverb > 0.0 {
-            let input = 0.5 * (l + r);
-            let wl = self.reverb.run(0, input);
-            let wr = self.reverb.run(1, input);
-            l += s.reverb * 0.5 * wl;
-            r += s.reverb * 0.5 * wr;
+        (l, r)
+    }
+
+    #[inline]
+    fn frame(&mut self, l: f32, r: f32) -> (f32, f32) {
+        let (mut l, mut r) = (l, r);
+        self.lfo = (self.lfo + 1.0 / self.rate) % 1000.0;
+        for i in 0..7 {
+            (l, r) = self.stage(self.stages[i], l, r);
         }
         (l * self.makeup, r * self.makeup)
     }
@@ -369,6 +410,7 @@ impl<S: Source<Item = f32>> FxSource<S> {
             self.chain = s.active().then(|| match self.chain.take() {
                 Some(mut c) if c.rate as u32 == self.inner.sample_rate() && c.s.bass == s.bass => {
                     c.makeup = Chain::new(s.clone(), self.inner.sample_rate()).makeup;
+                    c.stages = s.stages();
                     c.s = s;
                     c
                 }
@@ -838,5 +880,37 @@ impl<S: Source<Item = f32>> Source for Resample<S> {
         self.done = false;
         self.tail = 0;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    #[test]
+    fn order_is_cleaned_and_followed() {
+        let s = FxSettings {
+            order: vec!["reverb".into(), "nope".into(), "reverb".into(), "bass".into()],
+            ..Default::default()
+        }
+        .clamped();
+        assert_eq!(s.order[..2], ["reverb".to_string(), "bass".to_string()]);
+        assert_eq!(s.order.len(), STAGES.len());
+        assert_eq!(s.stages()[0], 6);
+
+        // Bass boost before or after the enhancer (which isn't linear) sounds different.
+        let run = |order: &[&str]| {
+            let s = FxSettings {
+                enabled: true,
+                bass: 9.0,
+                enhancer: 1.0,
+                order: order.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            }
+            .clamped();
+            let mut c = Chain::new(s, 44_100);
+            (0..2000).map(|i| c.frame((i as f32 * 0.01).sin(), (i as f32 * 0.013).sin()).0).sum::<f32>()
+        };
+        assert!((run(&["enhancer", "bass"]) - run(&["bass", "enhancer"])).abs() > 1e-3);
     }
 }

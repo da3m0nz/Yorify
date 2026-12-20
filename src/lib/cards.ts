@@ -225,7 +225,7 @@ export async function footer(g: CanvasRenderingContext2D, caption: string) {
 }
 
 export async function fontsReady() {
-  await Promise.all([400, 500, 600, 700].map((w) => document.fonts.load(`${w} 40px Inter`))).catch(() => {});
+  await Promise.all([400, 500, 600, 700].flatMap((w) => [document.fonts.load(`${w} 40px Inter`), document.fonts.load(`${w} 40px Vazirmatn`, "\u0645")])).catch(() => {});
 }
 
 export { INK, rgb, mix };

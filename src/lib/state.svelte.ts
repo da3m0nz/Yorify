@@ -2,6 +2,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, type CheckSummary, type FolderPlaylist, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
 import { time } from "./format";
+import { covers } from "./covers.svelte";
 
 // ---------------- navigation ----------------
 
@@ -25,7 +26,8 @@ export type Route =
   | { name: "tools" }
   | { name: "stats" }
   | { name: "browse" }
-  | { name: "cd" };
+  | { name: "cd" }
+  | { name: "mix"; id: string };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);
@@ -197,6 +199,11 @@ class Library {
       this.version++;
       this.loadFolderLists();
     });
+    // A cover picture in a folder was added, changed or removed.
+    await listen("covers-changed", () => {
+      covers.epoch++;
+      this.loadFolderLists();
+    });
     await listen("library-changed", () => {
       this.version++;
       this.loadFolderLists();
@@ -283,6 +290,14 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
   };
   const rename: MenuItem = { label: t("action.renameFiles"), action: () => openOrganize(ids) };
   const convert: MenuItem = { label: t("action.convert"), action: () => (modal.convert = ids) };
+  // Copy to a USB stick or a phone's folder, as the files are (the converter's "Copy").
+  const copyTo: MenuItem = {
+    label: t("action.copyTo"),
+    action: () => {
+      localStorage.setItem("convertFormat", "copy");
+      modal.convert = ids;
+    },
+  };
   const check: MenuItem = { label: t("check.menu"), action: () => checkFiles(ids) };
   const save: MenuItem = {
     label: t("stats.write"),
@@ -292,6 +307,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       { label: t("stats.writeGain"), action: () => writeStats(ids, { replaygain: true, rating: false }) },
     ],
   };
+  const artworkMenu: MenuItem = { label: t("artFiles.menu"), submenu: artworkItems(ids) };
   const one = tracks.length === 1 ? tracks[0] : null;
   const items: MenuItem[] = [
     { label: t("action.playNext"), action: () => api.enqueue(ids, true).then(() => toast(t("toast.playingNext"))) },
@@ -322,6 +338,7 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
     },
   ];
   if (one) {
+    items.push({ label: t("radio.start"), action: () => import("./mixes.svelte").then((m) => m.startRadio({ song: one.id })) });
     items.push(
       { label: "", separator: true },
       {
@@ -335,16 +352,18 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       rating,
       editInfo,
       save,
+      artworkMenu,
       check,
       rename,
       convert,
+      copyTo,
       { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
       { label: t("share.song"), action: () => (modal.share = { trackId: one.id, lines: [] }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, check, rename, convert);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, artworkMenu, check, rename, convert, copyTo);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
 }
@@ -386,6 +405,25 @@ export async function writeStats(ids: number[], what: { replaygain: boolean; rat
   const r = await api.writeStats(ids, what);
   toast(r.failed.length ? t("stats.writtenSome", { n: r.saved, f: r.failed.length }) : t("stats.written", { n: r.saved }));
   if (r.failed.length) console.warn("couldn't write", r.failed);
+}
+
+/** Artwork for many songs at once: into the files, out of them, or into their folders. */
+export function artworkItems(songs: number[] | (() => Promise<number[]>), n = Array.isArray(songs) ? songs.length : 0): MenuItem[] {
+  const run = async (action: "embed" | "remove" | "save") => {
+    if (action === "remove" && !(await confirmAction(t("artFiles.removeTitle"), t("artFiles.removeText", { n }), t("artFiles.remove")))) return;
+    const ids = Array.isArray(songs) ? songs : await songs();
+    if (!ids.length) return;
+    toast(t("artFiles.working", { n: ids.length }));
+    const r = await api.artworkInFiles(ids, action);
+    const key = action === "save" ? "artFiles.saved" : "artFiles.done";
+    toast(r.failed.length ? t("artFiles.some", { n: r.saved, f: r.failed.length }) : t(key, { n: r.saved }));
+    if (r.failed.length) console.warn("artwork", r.failed);
+  };
+  return [
+    { label: t("artFiles.embed"), action: () => run("embed") },
+    { label: t("artFiles.save"), action: () => run("save") },
+    { label: t("artFiles.remove"), action: () => run("remove") },
+  ];
 }
 
 /** Changes one audio setting (speed, balance…) and keeps the rest. */
@@ -506,6 +544,8 @@ export const modal = $state<{
   schedule: boolean;
   /** The full-screen visualizer. */
   visualizer: boolean;
+  /** The year in music, as story pages (the year). */
+  wrapped: number | null;
   /** Quick search (Ctrl+K / ⌘K). */
   palette: boolean;
   /** A share card for the playing song, optionally with lyric lines. */
@@ -527,6 +567,7 @@ export const modal = $state<{
   chapters: null,
   schedule: false,
   visualizer: false,
+  wrapped: null,
   palette: false,
   share: null,
   whatsNew: null,

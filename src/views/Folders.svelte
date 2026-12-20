@@ -3,6 +3,7 @@
   import { count, t } from "../lib/i18n.svelte";
   import { library, nav, openMenu, player } from "../lib/state.svelte";
   import Cover from "../components/Cover.svelte";
+  import FolderArt from "../components/FolderArt.svelte";
   import Icon from "../components/Icon.svelte";
   import TrackList from "../components/TrackList.svelte";
 
@@ -78,7 +79,18 @@
       {/if}
     </div>
   </div>
-  {#if folders.length}
+  {#if folders.length && dir}
+    <!-- Folders inside a folder: cards with their own picture or a 2×2 of their albums. -->
+    <div class="cards">
+      {#each folders as f (f.key)}
+        <button class="card" onclick={() => nav.go({ name: "folders", dir: pathOf(f) })} oncontextmenu={(e) => tileMenu(e, f)}>
+          <FolderArt covers={f.covers ?? []} art={f.art ?? null} title={f.key} shadow />
+          <span class="card-name ellipsis" dir="auto"><bdi>{f.key}</bdi></span>
+          {#if f.track_count}<span class="n">{count(f.track_count, "song")}</span>{/if}
+        </button>
+      {/each}
+    </div>
+  {:else if folders.length}
     <div class="folders">
       {#each folders as f (f.key)}
         <button class="folder" title={dir ? undefined : f.key} onclick={() => nav.go({ name: "folders", dir: pathOf(f) })} oncontextmenu={(e) => tileMenu(e, f)}>
@@ -141,6 +153,49 @@
   .btn.on {
     background: var(--bg-active);
     box-shadow: inset 0 0 0 1.5px var(--accent);
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 24px 20px;
+    padding: 0 32px 24px;
+  }
+  .card {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--text);
+    text-align: start;
+    cursor: pointer;
+    font: inherit;
+  }
+  .card :global(.box),
+  .card :global(.cover) {
+    margin-bottom: 8px;
+    transition: transform 0.2s ease;
+  }
+  .card:hover :global(.box),
+  .card:hover :global(.cover) {
+    transform: scale(1.02);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .card:hover :global(.box),
+    .card:hover :global(.cover) {
+      transform: none;
+    }
+  }
+  .card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 4px;
+    border-radius: var(--radius);
+  }
+  .card-name {
+    font-size: 14px;
+    font-weight: 600;
   }
   .thumb {
     flex-shrink: 0;

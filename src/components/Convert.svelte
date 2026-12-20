@@ -8,7 +8,7 @@
 
   let { ids }: { ids: number[] } = $props();
 
-  type Hint = "convert.hintV0" | "convert.hint320" | "convert.hint192" | "convert.hintFlac" | "convert.hintWav" | "convert.hintOpus" | "convert.hintOgg" | "convert.hintExternal";
+  type Hint = "convert.hintV0" | "convert.hint320" | "convert.hint192" | "convert.hintFlac" | "convert.hintWav" | "convert.hintOpus" | "convert.hintOgg" | "convert.hintExternal" | "convert.hintCopy";
   const FORMATS: { id: ConvertFormat; label: string; hint: Hint }[] = [
     { id: "mp3-v0", label: "MP3 V0", hint: "convert.hintV0" },
     { id: "mp3-320", label: "MP3 320", hint: "convert.hint320" },
@@ -18,6 +18,7 @@
     { id: "opus", label: "Opus", hint: "convert.hintOpus" },
     { id: "ogg", label: "OGG", hint: "convert.hintOgg" },
     { id: "external", label: t("convert.other"), hint: "convert.hintExternal" },
+    { id: "copy", label: t("convert.copy"), hint: "convert.hintCopy" },
   ];
   const saved: Partial<ConvertOptions> = JSON.parse(localStorage.getItem("convertOptions") || "{}");
   let options = $state<ConvertOptions>({
@@ -43,12 +44,14 @@
     localStorage.setItem("convertDest", dest);
     localStorage.setItem("convertPattern", pattern);
     localStorage.setItem("convertOptions", JSON.stringify({ normalize: options.normalize, command: options.command, ext: options.ext }));
-    startConvert(ids, format, dest, pattern, $state.snapshot(options));
+    const o = $state.snapshot(options);
+    if (format === "copy") Object.assign(o, { normalize: false, merge: false });
+    startConvert(ids, format, dest, pattern, o);
     modal.convert = null;
   }
 </script>
 
-<Modal title={t("convert.title", { n: count(ids.length, "song") })} onclose={() => (modal.convert = null)}>
+<Modal title={t(format === "copy" ? "convert.copyTitle" : "convert.title", { n: count(ids.length, "song") })} onclose={() => (modal.convert = null)}>
   <div class="field">
     <span id="fmt-label">{t("convert.format")}</span>
     <div class="segmented" role="group" aria-labelledby="fmt-label">
@@ -70,12 +73,14 @@
     </label>
   {/if}
 
+  {#if format !== "copy"}
   <label class="check">
     <input type="checkbox" class="toggle" bind:checked={options.normalize} />
     <span>{t("convert.normalize")}</span>
   </label>
   <p class="hint">{t("convert.normalizeText")}</p>
-  {#if ids.length > 1}
+  {/if}
+  {#if ids.length > 1 && format !== "copy"}
     <label class="check">
       <input type="checkbox" class="toggle" bind:checked={options.merge} />
       <span>{t("convert.merge")}</span>
@@ -91,7 +96,7 @@
     </div>
   </div>
 
-  {#if !(options.merge && ids.length > 1)}
+  {#if !(options.merge && ids.length > 1 && format !== "copy")}
     <label class="field">
       <span>{t("organize.pattern")}</span>
       <input class="input" bind:value={pattern} dir="ltr" spellcheck="false" />
@@ -102,7 +107,7 @@
 
   {#snippet footer()}
     <button class="btn" onclick={() => (modal.convert = null)}>{t("action.cancel")}</button>
-    <button class="btn primary" disabled={!dest || !pattern.trim() || !externalOk} onclick={go}>{t("convert.start")}</button>
+    <button class="btn primary" disabled={!dest || !pattern.trim() || !externalOk} onclick={go}>{t(format === "copy" ? "convert.copy" : "convert.start")}</button>
   {/snippet}
 </Modal>
 

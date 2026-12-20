@@ -103,6 +103,8 @@ pub struct AudioSettings {
     /// Play everything at one sample rate (resampled); `None` follows each file.
     pub output_rate: Option<u32>,
     pub shuffle_by: ShuffleBy,
+    /// AutoMix: blend analyzed songs on the beat (overrides crossfade for them).
+    pub automix: bool,
 }
 
 impl Default for AudioSettings {
@@ -125,6 +127,7 @@ impl Default for AudioSettings {
             downmix: true,
             output_rate: None,
             shuffle_by: ShuffleBy::Songs,
+            automix: true,
         }
     }
 }
@@ -427,7 +430,10 @@ impl<S: Source<Item = f32>> Source for Shaped<S> {
         self.inner.total_duration()
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        self.fade_in = 0;
+        // Before the first sample (AutoMix) the fade-in is kept.
+        if self.frame > 0 {
+            self.fade_in = 0;
+        }
         self.ch_i = 0;
         self.inner.try_seek(pos)
     }
@@ -463,6 +469,10 @@ struct Engine {
     repeat: Repeat,
     volume: f32,
     gain_db: Option<f32>,
+    /// Queue length when Autoplay last added songs (so it adds once per end of queue).
+    autoplay_at: usize,
+    /// The AutoMix plan for (playing song, next song), worked out once.
+    mix: Option<(i64, i64, Option<crate::analysis::MixPlan>)>,
     queue_version: u64,
     error: Option<String>,
     last_emit: Instant,
@@ -573,6 +583,8 @@ impl Engine {
             repeat: Repeat::Off,
             volume: volume.clamp(0.0, 1.0),
             gain_db: None,
+            autoplay_at: 0,
+            mix: None,
             queue_version: 0,
             error: None,
             last_emit: Instant::now(),
@@ -1014,6 +1026,29 @@ impl Engine {
         self.publish();
     }
 
+    /// Autoplay: when the last song in the queue plays, adds similar ones (radio.rs).
+    fn top_up(&mut self) {
+        if !crate::radio::AUTOPLAY.load(std::sync::atomic::Ordering::Relaxed)
+            || self.repeat != Repeat::Off
+            || self.queue.is_empty()
+            || self.index + 1 < self.queue.len()
+            || self.autoplay_at == self.queue.len()
+        {
+            return;
+        }
+        self.autoplay_at = self.queue.len();
+        let more = crate::radio::autoplay(&self.db, &self.queue, 10);
+        if more.is_empty() {
+            return;
+        }
+        log::info!("autoplay: {} similar songs added", more.len());
+        self.queue.extend(&more);
+        self.original.extend(&more);
+        self.autoplay_at = self.queue.len();
+        self.queue_changed();
+        self.publish();
+    }
+
     fn next_index(&self, manual: bool) -> Option<usize> {
         if self.queue.is_empty() {
             return None;
@@ -1163,6 +1198,7 @@ impl Engine {
             }
             Cmd::Next => {
                 self.count_play_if_due();
+                self.top_up();
                 self.pending_pos = None;
                 match self.next_index(true) {
                     Some(i) => self.start(i),
@@ -1478,6 +1514,9 @@ impl Engine {
     fn tick(&mut self) {
         // Drop songs that finished fading out.
         self.fading.retain(|s| !s.empty());
+        if self.playing {
+            self.top_up();
+        }
 
         // Sleep timer: fade out over the last seconds, then pause.
         if let Some(at) = self.sleep_at {
@@ -1539,19 +1578,27 @@ impl Engine {
             && self.duration > Duration::ZERO
         {
             if let Some(next) = self.next_index(false) {
-                let cf = self
-                    .audio
-                    .crossfade
-                    .clamp(0.0, 12.0)
-                    .min(self.duration.as_secs_f32() / 3.0);
-                // DoP can't be faded: those songs change over without crossfade.
-                if cf > 0.5 && !self.continues_album(next) && !self.dop_now && !self.is_dop(next) {
-                    if pos + Duration::from_secs_f32(cf) >= self.duration {
-                        self.crossfade_to(next, cf);
+                if let Some(plan) = self.automix(next) {
+                    if pos >= Duration::from_secs_f32(plan.at_ms / 1000.0) {
+                        let from = Duration::from_secs_f32(plan.next_from_ms / 1000.0);
+                        self.crossfade_to(next, plan.secs, from);
                         return;
                     }
-                } else if pos + PRELOAD_BEFORE_END >= self.duration {
-                    self.preload(next);
+                } else {
+                    let cf = self
+                        .audio
+                        .crossfade
+                        .clamp(0.0, 12.0)
+                        .min(self.duration.as_secs_f32() / 3.0);
+                    // DoP can't be faded: those songs change over without crossfade.
+                    if cf > 0.5 && !self.continues_album(next) && !self.dop_now && !self.is_dop(next) {
+                        if pos + Duration::from_secs_f32(cf) >= self.duration {
+                            self.crossfade_to(next, cf, Duration::ZERO);
+                            return;
+                        }
+                    } else if pos + PRELOAD_BEFORE_END >= self.duration {
+                        self.preload(next);
+                    }
                 }
             }
         }
@@ -1645,8 +1692,31 @@ impl Engine {
         }
     }
 
-    fn crossfade_to(&mut self, next: usize, secs: f32) {
-        let Ok((src, ctl, gain_db, _)) = self.make_source(next, true, secs) else {
+    /// The AutoMix plan into `queue[next]`, when AutoMix is on, both songs
+    /// were analyzed, and they don't simply continue an album.
+    fn automix(&mut self, next: usize) -> Option<crate::analysis::MixPlan> {
+        if !self.audio.automix || self.dop_now || self.remote.is_some() {
+            return None;
+        }
+        let (a, b) = (*self.queue.get(self.index)?, *self.queue.get(next)?);
+        if let Some((x, y, plan)) = self.mix {
+            if (x, y) == (a, b) {
+                return plan;
+            }
+        }
+        let plan = (!self.continues_album(next) && !self.is_dop(next))
+            .then(|| {
+                let (sa, sb) = (crate::analysis::load(&self.db, a)?, crate::analysis::load(&self.db, b)?);
+                let lb = self.db_duration(b).as_millis() as f32;
+                crate::analysis::mix_plan(&sa, self.duration.as_millis() as f32, &sb, lb)
+            })
+            .flatten();
+        self.mix = Some((a, b, plan));
+        plan
+    }
+
+    fn crossfade_to(&mut self, next: usize, secs: f32, from: Duration) {
+        let Ok((mut src, ctl, gain_db, _)) = self.make_source(next, true, secs) else {
             // Unreadable: let the normal end-of-track path skip it.
             self.preload(next);
             return;
@@ -1654,6 +1724,10 @@ impl Engine {
         let Some(out) = &self.out else { return };
         let Ok(sink) = out.new_sink() else { return };
         sink.set_volume(self.gain());
+        // AutoMix starts the next song on a beat, past its silence; the fade-in stays.
+        if !from.is_zero() && src.try_seek(from).is_err() {
+            log::warn!("couldn't start the next song at {from:?}");
+        }
         sink.append(src);
         self.count_play_if_due();
         if let Some(old) = self.cur.take() {
@@ -1667,7 +1741,7 @@ impl Engine {
         self.counted = false;
         self.duration = self.db_duration(self.queue[next]);
         self.gain_db = gain_db;
-        self.last_pos = Duration::ZERO;
+        self.last_pos = from;
         self.last_move = Instant::now();
         self.save();
         self.publish();

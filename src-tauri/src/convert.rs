@@ -40,6 +40,8 @@ pub enum Format {
     Opus,
     Ogg,
     External,
+    /// The files as they are (songs inside CUE sheets or archives become FLAC).
+    Copy,
 }
 
 /// Choices beyond the format.
@@ -59,7 +61,7 @@ pub struct Options {
 impl Format {
     fn ext(self, o: &Options) -> String {
         match self {
-            Format::Flac => "flac".into(),
+            Format::Flac | Format::Copy => "flac".into(),
             Format::Wav => "wav".into(),
             Format::Opus => "opus".into(),
             Format::Ogg => "ogg".into(),
@@ -843,6 +845,16 @@ pub fn targets(
     format: Format,
     o: &Options,
 ) -> rusqlite::Result<Vec<(i64, PathBuf)>> {
+    // Copies keep each file's own extension.
+    let own: std::collections::HashMap<i64, String> = if format == Format::Copy {
+        db.tracks_by_ids(ids)?
+            .into_iter()
+            .filter_map(|t| copy_source(&t.path).map(|p| (t.id, p)))
+            .filter_map(|(id, p)| Some((id, p.extension()?.to_string_lossy().to_lowercase())))
+            .collect()
+    } else {
+        Default::default()
+    };
     Ok(organize::named(db, ids, pattern)?
         .into_iter()
         .map(|(id, rel)| {
@@ -850,12 +862,35 @@ pub fn targets(
             let name = format!(
                 "{}.{}",
                 p.file_name().unwrap_or_default().to_string_lossy(),
-                format.ext(o)
+                own.get(&id).cloned().unwrap_or_else(|| format.ext(o))
             );
             p.set_file_name(name);
             (id, p)
         })
         .collect())
+}
+
+/// The file to copy for a song, when it is a whole file of its own (not part
+/// of a CUE sheet, a ZIP archive or an SACD image).
+fn copy_source(path: &str) -> Option<PathBuf> {
+    if crate::cue::is_virtual(path) || crate::container::split(path).is_some() {
+        return None;
+    }
+    let p = PathBuf::from(path);
+    p.is_file().then_some(p)
+}
+
+/// Copies a song file, and its `.lrc` lyrics if it has them.
+fn copy_song(from: &Path, out: &Path) -> Result<(), String> {
+    let ext = out.extension().unwrap_or_default().to_string_lossy().to_string();
+    let part = out.with_extension(format!("part.{ext}"));
+    std::fs::copy(from, &part).map_err(|e| e.to_string())?;
+    std::fs::rename(&part, out).map_err(|e| e.to_string())?;
+    let lrc = from.with_extension("lrc");
+    if lrc.is_file() {
+        let _ = std::fs::copy(&lrc, out.with_extension("lrc"));
+    }
+    Ok(())
 }
 
 pub fn convert(
@@ -870,6 +905,7 @@ pub fn convert(
     progress: &(dyn Fn(Progress) + Sync),
 ) -> rusqlite::Result<Done> {
     if o.merge && ids.len() > 1 {
+        let format = if format == Format::Copy { Format::Flac } else { format };
         return Ok(merge(db, covers_dir, ids, format, dest, o, progress));
     }
     let jobs = targets(db, ids, dest, pattern, format, o)?;
@@ -901,11 +937,21 @@ pub fn convert(
                     if out.exists() {
                         return Ok(false);
                     }
-                    let src = open(db, *id, o.normalize, false)?;
-                    let (bits, dither) = depth(db, *id);
                     if let Some(dir) = out.parent() {
                         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
                     }
+                    let format = if format == Format::Copy {
+                        let path = db.tracks_by_ids(&[*id]).ok().and_then(|mut t| t.pop()).map(|t| t.path);
+                        if let Some(from) = path.as_deref().and_then(copy_source) {
+                            copy_song(&from, out)?;
+                            return Ok(true);
+                        }
+                        Format::Flac
+                    } else {
+                        format
+                    };
+                    let src = open(db, *id, o.normalize, false)?;
+                    let (bits, dither) = depth(db, *id);
                     let ext = format.ext(o);
                     // External encoders pick the format from the name: keep the extension last.
                     let part = out.with_extension(format!("part.{ext}"));

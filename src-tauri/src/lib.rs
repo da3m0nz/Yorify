@@ -39,8 +39,15 @@ pub mod tempo;
 mod tray;
 mod updates;
 mod startup;
+mod analysis;
+mod radio;
+mod importer;
+mod artistinfo;
+mod edge;
 mod popup;
 mod cast;
+mod cli;
+mod wake;
 mod watcher;
 pub mod waveform;
 
@@ -87,8 +94,9 @@ pub fn run() {
     }));
     tauri::Builder::default()
         // A second launch brings the running Yorify forward instead of opening another.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            tray::show_main(app)
+        // Its arguments (--next, --play-pause, paths…) are carried out there (cli.rs).
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            cli::run(app, args.get(1..).unwrap_or(&[]), true)
         }))
         // A log file (yorify.log in the app's log folder) to find out what went wrong.
         .plugin(
@@ -114,10 +122,16 @@ pub fn run() {
             let dir = ctx.app_handle().state::<AppState>().covers_dir.clone();
             let id = req.uri().path().trim_start_matches('/').to_string();
             std::thread::spawn(move || {
-                let resp = id
-                    .parse::<i64>()
-                    .ok()
-                    .and_then(|id| std::fs::read(scanner::cover_path(&dir, id)).ok())
+                // "f/<name>" is a folder's own picture (scanner::folder_art); a number is an album.
+                let file = match id.strip_prefix("f/") {
+                    Some(key) if !key.is_empty() && key.chars().all(|c| c.is_ascii_hexdigit()) => {
+                        Some(dir.join("folders").join(format!("{key}.jpg")))
+                    }
+                    Some(_) => None,
+                    None => id.parse::<i64>().ok().map(|id| scanner::cover_path(&dir, id)),
+                };
+                let resp = file
+                    .and_then(|f| std::fs::read(f).ok())
                     .map(|bytes| {
                         Response::builder()
                             .header(header::CONTENT_TYPE, "image/jpeg")
@@ -220,6 +234,16 @@ pub fn run() {
             ));
             let settings = commands::app_settings(&db);
             ffmpeg::set_hdcd(settings.hdcd);
+            radio::set_autoplay(settings.autoplay);
+            if settings.new_releases {
+                // A minute after start, once a day: new albums from the artists played most.
+                let h = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(60))).await.ok();
+                    let s = h.state::<AppState>();
+                    let _ = commands::check_new_releases(s, h.clone(), false).await;
+                });
+            }
             let converting = Arc::new(AtomicBool::new(false));
             let schedule = scheduler::Scheduler::load(&db);
             scheduler::start(
@@ -261,6 +285,10 @@ pub fn run() {
                 }
             };
             startup::show_window(app.handle(), settings.start_in_tray, has_tray);
+            edge::apply(app.handle());
+            // Songs or folders given on the command line ("Open with Yorify").
+            let args: Vec<String> = std::env::args().skip(1).collect();
+            cli::run(app.handle(), &args, false);
             tray::register_shortcuts(app.handle(), settings.global_shortcuts, &settings.global_keys);
             commands::auto_backup(app.handle());
             updates::start(app.handle());
@@ -282,6 +310,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            cli::take_cli_paths,
             commands::remember_interface,
             startup::autostart_enabled,
             commands::get_activity,
@@ -292,6 +321,25 @@ pub fn run() {
             startup::set_autostart,
             popup::popup_hide,
             popup::popup_hold,
+            popup::popup_save_pos,
+            popup::popup_preview,
+            popup::popup_reset,
+            commands::analysis_status,
+            commands::song_radio,
+            commands::artist_radio,
+            commands::get_mixes,
+            commands::artwork_in_files,
+            commands::import_listening,
+            commands::get_year_extra,
+            commands::artist_online,
+            commands::new_releases,
+            commands::check_new_releases,
+            commands::dismiss_new_release,
+            commands::start_analysis,
+            commands::cancel_analysis,
+            edge::edge_open,
+            edge::edge_open_app,
+            edge::edge_mode,
             commands::set_visualizer,
             commands::discord_available,
             commands::get_profiles,

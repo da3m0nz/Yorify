@@ -370,6 +370,15 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE tracks ADD COLUMN problem TEXT;",
     // 6: HDCD found by a file check (1), not found (0), not checked (NULL).
     "ALTER TABLE tracks ADD COLUMN hdcd INTEGER;",
+    // 7: what listening to a song found (analysis.rs): tempo, first beat, key,
+    // energy and where the sound starts and fades; analyzed is 0 (not yet), 1 or -1 (failed).
+    "ALTER TABLE tracks ADD COLUMN analyzed INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE tracks ADD COLUMN bpm REAL;
+     ALTER TABLE tracks ADD COLUMN beat_ms REAL;
+     ALTER TABLE tracks ADD COLUMN music_key TEXT;
+     ALTER TABLE tracks ADD COLUMN energy REAL;
+     ALTER TABLE tracks ADD COLUMN intro_ms REAL;
+     ALTER TABLE tracks ADD COLUMN outro_ms REAL;",
 ];
 
 fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -1227,6 +1236,12 @@ pub struct Group {
     pub album_count: i64,
     pub track_count: i64,
     pub cover_album_id: Option<i64>,
+    /// Folders: up to four different albums with artwork, for a 2×2 picture.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<i64>,
+    /// Folders: the folder's own cover picture (see `scanner::folder_art`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub art: Option<String>,
 }
 
 /// Built-in smart playlists, filled from the library each time they're opened.
@@ -1257,6 +1272,8 @@ impl Db {
                 album_count: r.get(1)?,
                 track_count: r.get(2)?,
                 cover_album_id: r.get(3)?,
+                covers: vec![],
+                art: None,
             })
         })?;
         rows.collect()
@@ -1276,6 +1293,8 @@ impl Db {
                 album_count: r.get(1)?,
                 track_count: r.get(2)?,
                 cover_album_id: r.get(3)?,
+                covers: vec![],
+                art: None,
             })
         })?;
         rows.collect()
@@ -1352,12 +1371,17 @@ impl Db {
                             if g.cover_album_id.is_none() && t.has_cover {
                                 g.cover_album_id = Some(t.album_id);
                             }
+                            if t.has_cover && g.covers.len() < 4 && !g.covers.contains(&t.album_id) {
+                                g.covers.push(t.album_id);
+                            }
                         }
                         _ => subs.push(Group {
                             key: name.to_string(),
                             album_count: 0,
                             track_count: 1,
                             cover_album_id: t.has_cover.then_some(t.album_id),
+                            covers: if t.has_cover { vec![t.album_id] } else { vec![] },
+                            art: None,
                         }),
                     }
                 }

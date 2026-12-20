@@ -773,3 +773,150 @@ pub fn write_stats(
     refresh_with(db, covers_dir, &paths, HashSet::new(), false)?;
     Ok(result)
 }
+
+// ---------------- artwork in files ----------------
+
+/// What to do with the artwork of many songs at once.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum ArtworkAction {
+    /// Put the album's artwork inside each file.
+    Embed,
+    /// Take the artwork out of each file.
+    Remove,
+    /// Save the album's artwork as cover.jpg in each song's folder.
+    Save,
+}
+
+/// Artwork bigger than this is made smaller before it goes into files.
+const EMBED_MAX_PX: u32 = 1200;
+const EMBED_MAX_BYTES: usize = 1 << 20;
+
+/// The album's best picture for a song: the folder's cover file, else the
+/// artwork Yorify keeps for the album.
+fn album_artwork(db: &Db, covers_dir: &Path, id: i64, path: &Path) -> Option<Vec<u8>> {
+    if let Some(p) = crate::scanner::folder_image(path) {
+        if let Ok(b) = std::fs::read(p) {
+            return Some(b);
+        }
+    }
+    let (album, _, _) = db.album_pos(id)?;
+    std::fs::read(crate::scanner::cover_path(covers_dir, album)).ok()
+}
+
+/// A JPEG or PNG no larger than needed inside a music file.
+pub fn fit_artwork(bytes: Vec<u8>) -> Option<Vec<u8>> {
+    let plain = bytes.starts_with(&[0xFF, 0xD8]) || bytes.starts_with(&[0x89, b'P', b'N', b'G']);
+    let img = image::load_from_memory(&bytes).ok()?;
+    if plain && bytes.len() <= EMBED_MAX_BYTES && img.width().max(img.height()) <= EMBED_MAX_PX * 2 {
+        return Some(bytes);
+    }
+    let img = if img.width().max(img.height()) > EMBED_MAX_PX {
+        img.resize(EMBED_MAX_PX, EMBED_MAX_PX, image::imageops::FilterType::Lanczos3)
+    } else {
+        img
+    };
+    let rgb = img.to_rgb8();
+    let mut out = Vec::new();
+    jpeg_encoder::Encoder::new(&mut out, 90)
+        .encode(rgb.as_raw(), rgb.width() as u16, rgb.height() as u16, jpeg_encoder::ColorType::Rgb)
+        .ok()?;
+    Some(out)
+}
+
+/// Embeds, removes or saves the artwork of `ids`.
+pub fn artwork(db: &Db, covers_dir: &Path, ids: &[i64], action: ArtworkAction) -> rusqlite::Result<EditResult> {
+    let songs = fields(db, ids)?;
+    match action {
+        ArtworkAction::Remove => {
+            let edits: Vec<_> = songs.iter().map(|f| (f.id, TagEdit::default(), Some(vec![]))).collect();
+            edit_each(db, covers_dir, &edits, true)
+        }
+        ArtworkAction::Embed => {
+            let mut result = EditResult::default();
+            // One picture per folder, read and resized once.
+            let mut by_dir: std::collections::HashMap<std::path::PathBuf, Option<Vec<u8>>> = Default::default();
+            let mut edits = vec![];
+            for f in &songs {
+                let path = Path::new(&f.path);
+                let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                let art = by_dir
+                    .entry(dir)
+                    .or_insert_with(|| album_artwork(db, covers_dir, f.id, path).and_then(fit_artwork))
+                    .clone();
+                match art {
+                    Some(a) => edits.push((f.id, TagEdit::default(), Some(a))),
+                    None => result.failed.push((file_name(path), "this album has no artwork".into())),
+                }
+            }
+            let r = edit_each(db, covers_dir, &edits, true)?;
+            result.saved = r.saved;
+            result.failed.extend(r.failed);
+            Ok(result)
+        }
+        ArtworkAction::Save => {
+            let mut result = EditResult::default();
+            let mut done: HashSet<std::path::PathBuf> = HashSet::new();
+            for f in &songs {
+                let path = Path::new(&f.path);
+                let Some(dir) = path.parent() else { continue };
+                if !done.insert(dir.to_path_buf()) {
+                    continue;
+                }
+                // A folder that already has its own cover keeps it.
+                if crate::scanner::dir_image(dir, false).is_some() {
+                    continue;
+                }
+                let Some((album, _, _)) = db.album_pos(f.id) else { continue };
+                let src = crate::scanner::cover_path(covers_dir, album);
+                // The file's own picture is sharper than the cached one.
+                let bytes = embedded_cover(path).or_else(|| std::fs::read(&src).ok());
+                let Some(bytes) = bytes else {
+                    result.failed.push((file_name(path), "this album has no artwork".into()));
+                    continue;
+                };
+                let png = bytes.starts_with(&[0x89, b'P', b'N', b'G']);
+                let out = dir.join(if png { "cover.png" } else { "cover.jpg" });
+                match std::fs::write(&out, &bytes) {
+                    Ok(()) => result.saved += 1,
+                    Err(e) => result.failed.push((dir.display().to_string(), e.to_string())),
+                }
+            }
+            Ok(result)
+        }
+    }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// The front cover inside a file, if it has one.
+fn embedded_cover(path: &Path) -> Option<Vec<u8>> {
+    let file = std::panic::catch_unwind(|| Probe::open(path).and_then(|p| p.read())).ok()?.ok()?;
+    let tag = file.primary_tag()?;
+    tag.get_picture_type(PictureType::CoverFront)
+        .or_else(|| tag.pictures().first())
+        .map(|p| p.data().to_vec())
+}
+
+#[cfg(test)]
+mod artwork_tests {
+    use super::*;
+
+    #[test]
+    fn big_artwork_is_made_smaller() {
+        let img = image::RgbImage::from_fn(3000, 2000, |x, y| image::Rgb([(x % 256) as u8, (y % 256) as u8, 90]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgb8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let out = fit_artwork(png).unwrap();
+        assert!(out.starts_with(&[0xFF, 0xD8]));
+        let back = image::load_from_memory(&out).unwrap();
+        assert_eq!((back.width(), back.height()), (1200, 800));
+        // Small JPEGs go in as they are.
+        let small = out.clone();
+        assert_eq!(fit_artwork(small).unwrap(), out);
+    }
+}

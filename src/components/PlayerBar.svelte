@@ -6,7 +6,7 @@
   import { extras } from "../lib/nowplaying.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
-  import { wheelVolume } from "../lib/wheel";
+  import { wheelSeek, wheelVolume } from "../lib/wheel";
   import CastButton from "./CastButton.svelte";
   import Slider from "./Slider.svelte";
 
@@ -82,7 +82,7 @@
         {#if s.repeat === "one"}<span class="one">1</span>{/if}
       </button>
     </div>
-    <div class="progress">
+    <div class="progress" use:wheelSeek>
       <span class="time tabular">{time(player.position)}</span>
       <Slider
         label={t("player.position")}

@@ -8,7 +8,7 @@
   import { nav, openMenu, panel, playbackMenu, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
-  import { wheelVolume } from "../lib/wheel";
+  import { wheelSeek, wheelVolume } from "../lib/wheel";
   import CastButton from "./CastButton.svelte";
   import Slider from "./Slider.svelte";
 
@@ -70,7 +70,7 @@
             <bdi class="link" onclick={() => nav.go({ name: "album", id: tr.album_id })}>{name(tr.album)}</bdi>
           </div>
         </div>
-        <div class="progress" dir="ltr">
+        <div class="progress" dir="ltr" use:wheelSeek>
           <span class="time tabular">{time(player.position)}</span>
           <Slider
             label={t("player.position")}

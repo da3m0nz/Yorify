@@ -36,7 +36,10 @@
     volume: 0.6,
     ramp_secs: 60,
     last_run: null,
+    wake: true,
   });
+  // Waking from sleep works on Windows and macOS (wake.rs).
+  const canWake = !navigator.userAgent.includes("Linux");
 
   function add(alarm: boolean) {
     const x = blank();
@@ -125,6 +128,9 @@
             <input dir="ltr" type="range" min="5" max="100" value={Math.round(x.volume * 100)} oninput={(e) => ((x.volume = +(e.target as HTMLInputElement).value / 100), (dirty = true))} aria-label={t("schedule.volume")} />
             <span class="unit tabular">{String(Math.round(x.volume * 100))}%</span>
             <label class="inline"><input type="checkbox" checked={x.ramp_secs > 0} onchange={(e) => ((x.ramp_secs = (e.target as HTMLInputElement).checked ? 60 : 0), (dirty = true))} /> {t("schedule.rise")}</label>
+            {#if canWake && x.trigger === "time"}
+              <label class="inline"><input type="checkbox" bind:checked={x.wake} onchange={() => (dirty = true)} /> {t("schedule.wake")}</label>
+            {/if}
           </div>
         {:else}
           <div class="line sub">
@@ -138,7 +144,7 @@
     <button class="btn" onclick={() => add(true)}><Icon name="clock" size={16} /> {t("schedule.addAlarm")}</button>
     <button class="btn" onclick={() => add(false)}><Icon name="plus" size={16} /> {t("schedule.addTask")}</button>
   </div>
-  <p class="note">{t("schedule.note")}</p>
+  <p class="note">{t(canWake ? "schedule.noteWake" : "schedule.note")}</p>
 
   {#snippet footer()}
     <button class="btn" onclick={() => (modal.schedule = false)}>{t("action.close")}</button>

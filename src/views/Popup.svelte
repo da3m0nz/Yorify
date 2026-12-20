@@ -1,7 +1,10 @@
 <script lang="ts">
   // The small window that shows a new song while Yorify is in the background
-  // (made by popup.rs). Clicking it brings Yorify forward.
+  // (made by popup.rs). Clicking it brings Yorify forward; dragging it moves
+  // it, and popup.rs remembers the place.
   import { invoke } from "@tauri-apps/api/core";
+  import { listen } from "@tauri-apps/api/event";
+  import { getCurrentWindow } from "@tauri-apps/api/window";
   import { api } from "../lib/api";
   import { coverUrl } from "../lib/covers.svelte";
   import { name, t } from "../lib/i18n.svelte";
@@ -11,7 +14,42 @@
 
   const tr = $derived(player.track);
 
+  let opacity = $state(1);
+  listen<number>("popup-show", (e) => (opacity = e.payload));
+
+  // A press that moves more than a few pixels is a drag, not a click.
+  let press: { x: number; y: number } | null = null;
+  let dragged = false;
+  function down(e: PointerEvent) {
+    if (e.button !== 0) return;
+    press = { x: e.screenX, y: e.screenY };
+    dragged = false;
+  }
+  async function move(e: PointerEvent) {
+    if (!press || dragged) return;
+    if (Math.hypot(e.screenX - press.x, e.screenY - press.y) < 4) return;
+    dragged = true;
+    press = null;
+    const win = getCurrentWindow();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stop = await win.onMoved(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        invoke("popup_save_pos");
+        stop();
+      }, 400);
+    });
+    await win.startDragging();
+  }
+  function up() {
+    press = null;
+  }
+
   function open() {
+    if (dragged) {
+      dragged = false;
+      return;
+    }
     invoke("popup_hide");
     api.showMain();
   }
@@ -20,6 +58,10 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
   class="popup"
+  style:opacity={opacity}
+  onpointerdown={down}
+  onpointermove={move}
+  onpointerup={up}
   onmouseenter={() => invoke("popup_hold", { hold: true })}
   onmouseleave={() => invoke("popup_hold", { hold: false })}
 >
@@ -35,9 +77,22 @@
         <span class="artist" dir="auto">{name(tr.artist)}</span>
       </span>
     </button>
-    <button class="icon-btn next" aria-label={t("player.next")} title={t("player.next")} onclick={() => player.next()}>
-      <Icon name="next" size={18} />
-    </button>
+    <div class="controls">
+      <button class="icon-btn" aria-label={t("player.previous")} title={t("player.previous")} onclick={() => player.prev()}>
+        <Icon name="prev" size={16} />
+      </button>
+      <button
+        class="icon-btn"
+        aria-label={player.s.playing ? t("action.pause") : t("action.play")}
+        title={player.s.playing ? t("action.pause") : t("action.play")}
+        onclick={() => player.toggle()}
+      >
+        <Icon name={player.s.playing ? "pause" : "play"} size={18} />
+      </button>
+      <button class="icon-btn" aria-label={t("player.next")} title={t("player.next")} onclick={() => player.next()}>
+        <Icon name="next" size={16} />
+      </button>
+    </div>
   {/if}
 </div>
 
@@ -61,6 +116,7 @@
     background: var(--bg);
     box-shadow: inset 0 0 0 1px var(--border);
     user-select: none;
+    transition: opacity 0.2s;
     animation: slide 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   }
   @keyframes slide {
@@ -133,7 +189,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .next {
+  .controls {
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+  }
+  .controls .icon-btn {
+    width: 32px;
+    height: 32px;
   }
 </style>

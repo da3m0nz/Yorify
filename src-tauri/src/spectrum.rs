@@ -27,6 +27,18 @@ pub struct Visual {
     pub bands: Vec<f32>,
     pub wave: Vec<f32>,
     pub level: f32,
+    /// Left and right, linear (1 is full scale): the highest sample and the
+    /// RMS level since the last picture, for the meters.
+    pub peak: [f32; 2],
+    pub rms: [f32; 2],
+}
+
+/// Left/right levels gathered by the tap: highest sample, sum of squares, frames.
+#[derive(Default, Clone, Copy)]
+struct Meter {
+    peak: [f32; 2],
+    sq: [f64; 2],
+    frames: u64,
 }
 const SIZE: usize = 2048;
 
@@ -38,6 +50,7 @@ pub struct Analyzer {
     /// Samples written so far; tells the thread whether anything new arrived.
     written: AtomicU64,
     ring: Mutex<Vec<f32>>,
+    meter: Mutex<Meter>,
 }
 
 impl Analyzer {
@@ -75,6 +88,16 @@ impl Analyzer {
         }
     }
 
+    fn push_meter(&self, m: &Meter) {
+        if let Some(mut t) = self.meter.try_lock() {
+            for c in 0..2 {
+                t.peak[c] = t.peak[c].max(m.peak[c]);
+                t.sq[c] += m.sq[c];
+            }
+            t.frames += m.frames;
+        }
+    }
+
     /// Runs the analysis thread; `emit` gets the bands (0 to 1) while the spectrum
     /// is on, and the detail while the visualizer is open.
     pub fn run(self: Arc<Self>, emit: impl Fn(&[f32; BANDS], Option<&Visual>) + Send + 'static) {
@@ -90,6 +113,8 @@ impl Analyzer {
                 let mut fine = vec![0f32; FINE];
                 let mut wave = vec![0f32; WAVE];
                 let mut level = 0f32;
+                let mut peak = [0f32; 2];
+                let mut rms = [0f32; 2];
                 let mut last = 0u64;
                 let mut idle = 0;
                 loop {
@@ -124,6 +149,13 @@ impl Analyzer {
                         let rate = self.rate.load(Ordering::Relaxed).max(1) as f32;
                         target = to_bands::<BANDS>(&buf, rate);
                         if detail {
+                            let m = std::mem::take(&mut *self.meter.lock());
+                            if m.frames > 0 {
+                                peak = m.peak;
+                                for c in 0..2 {
+                                    rms[c] = (m.sq[c] / m.frames as f64).sqrt() as f32;
+                                }
+                            }
                             fine_target = to_bands::<FINE>(&buf, rate).to_vec();
                             wave = wave_of(&raw);
                             let rms = (raw.iter().map(|x| x * x).sum::<f32>() / SIZE as f32).sqrt();
@@ -132,6 +164,8 @@ impl Analyzer {
                     } else {
                         idle += 1;
                         wave.iter_mut().for_each(|w| *w *= 0.8);
+                        peak = [0.0; 2];
+                        rms = [0.0; 2];
                     }
                     // Bars rise at once and fall smoothly; when playback stops they settle to zero.
                     let fall = |b: &mut f32, t: f32| *b = if t > *b { t } else { (*b * 0.82).max(t) };
@@ -143,7 +177,7 @@ impl Analyzer {
                     }
                     fall(&mut level, level_target);
                     if idle < 60 || bands.iter().any(|b| *b > 0.001) || level > 0.001 {
-                        let visual = detail.then(|| Visual { bands: fine.clone(), wave: wave.clone(), level });
+                        let visual = detail.then(|| Visual { bands: fine.clone(), wave: wave.clone(), level, peak, rms });
                         emit(&bands, visual.as_ref());
                     }
                 }
@@ -191,6 +225,7 @@ pub struct Tap<S> {
     block: Vec<f32>,
     acc: f32,
     ch_i: u16,
+    meter: Meter,
 }
 
 impl<S: Source<Item = f32>> Tap<S> {
@@ -201,6 +236,7 @@ impl<S: Source<Item = f32>> Tap<S> {
             block: Vec::with_capacity(512),
             acc: 0.0,
             ch_i: 0,
+            meter: Meter::default(),
         }
     }
 }
@@ -211,17 +247,31 @@ impl<S: Source<Item = f32>> Iterator for Tap<S> {
     #[inline]
     fn next(&mut self) -> Option<f32> {
         let s = self.inner.next()?;
-        if self.an.on.load(Ordering::Relaxed) {
+        // The Now Playing spectrum or the full-screen visualizer.
+        if self.an.active() {
             let ch = self.inner.channels().max(1);
             self.acc += s;
+            // Meters: the first channel is left, the second right (mono feeds both).
+            if self.ch_i < 2 {
+                let sides: &[usize] = if ch == 1 { &[0, 1] } else { &[self.ch_i as usize] };
+                for &c in sides {
+                    self.meter.peak[c] = self.meter.peak[c].max(s.abs());
+                    self.meter.sq[c] += (s * s) as f64;
+                }
+            }
             self.ch_i += 1;
             if self.ch_i >= ch {
+                self.meter.frames += 1;
                 self.block.push(self.acc / ch as f32);
                 self.acc = 0.0;
                 self.ch_i = 0;
                 if self.block.len() >= 512 {
                     self.an.push(&self.block, self.inner.sample_rate());
                     self.block.clear();
+                    if self.an.detail.load(Ordering::Relaxed) {
+                        self.an.push_meter(&self.meter);
+                    }
+                    self.meter = Meter::default();
                 }
             }
         }

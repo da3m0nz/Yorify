@@ -12,7 +12,7 @@
   import Cover from "../components/Cover.svelte";
   import Icon from "../components/Icon.svelte";
   import LyricsView from "../components/LyricsView.svelte";
-  import { wheelVolume } from "../lib/wheel";
+  import { wheelSeek, wheelVolume } from "../lib/wheel";
   import Slider from "../components/Slider.svelte";
 
   const win = getCurrentWindow();
@@ -168,7 +168,7 @@
       {/if}
     </div>
 
-    <div class="seek" dir="ltr">
+    <div class="seek" dir="ltr" use:wheelSeek>
       <Slider
         label={t("player.position")}
         valueText={`${time(player.position)} / ${time(s.duration_ms)}`}
@@ -229,7 +229,7 @@
         <button class="icon-btn strong" aria-label={t("player.next")} onclick={player.next}><Icon name="next" size={20} /></button>
       </div>
     </div>
-    <div class="line-seek" dir="ltr">
+    <div class="line-seek" dir="ltr" use:wheelSeek>
       <Slider
         label={t("player.position")}
         valueText={`${time(player.position)} / ${time(s.duration_ms)}`}
