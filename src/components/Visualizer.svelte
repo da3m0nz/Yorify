@@ -174,7 +174,7 @@
     const graphH = Math.max(120, (bottom - top) * 0.6);
     const scopeW = (W - pad * 2 - gap) * 0.4;
     const ink = "rgba(242, 241, 236, ";
-    ctx.font = "600 11px Inter, system-ui, sans-serif";
+    ctx.font = '600 11px Inter, "Vazirmatn", system-ui, sans-serif';
     ctx.textBaseline = "middle";
 
     const panel = (x: number, y: number, w: number, h: number, label: string) => {

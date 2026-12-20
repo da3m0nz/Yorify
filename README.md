@@ -277,7 +277,7 @@ Ideas, bug reports and pull requests are welcome. See [CONTRIBUTING.md](.github/
 
 © 2026 YoRHa Software. Yorify's code is released under the [GNU General Public License, version 3](LICENSE) or (at your option) any later version.
 
-The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`). The icons are [Phosphor Icons](https://phosphoricons.com), MIT License. Headphone profiles come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq) (MIT License), downloaded when you search. Song identification uses [AcoustID](https://acoustid.org) and [rusty-chromaprint](https://github.com/darksv/rusty-chromaprint) (MIT License); disc names come from [MusicBrainz](https://musicbrainz.org) and rip checks from [AccurateRip](http://www.accuraterip.com).
+The interface font [Inter](https://rsms.me/inter/) is included under the SIL Open Font License (`src/assets/fonts/OFL-Inter.txt`), and Persian and Arabic text uses [Vazirmatn](https://github.com/rastikerdar/vazirmatn), under the same license (`src/assets/fonts/OFL-Vazirmatn.txt`). The icons are [Phosphor Icons](https://phosphoricons.com), MIT License. Headphone profiles come from [AutoEQ](https://github.com/jaakkopasanen/AutoEq) (MIT License), downloaded when you search. Song identification uses [AcoustID](https://acoustid.org) and [rusty-chromaprint](https://github.com/darksv/rusty-chromaprint) (MIT License); disc names come from [MusicBrainz](https://musicbrainz.org) and rip checks from [AccurateRip](http://www.accuraterip.com).
 
 ---
 

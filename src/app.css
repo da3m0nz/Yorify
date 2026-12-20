@@ -1,10 +1,12 @@
-/* Yorify: YoRHa Software palette, Inter, light and dark themes. */
+/* Yorify: YoRHa Software palette, Inter and Vazirmatn, light and dark themes. */
 
 @font-face { font-family: "Inter"; font-weight: 400; font-display: swap; src: url("./assets/fonts/Inter-400.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 500; font-display: swap; src: url("./assets/fonts/Inter-500.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 600; font-display: swap; src: url("./assets/fonts/Inter-600.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 700; font-display: swap; src: url("./assets/fonts/Inter-700.woff2") format("woff2"); }
 @font-face { font-family: "Inter"; font-weight: 800; font-display: swap; src: url("./assets/fonts/Inter-800.woff2") format("woff2"); }
+/* Persian and Arabic letters. The Non-Latin build has no Latin letters, so Inter keeps them. */
+@font-face { font-family: "Vazirmatn"; font-weight: 100 900; font-display: swap; src: url("./assets/fonts/Vazirmatn-NL-Variable.woff2") format("woff2"); unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+200C-200F, U+FB50-FDFF, U+FE70-FEFF; }
 
 :root {
   /* Brand palette */
@@ -51,7 +53,7 @@
   --z-dialog: 200;
   --z-toast: 300;
 
-  font-family: "Inter", system-ui, sans-serif;
+  font-family: "Inter", "Vazirmatn", system-ui, sans-serif;
   font-size: 14px;
   line-height: 1.45;
   color: var(--text);
