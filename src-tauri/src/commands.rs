@@ -1145,6 +1145,44 @@ pub async fn import_listening(s: State<'_, AppState>, app: AppHandle, paths: Vec
     Ok(r)
 }
 
+/// The online part of an artist's page, and the discography marked with what the library has.
+#[derive(Serialize)]
+pub struct ArtistOnline {
+    pub info: crate::artistinfo::ArtistInfo,
+    pub discography: Vec<crate::artistinfo::DiscEntry>,
+}
+
+#[tauri::command]
+pub async fn artist_online(s: State<'_, AppState>, artist: String, refresh: bool) -> R<ArtistOnline> {
+    let dir = s.data_dir.join("artists");
+    let info = crate::artistinfo::info(&dir, &artist, refresh).await?;
+    let discography = crate::artistinfo::discography(&s.db, &artist, &info.releases);
+    Ok(ArtistOnline { info, discography })
+}
+
+#[tauri::command]
+pub fn new_releases(s: State<AppState>) -> Vec<crate::artistinfo::NewRelease> {
+    crate::artistinfo::new_releases(&s.db)
+}
+
+/// Looks for new releases now (`force`) or when a day has passed; emits `new-releases` with what is new.
+#[tauri::command]
+pub async fn check_new_releases(s: State<'_, AppState>, app: AppHandle, force: bool) -> R<Vec<crate::artistinfo::NewRelease>> {
+    let found = crate::artistinfo::check_new(&s.db, &s.data_dir.join("artists"), force).await?;
+    if !found.is_empty() {
+        let _ = app.emit("new-releases", &found);
+    }
+    Ok(found)
+}
+
+/// Dismisses a new release from Home.
+#[tauri::command]
+pub fn dismiss_new_release(s: State<AppState>, id: String) -> R<()> {
+    let mut all = crate::artistinfo::new_releases(&s.db);
+    all.retain(|r| r.release.id != id);
+    s.db.set_setting("new_releases", &serde_json::to_string(&all).map_err(e)?).map_err(e)
+}
+
 /// Embeds, removes or saves the artwork of many songs at once.
 #[tauri::command]
 pub async fn artwork_in_files(
@@ -1611,6 +1649,10 @@ pub struct AppSettings {
     pub analyze_songs: bool,
     /// When the queue ends, keep playing similar songs from the library.
     pub autoplay: bool,
+    /// Look up new albums from the artists played most, once a day.
+    pub new_releases: bool,
+    /// Show a photo, a short biography and the full discography on artist pages.
+    pub artist_online: bool,
     /// The bar that slides out from an edge of the screen: "off", "bottom", "left" or "right".
     pub edge_bar: String,
 }
@@ -1652,6 +1694,8 @@ impl Default for AppSettings {
             edge_bar: "off".into(),
             analyze_songs: true,
             autoplay: true,
+            new_releases: true,
+            artist_online: true,
             global_keys: keys(&[
                 ("playPause", &format!("{m}+KeyP")),
                 ("next", &format!("{m}+ArrowRight")),

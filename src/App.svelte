@@ -190,6 +190,7 @@
       fullFromEdge = true;
       nav.go({ name: "now" });
     });
+    listen("new-releases", () => toast(t("toast.newReleases")));
   }
 </script>
 

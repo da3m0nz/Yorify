@@ -42,6 +42,7 @@ mod startup;
 mod analysis;
 mod radio;
 mod importer;
+mod artistinfo;
 mod edge;
 mod popup;
 mod cast;
@@ -234,6 +235,15 @@ pub fn run() {
             let settings = commands::app_settings(&db);
             ffmpeg::set_hdcd(settings.hdcd);
             radio::set_autoplay(settings.autoplay);
+            if settings.new_releases {
+                // A minute after start, once a day: new albums from the artists played most.
+                let h = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    tauri::async_runtime::spawn_blocking(|| std::thread::sleep(std::time::Duration::from_secs(60))).await.ok();
+                    let s = h.state::<AppState>();
+                    let _ = commands::check_new_releases(s, h.clone(), false).await;
+                });
+            }
             let converting = Arc::new(AtomicBool::new(false));
             let schedule = scheduler::Scheduler::load(&db);
             scheduler::start(
@@ -320,6 +330,10 @@ pub fn run() {
             commands::get_mixes,
             commands::artwork_in_files,
             commands::import_listening,
+            commands::artist_online,
+            commands::new_releases,
+            commands::check_new_releases,
+            commands::dismiss_new_release,
             commands::start_analysis,
             commands::cancel_analysis,
             edge::edge_open,

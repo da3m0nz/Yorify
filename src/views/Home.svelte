@@ -1,5 +1,7 @@
 <script lang="ts">
-  import { api, type Album, type Stats } from "../lib/api";
+  import { api, type Album, type NewRelease, type Stats } from "../lib/api";
+  import { openUrl } from "../lib/open";
+  import { listen } from "@tauri-apps/api/event";
   import { bytes, longDuration } from "../lib/format";
   import { count, name, t, type Key, sep } from "../lib/i18n.svelte";
   import appIcon from "../assets/icon.png";
@@ -12,13 +14,24 @@
 
   let data = $state<{ recent: Album[]; played: Album[]; discover: Album[] } | null>(null);
   let stats = $state<Stats | null>(null);
+  let fresh = $state<NewRelease[]>([]);
+  let broken = $state<Record<string, boolean>>({});
 
   $effect(() => {
     library.version;
     api.home().then((d) => (data = d));
     api.stats().then((s) => (stats = s));
     loadMixes(true);
+    api.newReleases().then((r) => (fresh = r));
   });
+  $effect(() => {
+    const off = listen("new-releases", () => api.newReleases().then((r) => (fresh = r)));
+    return () => void off.then((f) => f());
+  });
+  async function dismiss(id: string) {
+    fresh = fresh.filter((r) => r.id !== id);
+    await api.dismissNewRelease(id);
+  }
 
   let userName = $state("");
   api.appSettings().then((s) => (userName = s.user_name.trim()));
@@ -90,6 +103,28 @@
       </div>
     {/if}
 
+    {#if fresh.length}
+      <h2 class="section-title">{t("home.newReleases")}</h2>
+      <div class="shelf fade-in">
+        {#each fresh as r (r.id)}
+          <div class="slot new">
+            <button class="new-card" onclick={() => openUrl(`https://musicbrainz.org/release-group/${r.id}`)}>
+              <div class="new-art">
+                {#if !broken[r.id]}
+                  <img src="https://coverartarchive.org/release-group/{r.id}/front-250" alt="" loading="lazy" onerror={() => (broken[r.id] = true)} />
+                {:else}
+                  <Icon name="album" size={32} />
+                {/if}
+              </div>
+              <div class="title ellipsis"><bdi>{r.title}</bdi></div>
+              <div class="artists ellipsis"><bdi>{name(r.artist)}</bdi> · <span class="tabular">{r.date}</span></div>
+            </button>
+            <button class="hide-new icon-btn" aria-label="{t('home.dismiss')}: {r.title}" title={t("home.dismiss")} onclick={() => dismiss(r.id)}><Icon name="close" size={14} /></button>
+          </div>
+        {/each}
+      </div>
+    {/if}
+
     {#if data}
       {#each [["home.recentlyPlayed", data.played], ["home.recentlyAdded", data.recent], ["home.rediscover", data.discover]] as [key, albums]}
         {#if (albums as Album[]).length}
@@ -142,6 +177,59 @@
   }
   .slot {
     scroll-snap-align: start;
+  }
+  .new {
+    position: relative;
+  }
+  .new-card {
+    display: block;
+    width: 100%;
+    text-align: start;
+    border-radius: var(--radius);
+  }
+  .new-card:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .new-art {
+    aspect-ratio: 1;
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--bg-hover);
+    display: grid;
+    place-items: center;
+    color: var(--text-3);
+    margin-bottom: 8px;
+    box-shadow: var(--shadow);
+  }
+  .new-art img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .new-card .title {
+    font-weight: 600;
+    font-size: 14px;
+  }
+  .new-card .artists {
+    color: var(--text-2);
+    font-size: 13px;
+  }
+  .hide-new {
+    position: absolute;
+    top: 6px;
+    inset-inline-end: 6px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.5);
+    color: #fff;
+    opacity: 0;
+    transition: opacity 0.15s ease;
+  }
+  .new:hover .hide-new,
+  .hide-new:focus-visible {
+    opacity: 1;
   }
   .mix-card {
     outline: none;

@@ -785,6 +785,16 @@
       </label>
       <p class="hint">{t("settings.autoplayText")}</p>
       <label class="setting">
+        <span>{t("settings.artistOnline")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.artist_online} onchange={saveApp} />
+      </label>
+      <p class="hint">{t("settings.artistOnlineText")}</p>
+      <label class="setting">
+        <span>{t("settings.newReleases")}</span>
+        <input type="checkbox" class="toggle" bind:checked={app.new_releases} onchange={() => { saveApp(); if (app?.new_releases) api.checkNewReleases(true); }} />
+      </label>
+      <p class="hint">{t("settings.newReleasesText")}</p>
+      <label class="setting">
         <span>{t("settings.analyzeSongs")}</span>
         <input
           type="checkbox"

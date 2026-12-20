@@ -234,6 +234,10 @@ export interface AppSettings {
   analyze_songs: boolean;
   /** When the queue runs out, keep playing similar songs. */
   autoplay: boolean;
+  /** Look up new albums from the artists played most, once a day. */
+  new_releases: boolean;
+  /** A photo, biography and full discography on artist pages. */
+  artist_online: boolean;
 }
 export interface ImportSummary {
   likes: number;
@@ -245,6 +249,18 @@ export interface ImportSummary {
   missing: [string, string][];
   skipped: string[];
 }
+export interface Release {
+  id: string;
+  title: string;
+  date: string;
+  kind: string;
+  extra: string[];
+}
+export interface ArtistOnline {
+  info: { mbid: string; name: string; about: string; bio: string; photo: string | null; wiki_url: string | null; releases: Release[] };
+  discography: (Release & { album_id: number | null })[];
+}
+export type NewRelease = Release & { artist: string };
 export interface AnalysisStatus {
   analyzed: number;
   total: number;
@@ -712,6 +728,10 @@ export const api = {
   songRadio: (id: number) => invoke<number[]>("song_radio", { id }),
   artistRadio: (artist: string) => invoke<number[]>("artist_radio", { artist }),
   mixes: () => invoke<Mix[]>("get_mixes"),
+  artistOnline: (artist: string, refresh = false) => invoke<ArtistOnline>("artist_online", { artist, refresh }),
+  newReleases: () => invoke<NewRelease[]>("new_releases"),
+  checkNewReleases: (force = false) => invoke<NewRelease[]>("check_new_releases", { force }),
+  dismissNewRelease: (id: string) => invoke<void>("dismiss_new_release", { id }),
   importListening: (paths: string[]) => invoke<ImportSummary>("import_listening", { paths }),
   artworkInFiles: (ids: number[], action: "embed" | "remove" | "save") =>
     invoke<{ saved: number; failed: [string, string][] }>("artwork_in_files", { ids, action }),
