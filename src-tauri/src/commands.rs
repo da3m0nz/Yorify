@@ -228,6 +228,51 @@ pub async fn organize_apply(
     Ok(r)
 }
 
+/// Shows song files selected in Explorer, Finder or the file manager.
+#[tauri::command]
+pub fn reveal_tracks(s: State<AppState>, ids: Vec<i64>) -> R<()> {
+    let paths: Vec<std::path::PathBuf> = s
+        .db
+        .tracks_by_ids(&ids)
+        .map_err(e)?
+        .into_iter()
+        .map(|t| std::path::PathBuf::from(crate::cue::real_path(&t.path)))
+        .filter(|p| p.exists())
+        .take(50)
+        .collect();
+    if paths.is_empty() {
+        return Err("The file is not there any more.".into());
+    }
+    tauri_plugin_opener::reveal_items_in_dir(&paths).map_err(e)
+}
+
+#[tauri::command]
+pub async fn move_tracks_preview(
+    s: State<'_, AppState>,
+    ids: Vec<i64>,
+    dest: String,
+) -> R<Vec<crate::organize::Move>> {
+    crate::organize::plan_to_folder(&s.db, &ids, std::path::Path::new(&dest)).map_err(e)
+}
+
+#[tauri::command]
+pub async fn move_tracks(
+    s: State<'_, AppState>,
+    ids: Vec<i64>,
+    dest: String,
+) -> R<crate::organize::Applied> {
+    crate::organize::move_to_folder(&s.db, &s.covers_dir, &ids, std::path::Path::new(&dest)).map_err(e)
+}
+
+/// Moves song files to the Recycle Bin or Trash and takes them out of the library.
+#[tauri::command]
+pub async fn delete_track_files(
+    s: State<'_, AppState>,
+    ids: Vec<i64>,
+) -> R<crate::organize::Deleted> {
+    crate::organize::delete_files(&s.db, &ids).map_err(e)
+}
+
 #[tauri::command]
 pub fn get_tracks(s: State<AppState>, ids: Vec<i64>) -> R<Vec<Track>> {
     s.db.tracks_by_ids(&ids).map_err(e)

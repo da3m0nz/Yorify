@@ -69,7 +69,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Add a folder** on first launch. Albums and artists come from file tags, with artwork from embedded images or `cover.jpg`.
 - **Find music** with `Ctrl+K` or `⌘K`. Try `genre is jazz and year > 1990` to narrow the results.
 - **Listen** with ReplayGain, a 10- or 18-band equalizer and optional headphone correction. Put a matching `.lrc` file beside a song for timed lyrics.
-- **Manage your files** with the tag editor, duplicate finder and format converter. Back up your ratings, favorites and playlists before moving computers.
+- **Manage your files** with the tag editor, duplicate finder and format converter. Show a song in its folder, move songs to another folder (plays, ratings and playlists stay) or send them to the Recycle Bin, right from the song menu. Back up your ratings, favorites and playlists before moving computers.
 - **Discover your own library** with song and artist radio, daily mixes, Autoplay and AutoMix, and bring your likes and history over from Spotify or Apple Music.
 
 <details>
@@ -94,7 +94,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Synced lyrics.** From a `.lrc` file next to the song or from its tags, or found online on request (LRCLIB). The current line follows the music; click a line to jump there. Persian `.lrc` files in older encodings work too. Write or fix lyrics in Yorify and sync them by tapping along.
 - **Equalizer.** Ten or eighteen bands with presets and a live response curve. It lowers the volume by your largest boost, so the sound never clips; when it's off or flat, playback is bit-perfect.
 - **Headphone correction and convolution.** Pick your headphones from the more than 8,000 AutoEQ profiles to make them sound neutral, or open any EqualizerAPO `ParametricEQ.txt`. Play through an impulse response (a room correction, a speaker or a space) with a mix and a level.
-- **Effects and sound options.** Reverb, echo, chorus, flanger, bass boost, enhancer, voice remover (karaoke) and pitch shift without a speed change. Put the effects in the order you like and save them as presets. Fades on pause and seek, a gap between songs, skipping silence, surround mixed to stereo, a fixed output sample rate, and peak normalization.
+- **Effects and sound options.** Reverb, echo, chorus, flanger, bass boost, enhancer, voice remover (karaoke) and pitch shift without a speed change. Put the effects in the order you like and save them as presets. Fades on pause and seek, a gap between songs, skipping silence, surround mixed to stereo, stereo spread over 5.1 or 7.1 speakers, a fixed output sample rate, and peak normalization.
 
 </details>
 

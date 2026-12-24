@@ -175,6 +175,8 @@ export interface AudioSettings {
   trim_silence: boolean;
   downmix: boolean;
   output_rate: number | null;
+  /** Speakers to spread stereo over: 0 (off), 6 (5.1) or 8 (7.1). */
+  upmix: number;
   shuffle_by: "songs" | "albums" | "folders";
 }
 export interface FxSettings {
@@ -597,6 +599,13 @@ export const api = {
   duplicates: () => invoke<Track[][]>("find_duplicates"),
   missing: () => invoke<Track[]>("find_missing"),
   removeTracks: (ids: number[]) => invoke<void>("remove_tracks", { ids }),
+  revealTracks: (ids: number[]) => invoke<void>("reveal_tracks", { ids }),
+  moveTracksPreview: (ids: number[], dest: string) =>
+    invoke<{ id: number; from: string; to: string; status: "move" | "same" | "conflict" | "skip" }[]>("move_tracks_preview", { ids, dest }),
+  moveTracks: (ids: number[], dest: string) =>
+    invoke<{ moved: number; failed: [string, string][] }>("move_tracks", { ids, dest }),
+  deleteTrackFiles: (ids: number[]) =>
+    invoke<{ deleted: number; skipped: number; failed: [string, string][] }>("delete_track_files", { ids }),
   organizePreview: (ids: number[], pattern: string) => invoke<Move[]>("organize_preview", { ids, pattern }),
   organizeApply: (ids: number[], pattern: string) =>
     invoke<{ moved: number; failed: [string, string][] }>("organize_apply", { ids, pattern }),

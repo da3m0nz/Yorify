@@ -1,4 +1,5 @@
 import { listen } from "@tauri-apps/api/event";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api, type CheckSummary, type FolderPlaylist, type Chapter, type ConvertDone, type AudioSettings, type PlayerState, type Playlist, type ScanProgress, type ScanSummary, type Track } from "./api";
 import { num, t } from "./i18n.svelte";
 import { time } from "./format";
@@ -299,6 +300,15 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
     },
   };
   const check: MenuItem = { label: t("check.menu"), action: () => checkFiles(ids) };
+  const fileItems: MenuItem = {
+    label: t("files.menu"),
+    submenu: [
+      { label: t("files.reveal"), action: () => api.revealTracks(ids).catch((e) => toast(String(e))) },
+      { label: t("files.move"), action: () => moveFiles(ids) },
+      { label: "", separator: true },
+      { label: t("files.delete"), action: () => deleteFiles(ids) },
+    ],
+  };
   const save: MenuItem = {
     label: t("stats.write"),
     submenu: [
@@ -357,15 +367,72 @@ export function trackMenu(tracks: Track[], extra: MenuItem[] = []): MenuItem[] {
       rename,
       convert,
       copyTo,
+      fileItems,
       { label: t("chapters.edit"), action: () => (modal.chapters = one.id) },
       { label: t("action.goToAlbum"), action: () => nav.go({ name: "album", id: one.album_id }) },
       { label: t("action.goToArtist"), action: () => nav.go({ name: "artist", artist: one.artist }) },
       { label: t("share.song"), action: () => (modal.share = { trackId: one.id, lines: [] }) },
     );
   }
-  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, artworkMenu, check, rename, convert, copyTo);
+  if (!one) items.push({ label: "", separator: true }, rating, editInfo, save, artworkMenu, check, rename, convert, copyTo, fileItems);
   if (extra.length) items.push({ label: "", separator: true }, ...extra);
   return items;
+}
+
+/** Windows keeps the playing file open, so move on before moving or deleting it. */
+async function letGo(ids: number[]) {
+  if (player.track && ids.includes(player.track.id)) {
+    await api.next().catch(() => {});
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+
+/** Moves song files to another folder; Yorify keeps them, with their plays and playlists. */
+export async function moveFiles(ids: number[]) {
+  const dest = await openDialog({ directory: true, multiple: false, title: t("files.moveTitle") });
+  if (typeof dest !== "string") return;
+  try {
+    const plan = await api.moveTracksPreview(ids, dest);
+    const moving = plan.filter((m) => m.status === "move").length;
+    const taken = plan.filter((m) => m.status === "conflict").length;
+    const skipped = plan.filter((m) => m.status === "skip").length;
+    if (!moving) return toast(taken ? t("files.allTaken") : t("files.nothingToMove"));
+    const notes = [taken ? t("files.taken", { n: num(taken) }) : "", skipped ? t("files.skipped", { n: num(skipped) }) : ""].filter(Boolean).join(" ");
+    const ok = await confirmAction(
+      moving === 1 ? t("files.moveOne") : t("files.moveMany", { n: num(moving) }),
+      `${dest}${notes ? `\n\n${notes}` : ""}`,
+      t("files.moveButton"),
+    );
+    if (!ok) return;
+    await letGo(plan.filter((m) => m.status === "move").map((m) => m.id));
+    const r = await api.moveTracks(ids, dest);
+    library.version++;
+    toast(r.failed.length ? t("files.movedSome", { n: num(r.moved), f: num(r.failed.length) }) : r.moved === 1 ? t("files.movedOne") : t("files.moved", { n: num(r.moved) }));
+  } catch (e) {
+    toast(String(e));
+  }
+}
+
+/** Moves song files to the Recycle Bin or Trash and takes them out of the library. */
+export async function deleteFiles(ids: number[]) {
+  const ok = await confirmAction(
+    ids.length === 1 ? t("files.deleteOne") : t("files.deleteMany", { n: num(ids.length) }),
+    t("files.deleteText"),
+    t("files.deleteButton"),
+  );
+  if (!ok) return;
+  try {
+    await letGo(ids);
+    const r = await api.deleteTrackFiles(ids);
+    library.version++;
+    const parts = [r.deleted === 1 ? t("files.deletedOne") : t("files.deleted", { n: num(r.deleted) })];
+    if (r.skipped) parts.push(t("files.deleteSkipped", { n: num(r.skipped) }));
+    if (r.failed.length) parts.push(t("files.deleteFailed", { n: num(r.failed.length) }));
+    toast(parts.join(" "));
+    await library.loadPlaylists();
+  } catch (e) {
+    toast(String(e));
+  }
 }
 
 /** Small interface preferences kept in this window's storage. */

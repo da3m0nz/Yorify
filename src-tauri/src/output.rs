@@ -14,6 +14,8 @@ pub struct Output {
     /// Name of the device actually opened.
     pub device: String,
     pub exclusive: bool,
+    /// Channels asked for (2, or 6/8 to upmix); the device may have fewer.
+    pub wanted: u16,
 }
 
 enum Backend {
@@ -61,7 +63,7 @@ impl Output {
     /// Opens `device` (or the system default) at `rate` when the device supports it.
     /// With `exclusive` (Windows only) Yorify takes the device for itself; if that
     /// fails, it falls back to shared mode.
-    pub fn open(device: Option<&str>, rate: u32, exclusive: bool) -> Result<Output, String> {
+    pub fn open(device: Option<&str>, rate: u32, exclusive: bool, wanted: u16) -> Result<Output, String> {
         #[cfg(target_os = "windows")]
         if exclusive {
             match exclusive::Exclusive::open(device, rate) {
@@ -71,6 +73,7 @@ impl Output {
                         rate,
                         device: name,
                         exclusive: true,
+                        wanted,
                     });
                 }
                 Err(e) => log::warn!("exclusive mode unavailable ({e}), using shared mode"),
@@ -89,10 +92,12 @@ impl Output {
                         && c.max_sample_rate().0 >= rate
                 })
                 .collect();
-            // Prefer stereo float output.
+            // Prefer the channels asked for (stereo unless upmixing), then float output.
             matching.sort_by_key(|c| {
                 (
-                    c.channels() != 2,
+                    c.channels() != wanted,
+                    // Upmixing: more speakers than asked beats stereo.
+                    c.channels() < wanted,
                     c.sample_format() != cpal::SampleFormat::F32,
                 )
             });
@@ -116,11 +121,20 @@ impl Output {
             rate: actual,
             device: name,
             exclusive: false,
+            wanted,
         })
     }
 
     pub fn new_sink(&self) -> Result<Sink, String> {
         match &self.backend {
+            Backend::Shared { handle, .. } if self.wanted > 2 => {
+                // Upmixing: keep every song on a frame boundary (see `Aligned`).
+                let (sink, queue) = Sink::new_idle();
+                handle
+                    .play_raw(Aligned::new(queue, self.wanted))
+                    .map_err(|e| e.to_string())?;
+                Ok(sink)
+            }
             Backend::Shared { handle, .. } => Sink::try_new(handle).map_err(|e| e.to_string()),
             #[cfg(target_os = "windows")]
             Backend::Exclusive(ex) => {
@@ -138,6 +152,74 @@ impl Output {
             #[cfg(target_os = "windows")]
             Backend::Exclusive(ex) => ex.alive(),
         }
+    }
+}
+
+/// A sink's queue fills gaps with mono silence, and rodio's mixer counts those
+/// samples as if they had the next song's channels. With stereo that never
+/// shows, but with 5.1 or 7.1 a song could start partway through a frame, and
+/// every channel would then land on the wrong speaker. This holds back the
+/// first sample of each new song and pads with silence until a frame starts.
+struct Aligned<S> {
+    inner: S,
+    channels: u16,
+    pos: u16,
+    last: u16,
+    held: Option<f32>,
+}
+
+impl<S: rodio::Source<Item = f32>> Aligned<S> {
+    fn new(inner: S, channels: u16) -> Self {
+        Aligned {
+            last: inner.channels(),
+            inner,
+            channels: channels.max(1),
+            pos: 0,
+            held: None,
+        }
+    }
+
+    fn step(&mut self, v: f32) -> Option<f32> {
+        self.pos = (self.pos + 1) % self.channels;
+        Some(v)
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> Iterator for Aligned<S> {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        if let Some(v) = self.held {
+            if self.pos != 0 {
+                return self.step(0.0);
+            }
+            self.held = None;
+            return self.step(v);
+        }
+        let v = self.inner.next()?;
+        let ch = self.inner.channels();
+        if ch != self.last {
+            self.last = ch;
+            if ch == self.channels && self.pos != 0 {
+                self.held = Some(v);
+                return self.step(0.0);
+            }
+        }
+        self.step(v)
+    }
+}
+
+impl<S: rodio::Source<Item = f32>> rodio::Source for Aligned<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        self.channels
+    }
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<std::time::Duration> {
+        None
     }
 }
 
@@ -394,5 +476,25 @@ mod exclusive {
                 let _ = t.join();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rodio::Source;
+
+    #[test]
+    fn songs_start_on_a_frame() {
+        // Five mono silent samples, then a 6-channel song: it must start at channel 0.
+        let (sink, queue) = Sink::new_idle();
+        sink.append(rodio::source::Zero::<f32>::new_samples(1, 44_100, 5));
+        sink.append(rodio::buffer::SamplesBuffer::new(6, 44_100, vec![1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]));
+        let a = Aligned::new(queue, 6);
+        assert_eq!(a.channels(), 6);
+        let out: Vec<f32> = a.take(18).collect();
+        let first = out.iter().position(|v| *v == 1.0).unwrap();
+        assert_eq!(first % 6, 0, "{out:?}");
+        assert_eq!(&out[first..first + 6], &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
     }
 }
