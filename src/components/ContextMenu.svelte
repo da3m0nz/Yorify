@@ -9,12 +9,12 @@
   // Keep the menu inside the window.
   $effect(() => {
     if (!menu.open || !el) return;
-    const r = el.getBoundingClientRect();
-    // Right to left: open towards the left of the pointer.
-    const x = menu.x;
+    // offsetWidth/Height ignore the opening animation's scale.
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
     pos = {
-      x: Math.max(8, Math.min(x, window.innerWidth - r.width - 8)),
-      y: Math.min(menu.y, window.innerHeight - r.height - 8),
+      x: Math.max(8, Math.min(menu.x, window.innerWidth - w - 8)),
+      y: Math.max(8, Math.min(menu.y, window.innerHeight - h - 8)),
     };
     sub = null;
   });
@@ -42,7 +42,7 @@
 {#if menu.open}
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <div class="backdrop" onclick={close} oncontextmenu={(e) => { e.preventDefault(); close(); }}></div>
-  <div class="menu" bind:this={el} style="left:{pos.x}px;top:{pos.y}px" role="menu">
+  <div class="menu" bind:this={el} style="left:{pos.x}px;top:{pos.y}px;max-height:calc(100vh - 16px);overflow:auto" role="menu">
     {#each menu.items as it}
       {#if it.separator}
         <div class="sep"></div>

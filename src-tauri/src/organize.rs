@@ -185,7 +185,10 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
         Ok(()) => Ok(()),
         Err(_) => {
             std::fs::copy(from, to)?;
-            std::fs::remove_file(from)
+            // The original is in use (Windows locks open files): don't leave a copy.
+            std::fs::remove_file(from).inspect_err(|_| {
+                let _ = std::fs::remove_file(to);
+            })
         }
     }
 }
@@ -203,15 +206,97 @@ fn is_image(p: &Path) -> bool {
 }
 
 pub fn apply(db: &Db, covers_dir: &Path, ids: &[i64], pattern: &str) -> rusqlite::Result<Applied> {
+    let moves = plan(db, ids, pattern)?;
+    apply_moves(db, covers_dir, moves)
+}
+
+/// Where each song would go when moved into `dest`, keeping its file name.
+pub fn plan_to_folder(db: &Db, ids: &[i64], dest: &Path) -> rusqlite::Result<Vec<Move>> {
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut out = vec![];
+    for t in db.tracks_by_ids(ids)? {
+        let from = PathBuf::from(&t.path);
+        let mut m = Move {
+            id: t.id,
+            from: t.path.clone(),
+            to: t.path.clone(),
+            status: "skip",
+        };
+        // Songs inside a CUE file, an archive or a disc image can't move alone.
+        if crate::cue::is_virtual(&t.path)
+            || crate::container::split(&t.path).is_some()
+            || !from.is_file()
+        {
+            out.push(m);
+            continue;
+        }
+        let to = dest.join(from.file_name().unwrap_or_default());
+        m.to = to.to_string_lossy().to_string();
+        let key = m.to.to_lowercase();
+        m.status = if from == to {
+            "same"
+        } else if taken.contains(&key) || (to.exists() && !same_name(&from, &to)) {
+            "conflict"
+        } else {
+            "move"
+        };
+        taken.insert(key);
+        out.push(m);
+    }
+    Ok(out)
+}
+
+pub fn move_to_folder(db: &Db, covers_dir: &Path, ids: &[i64], dest: &Path) -> rusqlite::Result<Applied> {
+    let moves = plan_to_folder(db, ids, dest)?;
+    apply_moves(db, covers_dir, moves)
+}
+
+/// What deleting songs did.
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct Deleted {
+    pub deleted: usize,
+    /// Songs that are part of a bigger file (CUE sheet, archive, disc image).
+    pub skipped: usize,
+    pub failed: Vec<(String, String)>,
+}
+
+/// Moves song files (and their `.lrc` lyrics) to the Recycle Bin or Trash, and
+/// takes them out of the library. Missing files just leave the library.
+pub fn delete_files(db: &Db, ids: &[i64]) -> rusqlite::Result<Deleted> {
+    let mut out = Deleted::default();
+    let mut gone = vec![];
+    for t in db.tracks_by_ids(ids)? {
+        if crate::cue::is_virtual(&t.path) || crate::container::split(&t.path).is_some() {
+            out.skipped += 1;
+            continue;
+        }
+        let path = PathBuf::from(&t.path);
+        if path.exists() {
+            if let Err(err) = trash::delete(&path) {
+                out.failed.push((t.path.clone(), err.to_string()));
+                continue;
+            }
+            let lrc = path.with_extension("lrc");
+            if lrc.is_file() {
+                let _ = trash::delete(&lrc);
+            }
+        }
+        gone.push(t.id);
+        out.deleted += 1;
+    }
+    db.remove_tracks(&gone)?;
+    crate::scanner::rebuild_albums(db)?;
+    Ok(out)
+}
+
+fn apply_moves(db: &Db, covers_dir: &Path, moves: Vec<Move>) -> rusqlite::Result<Applied> {
     let roots: Vec<PathBuf> = db.folders()?.into_iter().map(PathBuf::from).collect();
     let mut result = Applied::default();
     let mut new_paths = vec![];
     let mut albums = HashSet::new();
     // Old folder → a folder its songs went to, for the artwork left behind.
     let mut went: HashMap<PathBuf, PathBuf> = HashMap::new();
-    for m in plan(db, ids, pattern)?
-        .into_iter()
-        .filter(|m| m.status == "move")
+    for m in moves.into_iter().filter(|m| m.status == "move")
     {
         let (from, to) = (PathBuf::from(&m.from), PathBuf::from(&m.to));
         if let Err(err) = move_file(&from, &to) {
@@ -227,9 +312,11 @@ pub fn apply(db: &Db, covers_dir: &Path, ids: &[i64], pattern: &str) -> rusqlite
         }
         {
             let c = db.conn.lock();
+            // Outside the library folders, a scan must not drop the song.
+            let external = root_of(&to, &roots).is_none();
             c.execute(
-                "UPDATE tracks SET path = ? WHERE id = ?",
-                params![m.to, m.id],
+                "UPDATE tracks SET path = ?, external = ? WHERE id = ?",
+                params![m.to, external, m.id],
             )?;
             if let Ok(a) = c.query_row("SELECT album_id FROM tracks WHERE id = ?", [m.id], |r| {
                 r.get::<_, i64>(0)
@@ -308,5 +395,46 @@ mod tests {
             PathBuf::from("Bidad/Bidad_ Avaz_")
         );
         assert_eq!(safe("  ..  "), "_");
+    }
+
+    #[test]
+    fn moves_plans_and_deletes() {
+        let dir = std::env::temp_dir().join(format!("yorify-organize-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        std::fs::create_dir_all(dir.join("out")).unwrap();
+        let db = Db::open(&dir.join("t.db")).unwrap();
+        let a = dir.join("lib/a.flac");
+        let b = dir.join("lib/b.flac");
+        std::fs::write(&a, b"a").unwrap();
+        std::fs::write(&b, b"b").unwrap();
+        std::fs::write(dir.join("lib/a.lrc"), b"[00:01]la").unwrap();
+        std::fs::write(dir.join("out/b.flac"), b"taken").unwrap();
+        {
+            let c = db.conn.lock();
+            for (id, p) in [(1, a.to_string_lossy().to_string()), (2, b.to_string_lossy().to_string()), (3, format!("{}#2", a.to_string_lossy()))] {
+                c.execute(
+                    "INSERT INTO tracks (id, path, mtime, size, title, artist, album, duration_ms, album_id, added_at)
+                     VALUES (?1, ?2, 0, 0, 'T', 'A', 'Al', 1000, 1, 0)",
+                    params![id, p],
+                )
+                .unwrap();
+            }
+        }
+        let plan = plan_to_folder(&db, &[1, 2, 3], &dir.join("out")).unwrap();
+        let status: Vec<_> = plan.iter().map(|m| (m.id, m.status)).collect();
+        assert!(status.contains(&(1, "move")));
+        assert!(status.contains(&(2, "conflict")));
+        assert!(status.contains(&(3, "skip")));
+
+        // Deleting: the CUE song is skipped, the file and its lyrics go to the trash.
+        let d = delete_files(&db, &[1, 3]).unwrap();
+        if d.failed.is_empty() {
+            assert_eq!((d.deleted, d.skipped), (1, 1));
+            assert!(!a.exists() && !dir.join("lib/a.lrc").exists());
+            let left: i64 = db.conn.lock().query_row("SELECT COUNT(*) FROM tracks", [], |r| r.get(0)).unwrap();
+            assert_eq!(left, 2);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

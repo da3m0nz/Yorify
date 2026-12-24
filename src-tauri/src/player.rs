@@ -102,6 +102,8 @@ pub struct AudioSettings {
     pub downmix: bool,
     /// Play everything at one sample rate (resampled); `None` follows each file.
     pub output_rate: Option<u32>,
+    /// Speakers to spread stereo over: 0 (stereo, off), 6 (5.1) or 8 (7.1).
+    pub upmix: u16,
     pub shuffle_by: ShuffleBy,
     /// AutoMix: blend analyzed songs on the beat (overrides crossfade for them).
     pub automix: bool,
@@ -126,6 +128,7 @@ impl Default for AudioSettings {
             trim_silence: false,
             downmix: true,
             output_rate: None,
+            upmix: 0,
             shuffle_by: ShuffleBy::Songs,
             automix: true,
         }
@@ -850,12 +853,12 @@ impl Engine {
         let st = Stereo::new(FxSource::new(eqd, self.fx.clone()), self.stereo.clone());
         let (gain, gain_db) = self.replaygain(index);
         let (s, ctl) = shaped(st, gain, (fade_in_secs * rate as f32) as u64, clock);
-        Ok((
-            Box::new(Tap::new(s, self.analyzer.clone())),
-            ctl,
-            gain_db,
-            false,
-        ))
+        let s = Tap::new(s, self.analyzer.clone());
+        let s: Box<dyn Source<Item = f32> + Send> = match self.speakers() {
+            n if n > 2 => Box::new(crate::fx::Upmix::new(s, n)),
+            _ => Box::new(s),
+        };
+        Ok((s, ctl, gain_db, false))
     }
 
     fn playing_dsd(&self) -> bool {
@@ -866,8 +869,19 @@ impl Engine {
             .unwrap_or(false)
     }
 
+    /// Channels to open the output with: 6 or 8 when upmixing, else 2.
+    /// Exclusive mode stays stereo.
+    fn speakers(&self) -> u16 {
+        match self.audio.upmix {
+            6 | 8 if !self.audio.exclusive => self.audio.upmix,
+            _ => 2,
+        }
+    }
+
     fn wants_dop(&self, src: &crate::db::TrackSource) -> bool {
-        self.audio.dop
+        // DoP needs a plain stereo output.
+        self.speakers() == 2
+            && self.audio.dop
             && src.range.is_none()
             && crate::decoder::is_dsd(std::path::Path::new(&src.file))
     }
@@ -892,7 +906,8 @@ impl Engine {
     }
 
     fn ensure_output(&mut self, rate: u32) -> Result<(), String> {
-        let ok = matches!(&self.out, Some(o) if o.rate == rate && o.alive());
+        let want = if self.dop_now { 2 } else { self.speakers() };
+        let ok = matches!(&self.out, Some(o) if o.rate == rate && o.wanted == want && o.alive());
         if !ok {
             self.drop_sinks();
             self.out = None;
@@ -900,6 +915,7 @@ impl Engine {
                 self.audio.device.as_deref(),
                 rate,
                 self.audio.exclusive,
+                want,
             )?);
         }
         Ok(())
@@ -1327,6 +1343,7 @@ impl Engine {
             Cmd::SetAudio(a) => {
                 let reopen = a.device != self.audio.device
                     || a.exclusive != self.audio.exclusive
+                    || a.upmix != self.audio.upmix
                     || (a.dop != self.audio.dop && self.playing_dsd());
                 self.speed.set(a.speed);
                 self.stereo.set(a.balance, a.mono, a.crossfeed);

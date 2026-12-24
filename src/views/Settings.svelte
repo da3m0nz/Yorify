@@ -626,6 +626,22 @@
       </label>
       <p class="hint">{t("settings.downmixText")}</p>
       <label class="setting">
+        <span>{t("settings.upmix")}</span>
+        <select
+          class="select"
+          value={String(audio.upmix ?? 0)}
+          onchange={(e) => {
+            audio!.upmix = +(e.target as HTMLSelectElement).value;
+            saveAudio();
+          }}
+        >
+          <option value="0">{t("settings.upmixOff")}</option>
+          <option value="6">5.1</option>
+          <option value="8">7.1</option>
+        </select>
+      </label>
+      <p class="hint">{audio.exclusive && audio.upmix ? t("settings.upmixExclusive") : t("settings.upmixText")}</p>
+      <label class="setting">
         <span>{t("settings.outputRate")}</span>
         <select
           class="select"

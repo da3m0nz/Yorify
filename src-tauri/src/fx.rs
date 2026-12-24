@@ -567,6 +567,140 @@ impl<S: Source<Item = f32>> Source for Pitch<S> {
     }
 }
 
+// ------------------------------------------------------------ upmix
+
+/// Spreads stereo (or mono) over 5.1 or 7.1 speakers, in the WAVE channel order
+/// FL FR FC LFE BL BR (SL SR), or ALSA's order on Linux. Front left and right stay as they are; the centre
+/// gets what both sides share, the subwoofer the bass below 120 Hz, and the
+/// surrounds what differs between left and right, a little later (Haas effect)
+/// so the sound stays anchored at the front. No channel can get louder than the
+/// stereo input, so nothing clips.
+pub struct Upmix<S> {
+    inner: S,
+    out: usize,
+    frame: [f32; 8],
+    at: usize,
+    lfe: [f32; 4],
+    lfe_k: [f32; 5],
+    delay: Vec<f32>,
+    pos: usize,
+}
+
+impl<S: Source<Item = f32>> Upmix<S> {
+    pub fn new(inner: S, channels: u16) -> Self {
+        let rate = inner.sample_rate().max(1) as f32;
+        // Butterworth low-pass at 120 Hz for the subwoofer.
+        let w = 2.0 * std::f32::consts::PI * 120.0 / rate;
+        let (sin, cos) = w.sin_cos();
+        let alpha = sin / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+        let a0 = 1.0 + alpha;
+        let b0 = (1.0 - cos) / 2.0 / a0;
+        let lfe_k = [b0, 2.0 * b0, b0, -2.0 * cos / a0, (1.0 - alpha) / a0];
+        let delay = vec![0.0; ((rate * 0.012) as usize).max(1)];
+        Upmix {
+            out: if channels >= 8 { 8 } else { 6 },
+            inner,
+            frame: [0.0; 8],
+            at: 8,
+            lfe: [0.0; 4],
+            lfe_k,
+            delay,
+            pos: 0,
+        }
+    }
+
+    /// The source's channel count, or `None` when it shouldn't be upmixed.
+    fn input(&self) -> Option<usize> {
+        match self.inner.channels() {
+            1 => Some(1),
+            2 => Some(2),
+            _ => None,
+        }
+    }
+
+    fn fill(&mut self) -> Option<()> {
+        let ch = self.input().unwrap_or(2);
+        let l = self.inner.next()?;
+        let r = if ch == 2 { self.inner.next()? } else { l };
+        let k = std::f32::consts::FRAC_1_SQRT_2;
+        let mid = 0.5 * (l + r);
+        let side = 0.5 * (l - r);
+        // Subwoofer: low-passed mid, a little quieter.
+        let [b0, b1, b2, a1, a2] = self.lfe_k;
+        let [x1, x2, y1, y2] = self.lfe;
+        let y = b0 * mid + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+        self.lfe = [mid, x1, y, y1];
+        // Surrounds: the side signal, delayed.
+        let late = self.delay[self.pos];
+        self.delay[self.pos] = side;
+        self.pos = (self.pos + 1) % self.delay.len();
+        self.frame[0] = l;
+        self.frame[1] = r;
+        self.frame[2] = k * mid;
+        self.frame[3] = k * y;
+        if self.out == 8 {
+            // Back pair delayed, side pair direct but quieter.
+            self.frame[4] = k * late;
+            self.frame[5] = -k * late;
+            self.frame[6] = 0.5 * side;
+            self.frame[7] = -0.5 * side;
+        } else {
+            self.frame[4] = k * late;
+            self.frame[5] = -k * late;
+        }
+        // ALSA (Linux) orders speakers FL FR RL RR FC LFE (SL SR); Windows and
+        // macOS use the WAVE order built above.
+        if cfg!(target_os = "linux") {
+            let f = self.frame;
+            for (i, from) in [0, 1, 4, 5, 2, 3, 6, 7].into_iter().take(self.out).enumerate() {
+                self.frame[i] = f[from];
+            }
+        }
+        self.at = 0;
+        Some(())
+    }
+}
+
+impl<S: Source<Item = f32>> Iterator for Upmix<S> {
+    type Item = f32;
+    fn next(&mut self) -> Option<f32> {
+        if self.input().is_none() {
+            return self.inner.next();
+        }
+        if self.at >= self.out {
+            self.fill()?;
+        }
+        let v = self.frame[self.at];
+        self.at += 1;
+        Some(v)
+    }
+}
+
+impl<S: Source<Item = f32>> Source for Upmix<S> {
+    fn current_frame_len(&self) -> Option<usize> {
+        None
+    }
+    fn channels(&self) -> u16 {
+        match self.input() {
+            Some(_) => self.out as u16,
+            None => self.inner.channels(),
+        }
+    }
+    fn sample_rate(&self) -> u32 {
+        self.inner.sample_rate()
+    }
+    fn total_duration(&self) -> Option<Duration> {
+        self.inner.total_duration()
+    }
+    fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
+        // A seek can come halfway through a frame: finish the frame already
+        // made, or every channel after it would land on the wrong speaker.
+        self.lfe = [0.0; 4];
+        self.delay.iter_mut().for_each(|v| *v = 0.0);
+        self.inner.try_seek(pos)
+    }
+}
+
 // ------------------------------------------------------------ downmix
 
 /// Mixes 5.1 / 7.1 (or any layout above stereo) down to stereo, ITU-style:
@@ -634,7 +768,7 @@ impl<S: Source<Item = f32>> Source for Downmix<S> {
         self.inner.total_duration()
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), SeekError> {
-        self.pending = None;
+        // Keep a waiting right sample, so left and right stay in place.
         self.inner.try_seek(pos)
     }
 }
@@ -912,5 +1046,37 @@ mod order_tests {
             (0..2000).map(|i| c.frame((i as f32 * 0.01).sin(), (i as f32 * 0.013).sin()).0).sum::<f32>()
         };
         assert!((run(&["enhancer", "bass"]) - run(&["bass", "enhancer"])).abs() > 1e-3);
+    }
+
+    #[test]
+    fn upmix_spreads_stereo() {
+        // Left only: centre gets half, surrounds get the difference, nothing clips.
+        let src = rodio::buffer::SamplesBuffer::new(2, 48_000, vec![1.0f32, 0.0].repeat(4800));
+        let out: Vec<f32> = Upmix::new(src, 6).collect();
+        assert_eq!(out.len(), 4800 * 6);
+        let last = &out[out.len() - 6..];
+        assert_eq!((last[0], last[1]), (1.0, 0.0));
+        let (centre, rear) = if cfg!(target_os = "linux") { (4, 2) } else { (2, 4) };
+        assert!((last[centre] - 0.5 * std::f32::consts::FRAC_1_SQRT_2).abs() < 1e-4);
+        assert!(last[rear] > 0.3 && last[rear + 1] < -0.3);
+        assert!(out.iter().all(|v| v.abs() <= 1.0));
+        // 7.1 has eight channels; surround sources pass through untouched.
+        let src = rodio::buffer::SamplesBuffer::new(2, 44_100, vec![0.5f32; 100]);
+        assert_eq!(Upmix::new(src, 8).channels(), 8);
+        let src = rodio::buffer::SamplesBuffer::new(6, 44_100, vec![0.5f32; 60]);
+        assert_eq!(Upmix::new(src, 8).count(), 60);
+    }
+
+    #[test]
+    fn upmix_stays_aligned_after_a_seek() {
+        let src = rodio::buffer::SamplesBuffer::new(2, 48_000, vec![1.0f32, 0.0].repeat(48_000));
+        let mut up = Upmix::new(src, 6);
+        up.next();
+        up.next(); // halfway through a frame
+        up.try_seek(Duration::from_millis(100)).ok();
+        let rest: Vec<f32> = up.by_ref().take(4 + 6 * 100).collect();
+        // The four samples left of the frame, then whole frames starting at front left.
+        let last = &rest[rest.len() - 6..];
+        assert_eq!((last[0], last[1]), (1.0, 0.0));
     }
 }
