@@ -1,6 +1,6 @@
 [package]
 name = "yorify"
-version = "1.9.0"
+version = "1.10.0"
 description = "A fast, beautiful player for your own music library"
 authors = ["YoRHa Software"]
 license = "GPL-3.0-or-later"
@@ -52,6 +52,8 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 tauri-plugin-opener = "2"
 trash = "5"
+# Checks the signature of plugins (the same format as in-app updates). MIT.
+minisign-verify = "0.3"
 reqwest = { version = "0.13", default-features = false, features = ["json", "query", "form"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 md-5 = "0.10"

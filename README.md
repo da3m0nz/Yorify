@@ -71,6 +71,7 @@ Each release includes a `SHA256SUMS.txt` file. Compare it with:
 - **Listen** with ReplayGain, a 10- or 18-band equalizer and optional headphone correction. Put a matching `.lrc` file beside a song for timed lyrics.
 - **Manage your files** with the tag editor, duplicate finder and format converter. Show a song in its folder, move songs to another folder (plays, ratings and playlists stay) or send them to the Recycle Bin, right from the song menu. Back up your ratings, favorites and playlists before moving computers.
 - **Discover your own library** with song and artist radio, daily mixes, Autoplay and AutoMix, and bring your likes and history over from Spotify or Apple Music.
+- **Add YoRHa FM** from Settings → Plugins: internet radio, live video, podcasts and focus sounds inside Yorify, without installing a second app. It shows in the sidebar and plays through Yorify's player bar and media keys.
 
 <details>
 <summary>Browsing, search and album artwork</summary>

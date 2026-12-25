@@ -16,7 +16,7 @@ export function wheelVolume(node: HTMLElement) {
     const steps = Math.trunc(acc / 40);
     if (!steps) return;
     acc -= steps * 40;
-    const v = Math.round((player.s.volume - steps * 0.05) * 20) / 20;
+    const v = Math.round((player.volume - steps * 0.05) * 20) / 20;
     player.setVolume(Math.min(1, Math.max(0, v)));
   }
   node.addEventListener("wheel", wheel, { passive: false });

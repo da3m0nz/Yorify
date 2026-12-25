@@ -10,6 +10,7 @@
   import { name, t } from "./lib/i18n.svelte";
   import { checkForUpdate, drag, followUpdates, library, modal, nav, panel, player, toast, toasts } from "./lib/state.svelte";
   import ArtworkPicker from "./components/ArtworkPicker.svelte";
+  import { pluginFrame, plugins, pluginUrl, startPlugins } from "./lib/plugins.svelte";
   import TagEditor from "./components/TagEditor.svelte";
   import Folders from "./views/Folders.svelte";
   import FolderList from "./views/FolderList.svelte";
@@ -94,6 +95,7 @@
     loadSkins();
     player.init();
     if (mini || popup || edge) return;
+    startPlugins();
     followBackups();
     library.init();
     // New versions download by themselves (see updates.rs); show when one is ready.
@@ -251,6 +253,20 @@
             {:else if r.name === "mix"}<MixView id={r.id} />
             {/if}
           {/key}
+          <!-- Plugins stay loaded once opened, so their sound goes on while you browse. -->
+          {#each plugins.opened as id (id)}
+            {@const p = plugins.list.find((x) => x.id === id)}
+            {#if p?.installed}
+              <iframe
+                class="plugin-frame"
+                class:shown={nav.current.name === "plugin" && nav.current.id === id}
+                title={p.name}
+                src={pluginUrl(p)}
+                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                use:pluginFrame={id}
+              ></iframe>
+            {/if}
+          {/each}
           {#if layout.player !== "top"}<div class="drag-strip" data-tauri-drag-region></div>{/if}
           {#if layout.player === "floating"}<PlayerBar floating />{/if}
         </main>
@@ -332,6 +348,24 @@
     min-width: 0;
     height: 100%;
     container: main / inline-size;
+  }
+  .plugin-frame {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+    background: transparent;
+    /* Hidden, not removed, on other pages: the radio keeps playing. */
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .plugin-frame.shown {
+    visibility: visible;
+    pointer-events: auto;
+  }
+  .app.floating .plugin-frame {
+    bottom: calc(72px + 24px);
   }
   /* The player is at the top: nothing to keep clear at the bottom. */
   .app.top {

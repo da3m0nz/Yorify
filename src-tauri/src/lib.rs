@@ -46,6 +46,7 @@ mod artistinfo;
 mod edge;
 mod popup;
 mod cast;
+pub mod plugins;
 mod cli;
 mod wake;
 mod watcher;
@@ -151,6 +152,30 @@ pub fn run() {
                 responder.respond(resp);
             });
         })
+        // Plugins (other YoRHa Software apps) are served as plugin://localhost/<id>/<file>,
+        // an origin of their own with no access to Yorify's commands (see plugins.rs).
+        .register_asynchronous_uri_scheme_protocol("plugin", |ctx, req, responder| {
+            let root = ctx.app_handle().path().app_data_dir().unwrap_or_default();
+            let path = req.uri().path().to_string();
+            std::thread::spawn(move || {
+                let resp = match plugins::serve(&root, &path) {
+                    Some((bytes, mime)) => {
+                        let mut b = Response::builder()
+                            .header(header::CONTENT_TYPE, mime)
+                            .header(header::CACHE_CONTROL, "no-cache");
+                        if mime.starts_with("text/html") {
+                            b = b.header("Content-Security-Policy", plugins::PLUGIN_CSP);
+                        }
+                        b.body(bytes).unwrap()
+                    }
+                    None => Response::builder()
+                        .status(StatusCode::NOT_FOUND)
+                        .body(Vec::new())
+                        .unwrap(),
+                };
+                responder.respond(resp);
+            });
+        })
         .setup(|app| {
             let root = app.path().app_data_dir()?;
             std::fs::create_dir_all(&root)?;
@@ -232,6 +257,7 @@ pub fn run() {
                 covers_dir.clone(),
                 player.sender(),
             ));
+            app.manage(session.clone());
             let settings = commands::app_settings(&db);
             ffmpeg::set_hdcd(settings.hdcd);
             radio::set_autoplay(settings.autoplay);
@@ -488,6 +514,13 @@ pub fn run() {
             commands::move_tracks_preview,
             commands::move_tracks,
             commands::delete_track_files,
+            commands::plugins_list,
+            commands::plugin_latest,
+            commands::plugin_install,
+            commands::plugin_remove,
+            commands::plugin_fetch,
+            commands::plugin_icy,
+            commands::plugin_live,
             commands::organize_preview,
             commands::organize_apply,
             tray::update_tray,
