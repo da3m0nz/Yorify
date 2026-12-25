@@ -28,7 +28,8 @@ export type Route =
   | { name: "stats" }
   | { name: "browse" }
   | { name: "cd" }
-  | { name: "mix"; id: string };
+  | { name: "mix"; id: string }
+  | { name: "plugin"; id: string };
 
 class Nav {
   stack = $state<Route[]>([{ name: "home" }]);
@@ -143,9 +144,17 @@ class Player {
   playIds(ids: number[], start = 0, shuffle = false) {
     if (ids.length) api.play(ids, start, shuffle);
   }
-  toggle = () => api.toggle();
-  next = () => api.next();
-  prev = () => api.prev();
+  /** The volume and play state the player bar shows: Yorify's own, or a plugin's while it plays. */
+  get volume() {
+    return live.on ? live.volume : this.s.volume;
+  }
+  get playing() {
+    return live.on ? live.playing : this.s.playing;
+  }
+  // While a plugin (YoRHa FM) is the one playing, the player's buttons control it.
+  toggle = () => (live.on ? live.send("toggle") : api.toggle());
+  next = () => (live.on ? live.send("next") : api.next());
+  prev = () => (live.on ? live.send("prev") : api.prev());
   seek(ms: number) {
     this.position = ms;
     this.base = ms;
@@ -153,6 +162,11 @@ class Player {
     api.seek(ms);
   }
   setVolume(v: number) {
+    if (live.on) {
+      live.volume = v;
+      live.send("volume", v);
+      return;
+    }
     this.s.volume = v;
     api.setVolume(v);
   }
@@ -160,6 +174,27 @@ class Player {
   cycleRepeat = () => api.setRepeat(this.s.repeat === "off" ? "all" : this.s.repeat === "all" ? "one" : "off");
 }
 export const player = new Player();
+
+/**
+ * A plugin that plays sound of its own (YoRHa FM's radio). While `on`, the
+ * player bar shows it and its buttons control it; Yorify's own player is
+ * paused. `send` is set by lib/plugins.svelte.ts.
+ */
+class Live {
+  on = $state(false);
+  plugin = $state("");
+  status = $state("");
+  title = $state("");
+  artist = $state("");
+  station = $state("");
+  color = $state("");
+  glyph = $state("");
+  art = $state("");
+  volume = $state(0.8);
+  playing = $derived(this.status === "playing" || this.status === "loading" || this.status === "retrying");
+  send: (command: string, value?: number) => void = () => {};
+}
+export const live = new Live();
 
 /** The side panel next to the page: queue, lyrics or equalizer. */
 export type PanelName = "queue" | "lyrics" | "eq";

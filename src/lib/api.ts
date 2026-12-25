@@ -577,7 +577,20 @@ export interface Move {
 
 export { coverUrl } from "./covers.svelte";
 
+/** Another YoRHa Software app that can run inside Yorify (plugins.rs). */
+export type PluginInfo = { id: string; name: string; description: string; installed: string | null; entry: string | null; size: number };
+export type PluginLatest = { version: string; size: number; url: string };
+export type PluginFetched = { status: number; headers: Record<string, string>; body: string };
+export type LiveInfo = { title: string; artist: string; album: string; art: string | null; playing: boolean };
+
 export const api = {
+  pluginsList: () => invoke<PluginInfo[]>("plugins_list"),
+  pluginLatest: (id: string) => invoke<PluginLatest>("plugin_latest", { id }),
+  pluginInstall: (id: string) => invoke<{ version: string }>("plugin_install", { id }),
+  pluginRemove: (id: string) => invoke<void>("plugin_remove", { id }),
+  pluginFetch: (url: string, headers: Record<string, string>) => invoke<PluginFetched>("plugin_fetch", { url, headers }),
+  pluginIcy: (url: string) => invoke<string | null>("plugin_icy", { url }),
+  pluginLive: (info: LiveInfo | null) => invoke<void>("plugin_live", { info }),
   stats: () => invoke<Stats>("library_stats"),
   folders: () => invoke<string[]>("get_folders"),
   addFolder: (path: string) => invoke<void>("add_folder", { path }),

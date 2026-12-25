@@ -7,6 +7,7 @@
   import FolderArt from "./FolderArt.svelte";
   import { compact } from "../lib/layout.svelte";
   import { loadProfiles, newProfile, profiles, switchProfile } from "../lib/profiles.svelte";
+  import { inSidebar, openPlugin } from "../lib/plugins.svelte";
 
   loadProfiles();
 
@@ -143,6 +144,16 @@
           <span class="label">{t(it.key)}</span>
         </button>
       {/each}
+      <!-- Installed plugins (Settings → Plugins), after the first group. -->
+      {#if !sec.title}
+        {#each inSidebar() as p (p.id)}
+          {@const on = nav.current.name === "plugin" && nav.current.id === p.id}
+          <button class="item" class:active={on} aria-current={on ? "page" : undefined} title={compact() ? p.name : undefined} onclick={() => openPlugin(p.id)}>
+            <Icon name="radio" size={18} />
+            <span class="label">{p.name}</span>
+          </button>
+        {/each}
+      {/if}
     {/each}
   </nav>
 

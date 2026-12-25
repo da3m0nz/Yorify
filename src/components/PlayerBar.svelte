@@ -2,7 +2,10 @@
   import { api } from "../lib/api";
   import { isHiRes, quality, time } from "../lib/format";
   import { name, num, t } from "../lib/i18n.svelte";
-  import { nav, openMenu, panel, playbackMenu, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
+  import { live, nav, openMenu, panel, playbackMenu, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
+  import { openPlugin } from "../lib/plugins.svelte";
+  import LiveArt from "./LiveArt.svelte";
+  import LiveLabel from "./LiveLabel.svelte";
   import { extras } from "../lib/nowplaying.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
@@ -11,7 +14,8 @@
   import Slider from "./Slider.svelte";
 
   let { floating = false }: { floating?: boolean } = $props();
-  const tr = $derived(player.track);
+  // While a plugin plays (YoRHa FM), the bar shows it instead of the song.
+  const tr = $derived(live.on ? null : player.track);
   const s = $derived(player.s);
   let lastVolume = 0.8;
   const pillLabel = $derived(
@@ -24,8 +28,8 @@
   );
 
   function toggleMute() {
-    if (s.volume > 0) {
-      lastVolume = s.volume;
+    if (player.volume > 0) {
+      lastVolume = player.volume;
       player.setVolume(0);
     } else player.setVolume(lastVolume || 0.8);
   }
@@ -35,7 +39,15 @@
 
 <footer class="material" class:floating>
   <div class="now">
-    {#if tr}
+    {#if live.on}
+      <button class="art" onclick={() => openPlugin(live.plugin)} aria-label={t("live.open")}>
+        <LiveArt size="56px" radius="8px" />
+      </button>
+      <div class="meta">
+        <div class="title ellipsis"><bdi>{live.title}</bdi></div>
+        <div class="artist ellipsis"><bdi>{live.artist}</bdi></div>
+      </div>
+    {:else if tr}
       <button class="art" onclick={() => (nav.current.name === "now" ? nav.back() : nav.go({ name: "now" }))} aria-label={t("now.open")}>
         <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="56px" radius="8px" />
       </button>
@@ -63,14 +75,17 @@
   <!-- Playback controls are never mirrored (Apple HIG). -->
   <div class="center" dir="ltr">
     <div class="controls">
+      {#if !live.on}
       <button class="icon-btn quiet" class:on={s.shuffle} aria-label={t("player.shuffle")} aria-pressed={s.shuffle} onclick={player.toggleShuffle}>
         <Icon name="shuffle" size={18} />
       </button>
+      {/if}
       <button class="icon-btn" aria-label={t("player.previous")} onclick={player.prev}><Icon name="prev" size={20} /></button>
-      <button class="play" aria-label={s.playing ? t("action.pause") : t("action.play")} onclick={player.toggle}>
-        <Icon name={s.playing ? "pause" : "play"} size={20} />
+      <button class="play" aria-label={player.playing ? t("action.pause") : t("action.play")} onclick={player.toggle}>
+        <Icon name={player.playing ? "pause" : "play"} size={20} />
       </button>
       <button class="icon-btn" aria-label={t("player.next")} onclick={player.next}><Icon name="next" size={20} /></button>
+      {#if !live.on}
       <button
         class="icon-btn quiet repeat"
         class:on={s.repeat !== "off"}
@@ -81,7 +96,11 @@
         <Icon name="repeat" size={18} />
         {#if s.repeat === "one"}<span class="one">1</span>{/if}
       </button>
+      {/if}
     </div>
+    {#if live.on}
+      <LiveLabel />
+    {:else}
     <div class="progress" use:wheelSeek>
       <span class="time tabular">{time(player.position)}</span>
       <Slider
@@ -100,6 +119,7 @@
       />
       <span class="time tabular">{time(s.duration_ms)}</span>
     </div>
+    {/if}
   </div>
 
   <div class="right">
@@ -144,10 +164,10 @@
       <Icon name="queue" size={18} />
     </button>
     <div class="volume" dir="ltr" use:wheelVolume>
-      <button class="icon-btn" aria-label={s.volume === 0 ? t("player.unmute") : t("player.mute")} onclick={toggleMute}>
-        <Icon name={s.volume === 0 ? "mute" : s.volume < 0.5 ? "volume-low" : "volume"} size={18} />
+      <button class="icon-btn" aria-label={player.volume === 0 ? t("player.unmute") : t("player.mute")} onclick={toggleMute}>
+        <Icon name={player.volume === 0 ? "mute" : player.volume < 0.5 ? "volume-low" : "volume"} size={18} />
       </button>
-      <Slider label={t("player.volume")} valueText={`${Math.round(s.volume * 100)}%`} value={s.volume} step={0.05} oninput={(v) => player.setVolume(v)} />
+      <Slider label={t("player.volume")} valueText={`${Math.round(player.volume * 100)}%`} value={player.volume} step={0.05} oninput={(v) => player.setVolume(v)} />
     </div>
   </div>
 </footer>

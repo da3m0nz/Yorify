@@ -39,6 +39,7 @@
   import { miniPrefs, setMiniFade } from "../lib/mini.svelte";
   import { loadSkins, setSkin, skins } from "../lib/skins.svelte";
   import Icon from "../components/Icon.svelte";
+  import PluginsSettings from "../components/PluginsSettings.svelte";
   import { createBackup, rememberInterface, restoreBackup } from "../lib/backup";
   import { deleteProfile, loadProfiles, newProfile, profiles, renameProfile, switchProfile } from "../lib/profiles.svelte";
 
@@ -256,6 +257,12 @@
       <p class="hint">{ffmpeg ? t("settings.ffmpegFound") : t("settings.ffmpegMissing")}</p>
     </section>
   {/if}
+
+  <section>
+    <h2>{t("plugins.title")}</h2>
+    <p class="hint">{t("plugins.text")}</p>
+    <PluginsSettings />
+  </section>
 
   {#if profiles.p}
     <section>
@@ -1067,37 +1074,6 @@
   }
   .error-text {
     color: var(--danger);
-  }
-  /* On/off switch on a native checkbox (keyboard and screen readers work as usual). */
-  .toggle {
-    appearance: none;
-    -webkit-appearance: none;
-    position: relative;
-    width: 40px;
-    height: 24px;
-    border-radius: 12px;
-    background: var(--bg-active);
-    cursor: pointer;
-    transition: background-color 0.15s ease-out;
-    flex-shrink: 0;
-  }
-  .toggle::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    inset-inline-start: 2px;
-    width: 20px;
-    height: 20px;
-    border-radius: 50%;
-    background: #fff;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-    transition: transform 0.15s ease-out;
-  }
-  .toggle:checked {
-    background: var(--accent);
-  }
-  .toggle:checked::after {
-    transform: translateX(16px);
   }
   /* The explanation takes the room; the button keeps its one line. */
   .tools-row {

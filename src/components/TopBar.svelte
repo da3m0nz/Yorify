@@ -5,19 +5,23 @@
   import { isHiRes, quality, time } from "../lib/format";
   import { name, num, t } from "../lib/i18n.svelte";
   import { extras } from "../lib/nowplaying.svelte";
-  import { nav, openMenu, panel, playbackMenu, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
+  import { live, nav, openMenu, panel, playbackMenu, player, togglePanel, toggleFavorite } from "../lib/state.svelte";
+  import { openPlugin } from "../lib/plugins.svelte";
+  import LiveArt from "./LiveArt.svelte";
+  import LiveLabel from "./LiveLabel.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
   import { wheelSeek, wheelVolume } from "../lib/wheel";
   import CastButton from "./CastButton.svelte";
   import Slider from "./Slider.svelte";
 
-  const tr = $derived(player.track);
+  // While a plugin plays (YoRHa FM), the display shows it instead of the song.
+  const tr = $derived(live.on ? null : player.track);
   const s = $derived(player.s);
   let lastVolume = 0.8;
   function toggleMute() {
-    if (s.volume > 0) {
-      lastVolume = s.volume;
+    if (player.volume > 0) {
+      lastVolume = player.volume;
       player.setVolume(0);
     } else player.setVolume(lastVolume || 0.8);
   }
@@ -36,12 +40,12 @@
 <header class="topbar material" data-tauri-drag-region>
   <!-- Playback controls are never mirrored (Apple HIG). -->
   <div class="transport" dir="ltr">
-    <button class="icon-btn quiet" class:on={s.shuffle} aria-label={t("player.shuffle")} aria-pressed={s.shuffle} onclick={player.toggleShuffle}>
+    <button class="icon-btn quiet" class:on={s.shuffle} aria-label={t("player.shuffle")} aria-pressed={s.shuffle} onclick={player.toggleShuffle} disabled={live.on}>
       <Icon name="shuffle" size={17} />
     </button>
     <button class="icon-btn strong" aria-label={t("player.previous")} onclick={player.prev}><Icon name="prev" size={22} /></button>
-    <button class="icon-btn strong play" aria-label={s.playing ? t("action.pause") : t("action.play")} onclick={player.toggle}>
-      <Icon name={s.playing ? "pause" : "play"} size={28} />
+    <button class="icon-btn strong play" aria-label={player.playing ? t("action.pause") : t("action.play")} onclick={player.toggle}>
+      <Icon name={player.playing ? "pause" : "play"} size={28} />
     </button>
     <button class="icon-btn strong" aria-label={t("player.next")} onclick={player.next}><Icon name="next" size={22} /></button>
     <button
@@ -50,13 +54,25 @@
       aria-label={t(`player.repeat.${s.repeat}`)}
       aria-pressed={s.repeat !== "off"}
       onclick={player.cycleRepeat}
+      disabled={live.on}
     >
       <Icon name={s.repeat === "one" ? "repeat-one" : "repeat"} size={17} />
     </button>
   </div>
 
-  <div class="lcd" class:empty={!tr}>
-    {#if tr}
+  <div class="lcd" class:empty={!tr && !live.on}>
+    {#if live.on}
+      <button class="art" onclick={() => openPlugin(live.plugin)} aria-label={t("live.open")}>
+        <LiveArt size="52px" radius="0" />
+      </button>
+      <div class="lcd-main">
+        <div class="lines">
+          <div class="title ellipsis"><bdi>{live.title}</bdi></div>
+          <div class="sub ellipsis"><bdi>{live.artist}</bdi></div>
+        </div>
+        <LiveLabel />
+      </div>
+    {:else if tr}
       <button class="art" onclick={() => (nav.current.name === "now" ? nav.back() : nav.go({ name: "now" }))} aria-label={t("now.open")}>
         <Cover id={tr.album_id} has={tr.has_cover} title={tr.album} size="52px" radius="0" />
       </button>
@@ -129,10 +145,10 @@
       </button>
     {/if}
     <div class="volume" dir="ltr" use:wheelVolume>
-      <button class="icon-btn" aria-label={s.volume === 0 ? t("player.unmute") : t("player.mute")} onclick={toggleMute}>
-        <Icon name={s.volume === 0 ? "mute" : s.volume < 0.5 ? "volume-low" : "volume"} size={17} />
+      <button class="icon-btn" aria-label={player.volume === 0 ? t("player.unmute") : t("player.mute")} onclick={toggleMute}>
+        <Icon name={player.volume === 0 ? "mute" : player.volume < 0.5 ? "volume-low" : "volume"} size={17} />
       </button>
-      <Slider label={t("player.volume")} valueText={`${Math.round(s.volume * 100)}%`} value={s.volume} step={0.05} oninput={(v) => player.setVolume(v)} />
+      <Slider label={t("player.volume")} valueText={`${Math.round(player.volume * 100)}%`} value={player.volume} step={0.05} oninput={(v) => player.setVolume(v)} />
     </div>
     <CastButton />
     <button class="icon-btn" class:on={panel.open === "lyrics"} aria-label={t("player.lyrics")} title={t("player.lyrics")} aria-pressed={panel.open === "lyrics"} onclick={() => togglePanel("lyrics")}>

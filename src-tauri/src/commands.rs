@@ -2035,3 +2035,52 @@ pub async fn cast_start(s: State<'_, AppState>, device: crate::cast::CastDevice)
 pub fn cast_stop(s: State<AppState>) {
     s.player.send(crate::player::Cmd::SetRemote(None));
 }
+
+// ---- Plugins (other YoRHa Software apps inside Yorify; see plugins.rs) ----
+
+#[tauri::command]
+pub fn plugins_list(state: State<AppState>) -> Vec<crate::plugins::PluginInfo> {
+    crate::plugins::list(&state.root_dir)
+}
+
+#[tauri::command]
+pub async fn plugin_latest(id: String) -> Result<crate::plugins::Latest, String> {
+    crate::plugins::latest(&id).await
+}
+
+#[tauri::command]
+pub async fn plugin_install(app: AppHandle, id: String) -> Result<crate::plugins::Manifest, String> {
+    let root = app.state::<AppState>().root_dir.clone();
+    let version = app.package_info().version.to_string();
+    crate::plugins::install(&root, &id, &version).await
+}
+
+#[tauri::command]
+pub fn plugin_remove(state: State<AppState>, id: String) -> Result<(), String> {
+    crate::plugins::remove(&state.root_dir, &id)
+}
+
+/// A plugin's GET request, for servers that don't allow requests from a web page.
+#[tauri::command]
+pub async fn plugin_fetch(
+    url: String,
+    headers: Option<std::collections::HashMap<String, String>>,
+) -> Result<crate::plugins::Fetched, String> {
+    crate::plugins::fetch(&url, headers.unwrap_or_default()).await
+}
+
+#[tauri::command]
+pub async fn plugin_icy(url: String) -> Result<Option<String>, String> {
+    crate::plugins::icy_title(&url).await
+}
+
+/// A plugin is (or stops being) the one playing: Now Playing and the media keys follow it.
+#[tauri::command]
+pub fn plugin_live(app: AppHandle, info: Option<crate::media::LiveInfo>) {
+    if let Some(m) = app
+        .try_state::<std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::media::MediaSession>>>>()
+        .and_then(|s| s.get().cloned())
+    {
+        m.set_live(info);
+    }
+}

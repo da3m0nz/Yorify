@@ -7220,7 +7220,7 @@ dependencies = [
 
 [[package]]
 name = "yorify"
-version = "1.9.0"
+version = "1.10.0"
 dependencies = [
  "ape-decoder",
  "base64 0.22.1",
@@ -7241,6 +7241,7 @@ dependencies = [
  "log",
  "md-5",
  "mdns-sd",
+ "minisign-verify",
  "mp3lame-encoder",
  "notify-debouncer-mini",
  "ogg",
