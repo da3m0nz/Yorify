@@ -4,7 +4,7 @@
   import { api, type Album, type Artist, type Track } from "../lib/api";
   import { name, t, type Key } from "../lib/i18n.svelte";
   import { keyCaps, keyState, runAction } from "../lib/keys.svelte";
-  import { library, modal, nav, player, type Route } from "../lib/state.svelte";
+  import { library, modal, nav, player, togglePanel, type Route } from "../lib/state.svelte";
   import Cover from "./Cover.svelte";
   import Icon from "./Icon.svelte";
 
@@ -58,6 +58,9 @@
     { id: "a:repeat", group: "palette.actions", label: t("keys.repeat"), icon: "repeat", run: act("repeat") },
     { id: "a:fav", group: "palette.actions", label: t("keys.favorite"), icon: "heart", run: act("favorite") },
     { id: "a:mini", group: "palette.actions", label: t("keys.mini"), icon: "mini", run: act("mini") },
+    { id: "a:eq", group: "palette.actions", label: t("player.equalizer"), icon: "sliders", run: () => togglePanel("eq") },
+    { id: "a:lyrics", group: "palette.actions", label: t("player.lyrics"), icon: "lyrics", run: () => togglePanel("lyrics") },
+    { id: "a:queue", group: "palette.actions", label: t("player.queue"), icon: "queue", run: () => togglePanel("queue") },
     { id: "a:vis", group: "palette.actions", label: t("keys.visualizer"), icon: "bars", run: act("visualizer") },
     { id: "a:share", group: "palette.actions", label: t("share.song"), icon: "share", run: shareSong },
     { id: "a:recap", group: "palette.actions", label: t("recap.week"), icon: "stats", run: () => (modal.recap = "week") },

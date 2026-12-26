@@ -75,15 +75,15 @@
 
   {#if format !== "copy"}
   <label class="check">
-    <input type="checkbox" class="toggle" bind:checked={options.normalize} />
     <span>{t("convert.normalize")}</span>
+    <input type="checkbox" class="toggle" bind:checked={options.normalize} />
   </label>
   <p class="hint">{t("convert.normalizeText")}</p>
   {/if}
   {#if ids.length > 1 && format !== "copy"}
     <label class="check">
-      <input type="checkbox" class="toggle" bind:checked={options.merge} />
       <span>{t("convert.merge")}</span>
+      <input type="checkbox" class="toggle" bind:checked={options.merge} />
     </label>
     <p class="hint">{t("convert.mergeText")}</p>
   {/if}

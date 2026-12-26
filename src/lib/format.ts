@@ -10,6 +10,7 @@ export function time(ms: number): string {
 }
 
 export function longDuration(ms: number): string {
+  if (ms > 0 && ms < 59500) return t("dur.sec", { s: Math.max(1, Math.round(ms / 1000)) });
   const min = Math.round(ms / 60000);
   if (min < 60) return t("dur.min", { m: min });
   return t("dur.hr", { h: Math.floor(min / 60), m: min % 60 });

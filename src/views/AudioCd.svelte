@@ -126,7 +126,7 @@
         <input class="artist" dir="auto" bind:value={disc.info.artist} oninput={() => (edited = true)} aria-label={t("cd.artist")} spellcheck="false" />
         <div class="meta tabular">
           {t("cd.songs", { n: disc.tracks.length })} · {time(disc.tracks.reduce((s, x) => s + x.seconds, 0) * 1000)}
-          {#if !disc.known} · {t("cd.unknown")}{/if}
+          {#if !disc.known}{" · "}{t("cd.unknown")}{/if}
         </div>
         <div class="actions">
           <button class="btn primary" onclick={() => play(0)}><Icon name="play" size={15} /> {t("action.play")}</button>

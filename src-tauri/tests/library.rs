@@ -435,6 +435,52 @@ fn custom_fields_are_written_and_read() {
 }
 
 #[test]
+fn chosen_artwork_survives_tag_edits() {
+    let Some(lib) = lib_dir() else {
+        eprintln!("YORIFY_TEST_LIB not set; skipping");
+        return;
+    };
+    let tmp = std::env::temp_dir().join(format!("yorify-chosen-{}", std::process::id()));
+    let music = tmp.join("music").join("Album");
+    std::fs::create_dir_all(&music).unwrap();
+    std::fs::copy(lib.join("Shajarian/Bidad/01.mp3"), music.join("01.mp3")).unwrap();
+    let covers = tmp.join("covers");
+    let db = Db::open(&tmp.join("t.db")).unwrap();
+    let root = tmp.join("music").to_string_lossy().to_string();
+    db.add_folder(&root).unwrap();
+    scanner::scan(&db, std::slice::from_ref(&root), &covers, &|_| {}).unwrap();
+    let id: i64 = db.conn.lock().query_row("SELECT id FROM tracks", [], |r| r.get(0)).unwrap();
+    let album = db.album_pos(id).unwrap().0;
+    let colour = |db: &Db, a: i64| -> Option<String> {
+        db.conn.lock().query_row("SELECT color FROM albums WHERE id = ?", [a], |r| r.get(0)).unwrap()
+    };
+    // A picture chosen online: pure red.
+    let mut red = vec![];
+    image::RgbImage::from_pixel(64, 64, image::Rgb([255, 0, 0]))
+        .write_to(&mut std::io::Cursor::new(&mut red), image::ImageFormat::Png)
+        .unwrap();
+    scanner::set_album_cover(&db, &covers, album, &red).unwrap();
+    let chosen = colour(&db, album);
+    // Editing a tag remakes the album's artwork: the chosen picture stays.
+    let edit = yorify_lib::tags::TagEdit { genre: Some("Avaz".into()), ..Default::default() };
+    yorify_lib::tags::edit(&db, &covers, &[id], &edit, None).unwrap();
+    assert_eq!(colour(&db, album), chosen);
+    // Renaming the album moves the song to another album, with its picture.
+    let edit = yorify_lib::tags::TagEdit { album: Some("Renamed".into()), ..Default::default() };
+    yorify_lib::tags::edit(&db, &covers, &[id], &edit, None).unwrap();
+    let renamed = db.album_pos(id).unwrap().0;
+    assert_ne!(renamed, album);
+    assert_eq!(colour(&db, renamed), chosen);
+    // A newer picture in the folder wins.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    image::RgbImage::from_pixel(64, 64, image::Rgb([0, 0, 255])).save(music.join("cover.png")).unwrap();
+    let edit = yorify_lib::tags::TagEdit { genre: Some("Classical".into()), ..Default::default() };
+    yorify_lib::tags::edit(&db, &covers, &[id], &edit, None).unwrap();
+    assert_ne!(colour(&db, renamed), chosen);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
 fn a_cue_sheet_inside_the_tags_splits_the_file() {
     use lofty::file::{AudioFile, TaggedFileExt};
     use lofty::tag::{ItemKey, ItemValue, TagItem};

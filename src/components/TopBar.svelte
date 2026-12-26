@@ -174,7 +174,8 @@
     position: relative;
     z-index: var(--z-chrome);
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(240px, 640px) minmax(0, 1fr);
+    /* The sides are never narrower than their buttons; the display gives way. */
+    grid-template-columns: minmax(max-content, 1fr) minmax(240px, 640px) minmax(max-content, 1fr);
     align-items: center;
     gap: 16px;
     height: 72px;
@@ -305,6 +306,9 @@
     height: 30px;
   }
 
+  .tools > :global(*) {
+    flex-shrink: 0;
+  }
   .tools {
     display: flex;
     align-items: center;

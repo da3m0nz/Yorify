@@ -1169,7 +1169,9 @@ pub fn cover_from_bytes(bytes: &[u8], out: &Path) -> Option<String> {
     Some(color)
 }
 
-/// Uses `bytes` as an album's artwork (chosen online or dropped in).
+/// Uses `bytes` as an album's artwork (chosen online or dropped in). The
+/// picture is kept, so it stays when the album's artwork is made again (after
+/// a tag edit, for example) until the files or the folder get a newer one.
 pub fn set_album_cover(
     db: &Db,
     covers_dir: &Path,
@@ -1179,6 +1181,9 @@ pub fn set_album_cover(
     std::fs::create_dir_all(covers_dir).ok();
     let color = cover_from_bytes(bytes, &cover_path(covers_dir, album_id))
         .ok_or("this image couldn't be read")?;
+    let chosen = chosen_cover_path(covers_dir, album_id);
+    std::fs::create_dir_all(chosen.parent().unwrap_or(covers_dir)).ok();
+    std::fs::write(&chosen, bytes).map_err(|e| e.to_string())?;
     db.conn
         .lock()
         .execute(
@@ -1191,6 +1196,43 @@ pub fn set_album_cover(
 
 pub fn cover_path(covers_dir: &Path, album_id: i64) -> PathBuf {
     covers_dir.join(format!("{album_id:016x}.jpg"))
+}
+
+/// The picture someone chose for an album, as they gave it.
+pub fn chosen_cover_path(covers_dir: &Path, album_id: i64) -> PathBuf {
+    covers_dir.join("chosen").join(format!("{album_id:016x}"))
+}
+
+/// Forgets the picture chosen for an album (new artwork went into its files).
+pub fn forget_chosen_cover(covers_dir: &Path, album_id: i64) {
+    let _ = std::fs::remove_file(chosen_cover_path(covers_dir, album_id));
+}
+
+/// Keeps a chosen picture with its songs when they move to another album
+/// (their album or artist tag changed).
+pub fn move_chosen_cover(covers_dir: &Path, from: i64, to: i64) {
+    let old = chosen_cover_path(covers_dir, from);
+    let new = chosen_cover_path(covers_dir, to);
+    if from != to && old.exists() && !new.exists() {
+        let _ = std::fs::copy(&old, &new);
+    }
+}
+
+/// The chosen picture for an album, unless the folder has a newer one.
+fn chosen_cover(covers_dir: &Path, album_id: i64, track: &str) -> Option<Vec<u8>> {
+    let chosen = chosen_cover_path(covers_dir, album_id);
+    let when = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let picked = when(&chosen)?;
+    let real = Path::new(crate::cue::real_path(track));
+    if crate::container::split(track).is_none() {
+        if let Some(folder) = folder_image(real) {
+            if when(&folder).is_some_and(|t| t > picked) {
+                let _ = std::fs::remove_file(&chosen);
+                return None;
+            }
+        }
+    }
+    std::fs::read(&chosen).ok()
 }
 
 pub fn extract_covers(
@@ -1221,6 +1263,11 @@ pub fn extract_covers(
             return (*id, None);
         }
         let out = cover_path(covers_dir, *id);
+        if let Some(bytes) = chosen_cover(covers_dir, *id, path) {
+            if let Some(color) = cover_from_bytes(&bytes, &out) {
+                return (*id, Some(color));
+            }
+        }
         let color = std::panic::catch_unwind(|| match crate::container::split(path) {
             Some(_) => crate::container::cover(path).and_then(|b| cover_from_bytes(&b, &out)),
             None => make_cover(Path::new(crate::cue::real_path(path)), &out),

@@ -211,8 +211,16 @@ p {
   text-underline-offset: 2px;
 }
 
-/* Persian/Arabic titles keep their own direction but line up with the rest of the interface. */
+/* Persian/Arabic titles keep their own direction but line up with the rest of
+   the interface: "start" would put a right-to-left name on the right, and
+   would undo a centred parent. */
 [dir="auto"] {
+  text-align: left;
+  text-align: match-parent;
+}
+/* Typing right-to-left text reads best from the right. */
+input[dir="auto"],
+textarea[dir="auto"] {
   text-align: start;
 }
 
@@ -275,6 +283,7 @@ p {
 }
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
@@ -299,9 +308,11 @@ p {
 .btn {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 8px;
   height: 36px;
   padding: 0 16px;
+  white-space: nowrap;
   border-radius: 999px;
   font-weight: 600;
   background: var(--bg-active);
@@ -362,6 +373,7 @@ p {
   background: var(--bg-active);
 }
 .segmented button {
+  white-space: nowrap;
   height: 28px;
   padding: 0 16px;
   border-radius: 8px;

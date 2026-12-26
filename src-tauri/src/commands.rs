@@ -461,6 +461,27 @@ pub async fn save_image(path: String, data: String) -> R<()> {
     std::fs::write(path, bytes).map_err(e)
 }
 
+/// Puts a PNG (base64) on the clipboard, for web views that can't copy pictures.
+#[tauri::command]
+pub async fn copy_image(data: String) -> R<()> {
+    use base64::Engine;
+    static BOARD: std::sync::OnceLock<parking_lot::Mutex<Option<arboard::Clipboard>>> = std::sync::OnceLock::new();
+    let bytes = base64::engine::general_purpose::STANDARD.decode(data).map_err(e)?;
+    let img = image::load_from_memory(&bytes).map_err(e)?.to_rgba8();
+    let (w, h) = img.dimensions();
+    // The clipboard is kept open: on Linux the picture goes away when it closes.
+    let board = BOARD.get_or_init(|| parking_lot::Mutex::new(None));
+    let mut board = board.lock();
+    if board.is_none() {
+        *board = Some(arboard::Clipboard::new().map_err(e)?);
+    }
+    board
+        .as_mut()
+        .unwrap()
+        .set_image(arboard::ImageData { width: w as usize, height: h as usize, bytes: img.into_raw().into() })
+        .map_err(e)
+}
+
 /// Plays per day over the last `days` days, and listening streaks.
 #[tauri::command]
 pub async fn get_activity(s: State<'_, AppState>, days: i64, utc_offset: i64) -> R<crate::listening::Activity> {

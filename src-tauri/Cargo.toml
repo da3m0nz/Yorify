@@ -1,6 +1,6 @@
 [package]
 name = "yorify"
-version = "1.10.0"
+version = "1.10.1"
 description = "A fast, beautiful player for your own music library"
 authors = ["YoRHa Software"]
 license = "GPL-3.0-or-later"
@@ -25,6 +25,7 @@ rayon = "1"
 rustfft = "6"
 rusty-chromaprint = "0.3"
 base64 = "0.22"
+arboard = { version = "3", default-features = false, features = ["image-data"] }
 sha1_smol = "1"
 mp3lame-encoder = "0.3"
 flacenc = "0.5"

@@ -521,6 +521,7 @@ pub fn run() {
             commands::plugin_fetch,
             commands::plugin_icy,
             commands::plugin_live,
+            commands::copy_image,
             commands::organize_preview,
             commands::organize_apply,
             tray::update_tray,

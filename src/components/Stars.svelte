@@ -56,7 +56,7 @@
     transition: color 0.12s ease-out, opacity 0.12s ease-out, transform 0.12s ease-out;
   }
   button.on {
-    color: var(--accent);
+    color: var(--accent-text);
     opacity: 1;
   }
   button:active {

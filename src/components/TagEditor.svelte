@@ -312,7 +312,12 @@
               inputmode={NUMERIC.has(f) ? "numeric" : undefined}
               value={values[f]}
               placeholder={mixed[f] ? t("tags.mixed") : ""}
-              oninput={(e) => set(f, (e.target as HTMLInputElement).value)}
+              oninput={(e) => {
+                const el = e.target as HTMLInputElement;
+                // Numbers only (BPM may have a decimal point).
+                if (NUMERIC.has(f)) el.value = el.value.replace(f === "bpm" ? /[^0-9.]/g : /[^0-9]/g, "");
+                set(f, el.value);
+              }}
             />
           {/if}
         </label>
