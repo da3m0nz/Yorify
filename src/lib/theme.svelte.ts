@@ -73,7 +73,9 @@ function applyAccent() {
   const fill = luminance(c) < 0.08 ? mix(c, [255, 255, 255], 0.35) : c;
   s.setProperty("--accent", hex(fill));
   s.setProperty("--accent-text", hex(readable(fill, theme.dark)));
-  s.setProperty("--on-accent", luminance(fill) > 0.4 ? "#1f1e1c" : "#ffffff");
+  // Ink or white, whichever reads better on the accent (they tie near 0.18).
+  const l = luminance(fill);
+  s.setProperty("--on-accent", (l + 0.05) / 0.064 > 1.05 / (l + 0.05) ? "#1f1e1c" : "#ffffff");
 }
 
 function apply() {

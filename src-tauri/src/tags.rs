@@ -454,6 +454,10 @@ pub fn edit_each(
         }
         if let Some((album, _, _)) = db.album_pos(f.id) {
             albums.insert(album);
+            // A new picture for the files replaces one chosen earlier.
+            if cover.is_some_and(|c| !c.is_empty()) {
+                scanner::forget_chosen_cover(covers_dir, album);
+            }
         }
         let before = remember.then(|| snapshot(Path::new(&f.path), edit, cover.is_some()));
         match std::panic::catch_unwind(|| write_file(Path::new(&f.path), edit, cover)) {
@@ -508,6 +512,10 @@ fn refresh_with(
             Some(scanner::read_meta(Path::new(p), mtime, md.len() as i64))
         })
         .collect();
+    let old_albums: Vec<(String, i64)> = metas
+        .iter()
+        .filter_map(|m| db.album_of_path(&m.path).map(|a| (m.path.clone(), a)))
+        .collect();
     albums.extend(metas.iter().map(|m| m.album_id));
     let external: HashSet<String> = {
         let c = db.conn.lock();
@@ -522,6 +530,11 @@ fn refresh_with(
         return Ok(());
     }
     scanner::rebuild_albums(db)?;
+    for (path, old) in &old_albums {
+        if let Some(new) = db.album_of_path(path) {
+            scanner::move_chosen_cover(covers_dir, *old, new);
+        }
+    }
     {
         let c = db.conn.lock();
         for a in &albums {

@@ -50,6 +50,15 @@
         <button class="mi has-sub" onmouseenter={(e) => openSub(e, it)} onclick={(e) => openSub(e, it)}>
           {it.label}<span class="chev">›</span>
         </button>
+      {:else if it.checked != null}
+        <button
+          class="mi"
+          role="menuitemcheckbox"
+          aria-checked={it.checked}
+          onmouseenter={() => (sub = null)}
+          onclick={() => run(it)}
+          ><span class="check" aria-hidden="true">{it.checked ? "✓" : ""}</span><span class="ellipsis"><bdi>{it.label}</bdi></span></button
+        >
       {:else}
         <button class="mi" class:danger={it.danger} onmouseenter={() => (sub = null)} onclick={() => run(it)}>{it.label}</button>
       {/if}

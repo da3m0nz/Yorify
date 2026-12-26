@@ -185,9 +185,8 @@
       {/if}
     {/each}
     <p class="source">
-      {sourceLabel(lyrics.source)}{#if editable} ·
-      <button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button>{#if !picking} ·
-      <button class="edit" onclick={() => (picking = true)}>{t("lyrics.choose")}</button>{/if}{/if}
+      {sourceLabel(lyrics.source)}{#if editable}{" · "}<button class="edit" onclick={() => (modal.lyrics = player.s.track_id)}>{t("lyricsEdit.edit")}</button
+        >{#if !picking}{" · "}<button class="edit" onclick={() => (picking = true)}>{t("lyrics.choose")}</button>{/if}{/if}
     </p>
   </div>
 {/if}

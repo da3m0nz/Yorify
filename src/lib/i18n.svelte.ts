@@ -56,6 +56,7 @@ const en = {
   "count.artist.one": "1 artist",
   "count.artist.other": "{n} artists",
   "dur.min": "{m} min",
+  "dur.sec": "{s} sec",
   "dur.hr": "{h} hr {m} min",
 
   // home
@@ -426,7 +427,7 @@ const en = {
   "settings.skinDefault": "Yorify (default)",
   "settings.skinFolder": "Open skins folder",
   "settings.skinReload": "Reload skins",
-  "settings.skinText": "Skins change Yorify’s colours. Put skin files (.json) in the skins folder, then reload.",
+  "settings.skinText": "Skins change Yorify’s colors. Put skin files (.json) in the skins folder, then reload.",
   "settings.playback": "Playback",
   "settings.playbackText": "Gapless playback is always on. The audio output follows each file’s own sample rate when your device supports it.",
   "settings.currentRate": "Current output: {rate} kHz.",
@@ -864,7 +865,7 @@ const en = {
   "rule.bitrate": "Bit rate (kbps)",
   "rule.sample_rate": "Sample rate (Hz)",
   "rule.bit_depth": "Bit depth",
-  "rule.favorite": "Favourite (1 or 0)",
+  "rule.favorite": "Favorite (1 or 0)",
   "rule.added": "Added",
   "rule.played": "Last played",
   "op.contains": "contains",
@@ -923,7 +924,7 @@ const en = {
   "fx.orderText": "The effects run from top to bottom. For example, echo before reverb gives echoes in a room; reverb before echo repeats the whole room.",
   "fx.moveUp": "Move {name} up",
   "fx.moveDown": "Move {name} down",
-  "fx.note": "Pitch is in semitones and doesn't change the speed. Voice remover takes out singing that is in the centre of a stereo mix.",
+  "fx.note": "Pitch is in semitones and doesn't change the speed. Voice remover takes out singing that is in the center of a stereo mix.",
   "settings.transitions": "Pauses and gaps",
   "settings.fadeTransport": "Fade on pause and seek",
   "settings.fadeTransportText": "Fades the sound out and in briefly, so pausing, stopping and seeking don't click.",
@@ -935,9 +936,9 @@ const en = {
   "settings.downmix": "Mix surround to stereo",
   "settings.upmix": "Speakers",
   "settings.upmixOff": "Stereo",
-  "settings.upmixText": "With 5.1 or 7.1 speakers, stereo songs fill all of them: voices in the centre, bass in the subwoofer, space in the rear. Surround files play as they are.",
+  "settings.upmixText": "With 5.1 or 7.1 speakers, stereo songs fill all of them: voices in the center, bass in the subwoofer, space in the rear. Surround files play as they are.",
   "settings.upmixExclusive": "Exclusive mode stays stereo. Turn it off to use all your speakers.",
-  "settings.downmixText": "Plays 5.1 and 7.1 files through two speakers or headphones, keeping the centre and rear channels.",
+  "settings.downmixText": "Plays 5.1 and 7.1 files through two speakers or headphones, keeping the center and rear channels.",
   "settings.outputRate": "Output sample rate",
   "settings.outputRateOriginal": "Same as the song",
   "settings.outputRateText": "Converts every song to one rate with high-quality resampling. Useful for devices that only play some rates well.",
@@ -1156,9 +1157,27 @@ const en = {
 export type Key = keyof typeof en;
 
 
+// Words that follow a number in the strings above, and their singular.
+const SINGULAR: Record<string, string> = {
+  songs: "song", albums: "album", files: "file", folders: "folder", results: "result", bands: "band",
+  filters: "filter", minutes: "minute", stars: "star", playlists: "playlist", lines: "line", days: "day",
+};
+const VERB_ONE: Record<string, string> = {
+  are: "is", "aren't": "isn't", "aren’t": "isn’t", have: "has", match: "matches", "weren't": "wasn't", "weren’t": "wasn’t",
+};
+
 export function t(key: Key, vars: Record<string, string | number> = {}): string {
   let s: string = en[key] ?? key;
-  for (const [k, v] of Object.entries(vars)) s = s.replaceAll(`{${k}}`, typeof v === "number" ? num(v) : v);
+  for (const [k, v] of Object.entries(vars)) {
+    // "1 songs aren't" reads "1 song isn't".
+    if (v === 1)
+      s = s.replace(
+        new RegExp(`\\{${k}\\}( (${Object.keys(SINGULAR).join("|")}))?( (${Object.keys(VERB_ONE).join("|")})\\b)?`, "g"),
+        (m, _n, noun?: string, _v?: string, verb?: string) =>
+          `{${k}}${noun ? " " + SINGULAR[noun] : ""}${verb ? " " + VERB_ONE[verb] : ""}`,
+      );
+    s = s.replaceAll(`{${k}}`, typeof v === "number" ? num(v) : v);
+  }
   return s;
 }
 

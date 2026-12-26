@@ -10,6 +10,11 @@ use crate::AppState;
 const LABEL: &str = "edge";
 /// The handle: long side and thickness.
 const HANDLE_LONG: f64 = 132.0;
+/// WebKitGTK gets no clicks in a window only 10 pixels thick, so on Linux
+/// the window is thicker; the extra part is see-through.
+#[cfg(target_os = "linux")]
+const HANDLE_THICK: f64 = 20.0;
+#[cfg(not(target_os = "linux"))]
 const HANDLE_THICK: f64 = 10.0;
 /// The open bar at the bottom: most width and height.
 const BAR_W: f64 = 1080.0;

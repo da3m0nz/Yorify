@@ -29,7 +29,13 @@
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       toast(t("share.copied"));
     } catch {
-      toast(t("share.copyFailed"));
+      // Some web views (Linux) can't copy pictures: Yorify does it instead.
+      try {
+        await invoke("copy_image", { data: png.split(",")[1] });
+        toast(t("share.copied"));
+      } catch {
+        toast(t("share.copyFailed"));
+      }
     }
   }
 </script>

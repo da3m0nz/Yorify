@@ -1531,8 +1531,13 @@ impl Engine {
     fn tick(&mut self) {
         // Drop songs that finished fading out.
         self.fading.retain(|s| !s.empty());
+        // Autoplay waits for the second half of the last song (an AutoMix
+        // transition can start no earlier), so "Clear" really empties Up next.
         if self.playing {
-            self.top_up();
+            let pos = self.position();
+            if self.duration.is_zero() || pos * 2 >= self.duration || pos + Duration::from_secs(60) >= self.duration {
+                self.top_up();
+            }
         }
 
         // Sleep timer: fade out over the last seconds, then pause.

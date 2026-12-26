@@ -844,6 +844,14 @@ impl Db {
             .collect()
     }
 
+    /// The album of the song at `path`.
+    pub fn album_of_path(&self, path: &str) -> Option<i64> {
+        self.conn
+            .lock()
+            .query_row("SELECT album_id FROM tracks WHERE path = ?", [path], |r| r.get(0))
+            .ok()
+    }
+
     /// (album id, disc, track number) of a track.
     pub fn album_pos(&self, id: i64) -> Option<(i64, Option<i64>, Option<i64>)> {
         self.conn

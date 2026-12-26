@@ -25,17 +25,37 @@
   const left = $derived(Math.max(0, s.duration_ms - player.position));
 
   let timer: ReturnType<typeof setTimeout> | undefined;
+  // When it opened: moving and resizing the window can take focus away for a
+  // moment (Linux), which must not fold the controls straight back.
+  let openedAt = 0;
+  let hovering = false;
   function setOpen(v: boolean) {
     clearTimeout(timer);
     if (open === v) return;
-    if (!v) open = false;
+    if (v) openedAt = Date.now();
+    if (!v) {
+      open = false;
+      hovering = false;
+    }
     invoke("edge_open", { open: v });
+    // The bar opens beside the pointer, not under it: if the pointer never
+    // comes onto it, fold it back as if it had left.
+    if (v) timer = setTimeout(() => !hovering && setOpen(false), CLOSE_AFTER);
   }
   const leave = () => {
+    hovering = false;
     clearTimeout(timer);
     if (open) timer = setTimeout(() => setOpen(false), CLOSE_AFTER);
   };
-  const enter = () => clearTimeout(timer);
+  // Only a pointer really over the open bar counts. The bar is drawn while the
+  // window still has the handle's size, under the pointer that clicked it; the
+  // window then moves away from the pointer without a "leave".
+  const enter = (e: MouseEvent) => {
+    if (Math.min(innerWidth, innerHeight) <= 40) return;
+    if (e.clientX < 0 || e.clientY < 0 || e.clientX >= innerWidth || e.clientY >= innerHeight) return;
+    hovering = true;
+    clearTimeout(timer);
+  };
 
   onMount(() => {
     invoke<string>("edge_mode").then((m) => (mode = m));
@@ -45,7 +65,7 @@
         open = e.payload[1];
       }),
       getCurrentWindow().onFocusChanged(({ payload: focused }) => {
-        if (!focused && open && !player.scrubbing) setOpen(false);
+        if (!focused && open && !player.scrubbing && !hovering && Date.now() - openedAt > 600) setOpen(false);
       }),
     ];
     return () => un.forEach((p) => p.then((f) => f()));
@@ -63,12 +83,12 @@
 <svelte:window onkeydown={(e) => e.key === "Escape" && setOpen(false)} />
 
 {#if !open}
-  <button class="handle" class:side aria-label={t("edge.open")} title={t("edge.open")} onpointerdown={() => setOpen(true)} onclick={() => setOpen(true)}>
+  <button class="handle" class:side class:left={mode === "left"} class:right={mode === "right"} aria-label={t("edge.open")} title={t("edge.open")} onpointerdown={() => setOpen(true)} onclick={() => setOpen(true)}>
     <span class="grip" aria-hidden="true"></span>
   </button>
 {:else}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div class="bar" class:side onmouseenter={enter} onmouseleave={leave}>
+  <div class="bar" class:side onmouseenter={enter} onmousemove={(e) => !hovering && enter(e)} onmouseleave={leave}>
     <div class="bg" aria-hidden="true"></div>
     <div class="art">
       <Cover id={tr?.album_id ?? 0} has={!!tr?.has_cover} title={tr?.album ?? ""} size={side ? "180px" : "64px"} radius={side ? "12px" : "8px"} />
@@ -154,16 +174,22 @@
     position: fixed;
     inset: 0;
     display: grid;
-    place-items: center;
+    /* The grip sits against the screen edge; the window can be thicker. */
+    place-items: end center;
     padding: 0;
     border: 0;
     background: transparent;
     cursor: pointer;
   }
+  .handle.left {
+    place-items: center start;
+  }
+  .handle.right {
+    place-items: center end;
+  }
   .grip {
     width: 100%;
     height: 6px;
-    margin-top: 4px;
     border-radius: 6px 6px 0 0;
     background: var(--art, var(--accent));
     opacity: 0.7;
@@ -180,6 +206,12 @@
   .handle:focus-visible .grip {
     opacity: 1;
     transform: scaleY(1.3);
+  }
+  .handle.left .grip {
+    transform-origin: left;
+  }
+  .handle.right .grip {
+    transform-origin: right;
   }
   .handle.side:hover .grip,
   .handle.side:focus-visible .grip {
